@@ -1,0 +1,33 @@
+# Route "dungeon": from position "town" (map 19), through the scripted scenes that open the way,
+# into the first dungeon (map 21), then the first battle (mode 20) and back to free control.
+#   node packages/games/phantasy-star-4/tools/play.ts --from town --name dungeon --route packages/games/phantasy-star-4/scripts/dungeon.route.txt
+# Buttons, waits and structure only.
+
+# Map 19: walk to the scripted scene near the start and advance it.
+Up:11 Left:11 Left:11 Up:11 Left:11 Left:11 Left:11 Left:11 Left:11 wait:60
+again:C:30:routine=0&win=0:60 wait:30
+# Into map 20; walk to the far side and talk (a scripted scene); advance it.
+Up:11 Up:11 Up:11 Up:11 Left:11 Up:11 Left:11 Up:11 Up:9 wait:150
+go:Up:200 tap:C again:C:30:routine=0&win=0&lit=1:300 wait:30
+# Leave map 20: another scripted scene on map 19.
+Down:11 Down:11 Down:11 Up:5 wait:150 until:routine=12:600
+again:C:30:routine=0&win=0&lit=1:300 wait:30
+# Through map 17 into map 18; talk to the character in the way (a long scripted scene).
+Down:11 Down:11 Down:11 Down:11 Left:11 Left:11 Left:11 Left:11 Down:11 Down:11 Left:11 Left:11 Left:11 Left:11 Left:9 wait:150
+Up:11 Up:11 Right:11 Right:11 Right:11 Up:11 Right:11 Right:11 Right:11 Up:11 Up:11 Up:11 Up:11 Right:11 Right:11 Up:11 Up:9 wait:150
+go:Up:200 tap:C again:C:40:routine=0&win=0&lit=1:400 wait:30
+# Into map 21, the first dungeon.
+Up:11 Up:11 Up:11 Right:11 Right:11 Right:11 Right:9 wait:150
+until:routine=0&lit=1:300 wait:30
+pos:dungeon:free_control_dungeon_map_21 info
+
+# Walk until the first random battle starts (mode 20); its menu waits for a command.
+go:Down:300 go:Up:300 go:Down:300 hold:Left:mode=20:300 wait:400
+pos:battle_menu:battle_waiting_for_a_command_battle_1 info
+# Confirm the default at each prompt: the menu's first entry, each character's first command, the
+# first target. The sixth confirm starts the round.
+tap:C wait:30 tap:C wait:30 tap:C wait:30 tap:C wait:30 tap:C wait:30 tap:C wait:40
+pos:battle_action:battle_round_animating_battle_1 info
+# Keep confirming the defaults until the battle is won and free control returns.
+again:C:30:mode=12&routine=0&lit=1:300 wait:30
+pos:after_battle:free_control_after_battle_1_won_map_21 info

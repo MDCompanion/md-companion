@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Warriors of the Eternal Sun</title>
+<style>
+  html, body { height: 100%; margin: 0; background: #000; color: #dfe4ec; font-family: system-ui, "Segoe UI", Roboto, sans-serif; }
+  body { display: grid; grid-template-columns: minmax(0, 1fr); overflow: hidden; }
+  #game { display: none; min-width: 0; min-height: 0; background: #000; }
+  #gamehost { flex: 1; min-height: 0; min-width: 0; display: flex; }
+  body.native { grid-template-columns: minmax(0, 1fr) clamp(260px, 24vw, 440px); }
+  body.native #game { display: flex; }
+  body.native.sf-gameonly { grid-template-columns: minmax(0, 1fr); }
+  body.native.sf-gameonly #companion { display: none; }
+  #companion { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: #141821; border-left: 1px solid #262c3a; overflow: auto; }
+  header { padding: 10px 12px 4px; flex: none; }
+  h1 { margin: 0; font-size: 1rem; font-weight: 650; }
+  .dim { color: #8a93a6; font-size: 0.85rem; }
+  #party { padding: 0 12px 12px; }
+  .member { display: grid; grid-template-columns: 1fr auto; gap: 0 12px; padding: 6px 0; border-top: 1px solid #262c3a; }
+  .member b { font-weight: 650; }
+  .nums { color: #c5cad6; font-variant-numeric: tabular-nums; }
+  .more { grid-column: 1 / -1; color: #8a93a6; font-size: 0.85rem; font-variant-numeric: tabular-nums; }
+  .bar { grid-column: 1 / -1; height: 4px; background: #262c3a; border-radius: 2px; margin: 3px 0; }
+  .bar i { display: block; height: 100%; background: #5fae6a; border-radius: 2px; }
+  .hurt { color: #e0b15a; }
+  .hurt .bar i, .bar.hurt i { background: #e0b15a; }
+  .down { color: #d07070; }
+</style>
+</head>
+<body>
+<section id="game"><div id="gamehost"></div></section>
+<div id="companion">
+  <header>
+    <h1>Party</h1>
+    <div class="dim" id="note">M shows or hides this panel.</div>
+  </header>
+  <div id="party"></div>
+</div>
+<script type="module" src="/packages/games/dd-warriors-eternal-sun/companion/page.ts"></script>
+</body>
+</html>

@@ -1,0 +1,21 @@
+# Route "townwalk": from position "town" (map 19, inside a building) out to the outdoor town (map 16):
+# a point next to its top edge, a far corner, then into another building (map 28).
+#   node packages/games/phantasy-star-4/tools/play.ts --from town --name townwalk --route packages/games/phantasy-star-4/scripts/townwalk.route.txt
+# Buttons, waits and structure only. Paths were found by a breadth-first walk over saved states.
+
+# Map 19: a short scripted scene, then through map 17 to map 16.
+Up:11 Left:11 Left:11 Up:11 Left:11 Left:11 Left:11 Left:11 Left:11 wait:60 again:C:30:routine=0&win=0:60 wait:30
+Left:11 Left:11 Left:11 Left:11 Left:11 Left:11 Left:11 Left:11 Down:11 Down:11 Left:11 Left:11 Left:11 Left:11 Left:9 wait:150
+Up:11 Right:11 Right:11 Right:11 Right:11 Right:11 Right:11 Right:11 Right:11 Right:11 Right:11 Down:11 Down:11 Up:5 wait:150
+# One step along the top row the character can reach (y 96; the camera is 8 pixels from the top).
+Right:11 wait:10
+pos:town_edge:free_control_town_map_16_next_to_the_top_edge info
+# Back, then to the reachable corner farthest from the entry (x 784, y 704).
+Left:11 wait:10
+Down:11 Down:11 Down:11 Down:11 Down:11 Down:11 Down:11 Down:11 Down:11 Down:11 Down:11 Down:11 Down:11 Down:11 Down:11 Right:11 Down:11 Down:11 Down:11 Down:11 Down:11 Down:11 Down:11 Down:11 Down:11 Down:11 Down:11 Right:11 Down:11 Right:11 Right:11 Right:11 Right:11 Right:11 Right:11 Right:11 Right:11 Right:11
+wait:10
+pos:town_far:free_control_town_map_16_far_corner info
+# Into the nearest building (map 28).
+Up:11 Left:11 Up:11 Up:11 Up:11 Left:11 Up:11 Up:5 wait:150
+until:map=28&routine=0&lit=1:300 wait:30
+pos:indoors:free_control_inside_a_building_map_28 info

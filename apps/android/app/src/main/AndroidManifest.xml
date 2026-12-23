@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- No INTERNET permission: every page is served from the app's own assets. -->
+
+    <application
+        android:label="${appLabel}"
+        android:icon="@mipmap/ic_launcher"
+        android:theme="@style/AppTheme"
+        android:hardwareAccelerated="true"
+        android:allowBackup="false"
+        android:usesCleartextTraffic="false"
+        android:supportsRtl="false">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:screenOrientation="sensorLandscape"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|touchscreen"
+            android:launchMode="singleTask"
+            android:windowSoftInputMode="adjustNothing|stateHidden">
+            <!-- The system keyboard is drawn over the game: the WebView is never
+                 resized or panned, so the picture keeps its size and the typing box stays at the
+                 top of the screen above the keyboard (packages/player/typebar.ts). -->
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- Launching a ROM or archive directly from an Android frontend (ES-DE, Cocoon FE)
+                 via a content:// URI. Scoped to binary, archive and Mega Drive MIME types so MD
+                 Companion stays out of general "Open with" menus for images, video, audio, PDFs
+                 and plain text. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" android:mimeType="application/octet-stream" />
+                <data android:scheme="content" android:mimeType="application/zip" />
+                <data android:scheme="content" android:mimeType="application/x-zip-compressed" />
+                <data android:scheme="content" android:mimeType="application/x-7z-compressed" />
+                <data android:scheme="content" android:mimeType="application/x-genesis-rom" />
+                <data android:scheme="content" android:mimeType="application/x-megadrive-rom" />
+                <data android:scheme="content" android:mimeType="text/markdown" />
+            </intent-filter>
+            <!-- Also match a content:// VIEW intent whose provider reports no MIME type. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+            </intent-filter>
+        </activity>
+
+        <!-- The companion panels on a second screen when Android refuses a Presentation there
+             (SecondScreen): started with setLaunchDisplayId in a task of its own, never in Recents. -->
+        <activity
+            android:name=".PanelActivity"
+            android:exported="false"
+            android:resizeableActivity="true"
+            android:taskAffinity="${applicationId}.panels"
+            android:excludeFromRecents="true"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|touchscreen"
+            android:launchMode="standard" />
+    </application>
+</manifest>

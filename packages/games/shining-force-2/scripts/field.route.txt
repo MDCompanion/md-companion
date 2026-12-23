@@ -1,0 +1,42 @@
+# A continuation of the opening route toward the first world-map piece where won battles come back
+# at random (steps 12 to 15 of the whole-game route). Steps for tools/play.ts,
+# starting from the position "after_battle" (the end of opening.route.txt). Squares and map numbers only.
+#   node packages/games/shining-force-2/tools/play.ts --from after_battle --steps packages/games/shining-force-2/scripts/field.route.txt
+# Status: reaches the state zone_ready (battle 3 won, the step counter at 0, beside the band where
+# it comes back) from after_battle; checked once end to end.
+
+# The end of the first battle's closing scene (the position can stop inside it).
+text:C:300 idle text:C:600 idle
+# Route steps 8 and 9, as shop.route.txt: back to the castle, the king's scene, out to the town (map 3).
+walk:7,19 wait:150 idle
+walk:4,31 wait:150 idle
+walk:3,16 wait:150 idle
+Right:14 wait:20 walk:6,37 wait:150 idle
+Left:14 wait:20 walk:22,5 Up:6 wait:30 wait:60
+Right:6 wait:60 text:C:300 idle
+walk:26,36 Left:6 wait:60 text:C:300 idle
+walk:27,52 text:C:600 idle
+walk:26,30 Down:14 wait:150 idle mark:town_after_scene
+# Route steps 10 and 12: the town's west gate (type 4 squares at x 0, y 25 to 29). The first step
+# toward it starts the scene where the fourth member joins; then out onto the world map (map 66),
+# where battle 2 starts at once (battle byte 02).
+walk:1,27 text:C:1500 idle
+walk:1,27 Left:14 wait:150 idle mark:battle2_start
+# Route step 13: battle 2. The plain helper wins it when the leader steps back to heal at 9 hit
+# points and the others at 3 (policy 9:3:6:3); with the leader bolder it loses.
+text:C:600 idle C:3 wait:45 B:3 wait:20
+battle:400::60000:9:3:6:3 text:C:300 idle text:C:600 idle mark:after_battle2
+# After that battle the leader stands inside the castle's wall squares of map 66 and cannot walk.
+# The field menu's magic (left), the first spell, its first level: Egress, to the church (map 3).
+C:3 wait:40 Left:3 wait:10 C:3 wait:60 C:3 wait:60 C:3 wait:60 C:3 wait:60 text:C:900 idle
+# Out of the church (door 32,15) and the west gate again: map 66 beside the town, no battle now.
+walk:32,14 Down:14 wait:30 Down:14 wait:30 idle walk:1,27 Left:14 wait:150 idle
+# Route step 14: the north-west doorway (19,23) into map 5, a person at 7,6 to talk to, and the
+# far doorway (7,1) back onto map 66 at 18,21.
+walk:19,23 wait:150 idle walk:8,7 talk:1 text:C:1500 idle walk:7,1 Up:14 wait:150 idle
+# Route step 15: battle 3 starts on the band of zone squares north-west of 18,21 (17,20).
+walk:17,21 Up:14 wait:150 idle mark:battle3_start
+text:C:600 idle C:3 wait:45 B:3 wait:20
+battle:400::60000:9:3:6:3 text:C:300 idle text:C:600 idle mark:after_battle3
+# Two map loads take the step counter (30,000 after a battle) to 0: into map 5 and back.
+walk:18,22 wait:150 idle walk:7,1 Up:14 wait:150 idle mark:zone_ready

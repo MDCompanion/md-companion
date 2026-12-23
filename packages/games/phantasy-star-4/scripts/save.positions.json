@@ -1,0 +1,18 @@
+[
+ {
+  "name": "saved",
+  "frame": 7229,
+  "kind": "free control after saving in the first slot map 19",
+  "at": "mode 12 routine 0 map 19",
+  "ram": "f143987fd858ce6b412c5f4242c9b9560a5797cd62afa2b05583e1189a1dc9eb",
+  "vram": "e00c4477d3369b92e8991c2c0cb270b7caefcf2714c784130048fd097c80dc9e"
+ },
+ {
+  "name": "loaded",
+  "frame": 8244,
+  "kind": "free control after loading the first slot map 19",
+  "at": "mode 12 routine 0 map 19",
+  "ram": "03b41cc80308eb6e31cc79d95d8d193fdaf091c1b0e373fde54d1f6f4d67c035",
+  "vram": "e415088621f8d9349b3dc3192095f5a18b6ec9a2fc326e9f3df6b9d702e3816f"
+ }
+]

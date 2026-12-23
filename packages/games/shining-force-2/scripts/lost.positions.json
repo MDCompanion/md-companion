@@ -1,0 +1,29 @@
+{
+ "frames": 43805,
+ "positions": [
+  {
+   "name": "battle_lost",
+   "frame": 42046
+  },
+  {
+   "name": "after_lost_battle",
+   "frame": 42377
+  },
+  {
+   "name": "church_text",
+   "frame": 42452
+  },
+  {
+   "name": "church_menu",
+   "frame": 42578
+  },
+  {
+   "name": "church_save_question",
+   "frame": 42684
+  },
+  {
+   "name": "church_saved",
+   "frame": 43805
+  }
+ ]
+}

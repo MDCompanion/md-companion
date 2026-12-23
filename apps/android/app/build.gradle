@@ -1,0 +1,35 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'app.mdcompanion'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'app.mdcompanion'
+        minSdk 30
+        targetSdk 35
+        versionCode 70
+        versionName '0.70'
+        manifestPlaceholders = [appLabel: 'MD Companion']
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    // The published app is app.mdcompanion.player. Development builds keep the plain id and their
+    // own label, so the two install side by side and never update each other.
+    buildTypes {
+        debug {
+            manifestPlaceholders = [appLabel: 'MD Companion Dev']
+        }
+        release {
+            applicationIdSuffix '.player'
+            debuggable false
+            minifyEnabled false
+        }
+    }
+}

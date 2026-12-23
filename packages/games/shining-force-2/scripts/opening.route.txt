@@ -1,0 +1,57 @@
+# How scripts/opening.script.json is made: steps for tools/play.ts, run from power-on.
+# Plain steps hold buttons (A:3 = hold A for 3 frames, wait:N = nothing held). The other steps
+# (walk, talk, text, idle, until, battle) look at the game's memory and press buttons; what they
+# pressed is what the script records. Squares, entity numbers and addresses only: no content.
+#   node packages/games/shining-force-2/tools/play.ts --steps packages/games/shining-force-2/scripts/opening.route.txt #     --script packages/games/shining-force-2/scripts/opening.script.json #     --positions packages/games/shining-force-2/scripts/opening.positions.json
+
+# Power-on, logos, title, file select, a new game, name entry.
+wait:295 mark:opening_logo
+Start:3 wait:145 mark:title
+Start:3 wait:150 mark:file_select_text
+Start:3 wait:151
+A:3 wait:42 A:3 wait:42 A:3 wait:42 A:3 wait:42 A:3 wait:42 A:3 wait:42 A:3 wait:42 A:3 wait:42 A:3 wait:42 A:3 wait:42 A:3 wait:42 A:3 wait:42 A:3 wait:42 A:3 wait:42 A:3 wait:42 A:3 wait:42 A:3 wait:42 A:3 wait:42 A:3 wait:42 A:3 wait:42 A:3 wait:42 A:3 wait:42 A:3 wait:42 A:3 wait:42 A:3 wait:42 A:3 wait:42 A:3 wait:42 A:3 wait:42 A:3 wait:42 A:3 wait:42 A:3 wait:42 A:3 wait:42 A:3 wait:42 A:3 wait:42 A:3 wait:42 B:3 wait:27 B:3 wait:27 B:3 wait:27 wait:15
+idle mark:explore_indoors
+
+# Down the stairs: a scripted conversation starts.
+walk:56,5 wait:30 walk:54,3 wait:120 Right:10
+until:6400-6600 mark:conversation
+text idle
+
+# The field menu and its member and item screens.
+C:3 wait:40 mark:menu_field
+Up:3 wait:10 C:3 wait:60 mark:menu_member_list
+C:3 wait:60 mark:menu_member_status
+B:3 wait:40 B:3 wait:40
+Right:3 wait:10 C:3 wait:60 mark:menu_item_action
+C:3 wait:60 mark:menu_item_member_list
+C:3 wait:60 mark:menu_item_list
+B:3 wait:40 B:3 wait:40 B:3 wait:40 B:3 wait:40 idle
+
+# Out of the building into the town.
+walk:4,7 Down:14 wait:30 Down:14 wait:30 idle mark:explore_town
+
+# The building with the lower room: down, a scene, a talk, back up, the seat.
+walk:41,15 Up:14 wait:30 Up:14 wait:30 Up:14 wait:30
+talk:1 idle walk:46,8 Up:10 wait:60 Left:4 wait:6 C:3 wait:30 text:C:300 idle
+Left:6 wait:30 talk:17
+walk:57,13 Right:6 wait:30 text:C:300 idle Right:6 wait:60 wait:500
+walk:43,11 Up:6 wait:20 text:C:400 idle
+
+# To the gate, through it, up the inner stairs: a long scene.
+walk:42,11 walk:41,12 Down:14 wait:30 Down:14 wait:30 walk:29,6 Up:8 wait:20 text:C:400 idle
+walk:29,1 wait:120 idle mark:explore_second_map
+walk:22,5 Up:6 wait:30 Right:6 wait:60 text:C:300 idle
+walk:23,37 wait:90 idle talk:15 idle
+
+# The side stairs, two small maps, a door: the first battle and its opening scene.
+walk:6,2 wait:120 walk:3,36 wait:120 talk:3 idle
+walk:9,1 wait:150 idle mark:explore_outdoors
+walk:14,14 walk:14,12 wait:150 mark:battle_opening_scene
+text:C:600 idle mark:battle_start
+
+# The battle. Idling in the four-way menu moves the game's random sequence on; with this many
+# frames the plain helper (fight together, heal at 6 lost, leader uses the healing item at 5)
+# wins. The helper marks the first enemy turn, target choice, side-view scene and message.
+C:3 wait:45 mark:battle_menu B:3 wait:20
+battle:400::60000:5:3:6:6:marks mark:battle_won
+text:C:300 idle mark:after_battle

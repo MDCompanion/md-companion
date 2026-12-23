@@ -1,0 +1,1 @@
+wait:600 Start:4 wait:120 C:3 wait:120 C:3 wait:90 C:3 wait:90 C:3 wait:90 C:3 wait:60 wait:3500 pos:ps3_start:free_control_map_90 Down:40 Left:40 Up:40 Right:40 wait:20 C:3 wait:60 info pos:ps3_menu:menu_map_90 B:3 wait:60 info

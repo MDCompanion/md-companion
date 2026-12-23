@@ -1,0 +1,73 @@
+# Copyrighted game material: never commit.
+# ROM images (Genesis ROMs sometimes carry the .md extension, so *.md is ignored outside the docs)
+genesis-roms/
+
+*.gen
+*.smd
+*.md
+!README.md
+
+
+
+!docs/**/*.md
+!packages/**/*.md
+!tools/**/*.md
+
+*.bin
+*.rom
+*.68k
+*.sgd
+*.zip
+*.7z
+*.rar
+
+# Battery saves, saved states, RAM and video-memory dumps, recordings, captures
+*.srm
+*.sav
+*.sram
+*.State
+*.state
+*.state[0-9]*
+*.state.auto
+*.gs[0-9]
+*.gsx
+*.ram
+*.vram
+*.dump
+*.dmp
+*.bk2
+*.vgm
+*.vgz
+*.wav
+*.avi
+*.mp4
+
+# Local-only working areas (ROM path, saves, logs, comparison recordings, screenshots)
+/fixtures/
+/local/
+
+
+
+node_modules/
+dist/
+/release/
+apps/desktop/build/
+*.tsbuildinfo
+__pycache__/
+*.pyc
+.venv/
+.vscode/
+.idea/
+
+# Ghidra project databases (contain the ROM bytes)
+*.gpr
+*.rep/
+
+roms/
+*.sfc
+*.smc
+
+
+
+# Icon and artwork drafts (source files kept locally)
+image-assets/

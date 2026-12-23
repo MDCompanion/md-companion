@@ -1,0 +1,34 @@
+[
+ {
+  "name": "dungeon",
+  "frame": 17852,
+  "kind": "free control dungeon map 21",
+  "at": "mode 12 routine 0 map 21",
+  "ram": "dbdf0212857d444f85fe5074832b3a6755c0698f58fa6b9837b9c6cd0e34b2f6",
+  "vram": "0ffd5a62dba7070ac58e5f27c70e1e31cf6ab45f8c0897da91d865efd3a829d7"
+ },
+ {
+  "name": "battle_menu",
+  "frame": 18426,
+  "kind": "battle waiting for a command battle 1",
+  "at": "mode 20 routine 0 map 21",
+  "ram": "8e48f500c6b78ce3defe0dae46d57e0dd1a70536cd52e3fd459166923fca27a0",
+  "vram": "5f73fcd74d03db51f39a65f34ac4df4bb894c26199a6dd5e014b80b5a7354722"
+ },
+ {
+  "name": "battle_action",
+  "frame": 18634,
+  "kind": "battle round animating battle 1",
+  "at": "mode 20 routine 0 map 21",
+  "ram": "a33a7a749c56005aeaf6c3416165b60db84c63bd40776c0a8cee615bb11f6921",
+  "vram": "27600a9514a49e7ab9181edb496a37d714b82a0980128e1701bf2c911592f3ee"
+ },
+ {
+  "name": "after_battle",
+  "frame": 19588,
+  "kind": "free control after battle 1 won map 21",
+  "at": "mode 12 routine 0 map 21",
+  "ram": "4b7274762205a6a4b420305b95b406ae77359dd44438a5f7204a50e683d842fc",
+  "vram": "9de2bf44d27b77f991803d5eff4006d98f84ba0dfa87d79c08f6b76ce1e2be22"
+ }
+]

@@ -1,0 +1,93 @@
+wait:900 Start:4 wait:120 Start:4 wait:120 C:3 wait:60 C:3 wait:60 C:3 wait:20 C:3 wait:20 Down:3 wait:10 Down:3 wait:10 Down:3 wait:10 Right:3 wait:10 Right:3 wait:10 C:3 wait:180
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+wait:200
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+wait:60 B:3 wait:30 B:3 wait:30 info pos:ps2_town:free_control_map_4 Left:2 wait:16 Left:2 wait:16 Up:2 wait:16 Up:2 wait:16 Up:2 wait:16 Up:2 wait:16 Left:2 wait:16 Left:2 wait:16 Up:2 wait:16 Up:2 wait:16 Up:2 wait:16 Up:2 wait:16 Up:2 wait:16 Up:2 wait:16 Left:2 wait:16 Left:2 wait:16 Left:2 wait:16 Left:2 wait:16 Left:2 wait:16 Left:2 wait:16 Left:2 wait:16 Left:2 wait:16 Left:2 wait:16 Left:2 wait:16 Left:2 wait:16 Left:2 wait:16 Left:2 wait:16 Left:2 wait:16 Left:2 wait:16 Left:2 wait:16 Left:2 wait:16 Left:2 wait:16 Left:2 wait:16 Left:2 wait:16 Left:2 wait:16 Left:2 wait:16 Left:2 wait:16 Left:2 wait:16 Up:2 wait:3 wait:60 pos:ps2_savebuilding:building C:3 wait:49 C:3 wait:49 C:3 wait:49 C:3 wait:49 C:3 wait:49 C:3 wait:49 C:3 wait:49 C:3 wait:49 C:3 wait:49 C:3 wait:49 C:3 wait:49 Down:3 wait:49 Down:3 wait:49 Down:3 wait:49 Right:3 wait:49 Right:3 wait:49 C:3 wait:49 C:3 wait:49 C:3 wait:49 C:3 wait:49 wait:60 pos:ps2_saved:building_saved stats battery:local/runtime/ps2save.battery reset wait:900 Start:4 wait:120 Start:4 wait:120 C:3 wait:60 Down:3 wait:20 C:3 wait:60 shot:s2 C:3 wait:60 shot:s3 C:3 wait:120 C:3 wait:49 C:3 wait:49 C:3 wait:49 C:3 wait:49 wait:120 info Down:2 wait:30 info pos:ps2_loaded:free_control_map_4

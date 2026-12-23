@@ -1,0 +1,8 @@
+# One line ending everywhere (LF), so tools that match text exactly behave the same on every
+# machine. Windows launchers must keep CRLF.
+* text=auto eol=lf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.png binary
+# The notices go into every package exactly as approved.
+docs/THIRD_PARTY.md -text

@@ -1,0 +1,34 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import { Genesis, type MachineState } from "../../../machine/src/genesis.ts";
+import { decodeState } from "../../../machine/src/state.ts";
+import { findGames } from "../../library.ts";
+import { localPath } from "../../shared/localdata.ts";
+import { Walk } from "../walk.ts";
+import { climb } from "./climb.ts";
+const found = findGames().find((g) => g.known.game.id === "phantasy-star-2");
+const path = localPath("states/phantasy-star-2/ps2_shure.state");
+test("the first chute joins two observed floors, never through a reload", { skip: !found || !existsSync(path) }, () => {
+  const rom = new Uint8Array(readFileSync(found!.path));
+  const m = new Genesis(rom, { sound: true, render: false });
+  m.restore(decodeState(new Uint8Array(readFileSync(path))) as MachineState);
+  const walk = new Walk();
+  const seen = "1".repeat(48 * 24);
+  walk.take(m.frame, m.ram);
+  assert.ok(walk.view(23, "below", seen, []));
+  climb(m, rom, () => {
+    if (m.frame % 4 === 0) walk.take(m.frame, m.ram);
+  });
+  const upper = walk.view(24, "above", seen, [])!;
+  assert.equal(upper.floors.length, 2);
+  assert.equal(upper.links.length, 1);
+  const [{ from, to }] = upper.links;
+  assert.equal(from.map, 23);
+  assert.equal(to.map, 24);
+  assert.ok(upper.floors[0].path.length > 5);
+  assert.equal(upper.floors[1].path.at(-1), 26 * 256 + 48);
+  walk.reset();
+  walk.take(m.frame, m.ram);
+  assert.equal(walk.view(24, "above", seen, [])?.links.length, 0);
+});

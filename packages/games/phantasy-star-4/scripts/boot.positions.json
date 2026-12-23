@@ -1,0 +1,62 @@
+[
+ {
+  "name": "logo",
+  "frame": 300,
+  "ram": "2ee5299cadd0b79b129e476bd6d4d3a6e584d8179a76db8ac90712dd9e3c68bd",
+  "vram": "6b0a4934bec15247668d9628ae6b25eed0082ac97e15e655188dfc764cdfb4c7"
+ },
+ {
+  "name": "title",
+  "frame": 605,
+  "ram": "21d3b35e09e922f768f9470ba7aeb26ff1260056a55c8c466e1658f86e650dd4",
+  "vram": "9964728493080586042c8e56e405dce79d20e9cd7adc05ce9fd20c16462edb60"
+ },
+ {
+  "name": "start_menu",
+  "frame": 910,
+  "ram": "a2656c99d342ec567663d9f89263bd75ada472a463611f0bfd68022d3db5ceb3",
+  "vram": "70b047cbb63739d2ee0a9b30a6376056ecc626b6aeae026b8989daac409ee6ec"
+ },
+ {
+  "name": "opening_text",
+  "frame": 1105,
+  "ram": "658e92569fb604a0b6630c1c823751549b7ea47dc794492e3661d6105989189a",
+  "vram": "29b08fc95a5248d95f73e4a0208e7d60f4919ebb374a3a75626147d7d88bcc3b"
+ },
+ {
+  "name": "scripted_scene",
+  "frame": 1363,
+  "ram": "a976f8895a0260912bcc9245acd350eb38340b72edb2d36c0aff22e167abe154",
+  "vram": "156d5c10442ab0bbda84077c4d10a18002f2be651e04df8e9e7587c716afcbea"
+ },
+ {
+  "name": "opening_scroll",
+  "frame": 4699,
+  "ram": "bc6358a33667d00a75321bb375a0d974a8293aed0a611c00e6c46f07a62521a3",
+  "vram": "3ba4324da1e3ff51b2a80d74a5e8c549630dfabf123df7bddd144ea53209214e"
+ },
+ {
+  "name": "town",
+  "frame": 7009,
+  "ram": "c8ff2988e25ab6c9b90eec7acca4c8ab8dc7ebc9cb5dc0f167e40c1753cb07ee",
+  "vram": "6806a197655be70977849ff40b618578d8e6fb39c50295fcc26eeebb5a35f89c"
+ },
+ {
+  "name": "town_walked",
+  "frame": 7183,
+  "ram": "4cc5d4e44508547d507e4721c1433e08d19b676125da245a7c38d50449c029de",
+  "vram": "6e97daddfa7dab25ea995011d61d8818154395cac9a46281fe1baa21c9d27118"
+ },
+ {
+  "name": "menu_field",
+  "frame": 7227,
+  "ram": "2d4f7f8c4b1c3580779310264c223a8f1bbfad9c192d49801082302df36df4e5",
+  "vram": "323301c771a360fbebc44458c7de91e93a95bcb9e15fb18e84bc75d32bc97bfe"
+ },
+ {
+  "name": "menu_start",
+  "frame": 7315,
+  "ram": "675343d67117c81dc4f9b86ba93581aa3c46072ad854e89bae5daac18ea51953",
+  "vram": "c9794bdf5325157ec8e61f339fbd8e8af86d09dbd771687bc42a2c8694860387"
+ }
+]

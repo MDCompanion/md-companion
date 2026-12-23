@@ -1,0 +1,15 @@
+# Route "fieldbattle": from position "field" (script field), to the westmost point of map 0 the
+# character could reach, then walking until a random battle starts.
+#   node packages/games/phantasy-star-4/tools/play.ts --from field --name fieldbattle --route packages/games/phantasy-star-4/scripts/fieldbattle.route.txt
+# Buttons, waits and structure only. The path was found by a breadth-first walk over saved states.
+
+Left:11 Up:11 Left:11 Left:11 Left:11 Left:11 Left:11 Left:11 Left:11 Left:11 Up:11 Up:11 Up:11 Up:11 Left:11 Up:11 Left:11 Left:11 Left:11 Down:11 Left:11 Left:11 Left:11 Left:11 Left:11 Left:11 Left:11 Left:11
+wait:10
+# Blocked by terrain here; the camera still follows (it did not stop at a map edge).
+pos:field_edge:free_control_open_field_map_0_westmost_point_reached info
+# Walk on until a random battle starts (mode 16, then 20), then wait for its menu.
+go:Right:200 until:mode=20&lit=1:600 wait:300
+pos:field_battle_menu:battle_on_the_field_waiting_for_a_command info
+# Win it by confirming the defaults, back to free control.
+again:C:30:mode=12&routine=0&lit=1&win=0:600 wait:30
+pos:field_after_battle:free_control_open_field_map_0_after_a_battle info

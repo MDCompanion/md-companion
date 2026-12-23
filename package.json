@@ -1,0 +1,48 @@
+{
+  "name": "md-companion",
+  "private": true,
+  "version": "0.70.0",
+  "description": "MD Companion: plays your own Mega Drive / Genesis games with a wider view and a second screen of maps, status and guides. You supply your own ROMs.",
+  "license": "GPL-3.0-only",
+  "type": "module",
+  "engines": {
+    "node": ">=24.24.0"
+  },
+  "scripts": {
+    "start": "node packages/player/server.ts --open",
+    "serve": "node packages/player/server.ts",
+    "test": "npm run check && node --import ./tools/test-limit.ts --test --test-timeout=540000 \"packages/*/test/*.test.ts\" \"packages/games/*/test/*.test.ts\" \"apps/*/test/*.test.ts\" \"tools/dev/*.test.ts\"",
+    "romid": "node packages/games/romid.ts",
+    "run": "node packages/machine/src/cli/run.ts",
+    "drive": "node packages/machine/src/cli/drive.ts",
+    "bh": "node tools/dev/bh.ts",
+    "tweakcheck": "node tools/dev/tweakcheck.ts",
+    "bot": "node packages/bot/src/cli/run.ts",
+    "android": "node apps/android/build.ts",
+    "android:release": "node apps/android/build.ts --release",
+    "android:verify": "node apps/android/verify.ts",
+    "desktop": "node apps/desktop/cli.ts",
+    "desktop:pack": "node apps/desktop/pack.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "lint": "biome lint --error-on-warnings",
+    "format:check": "biome format",
+    "format": "biome format --write",
+    "check": "npm run typecheck && npm run lint && npm run format:check"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.10",
+    "@types/node": "26.6.11",
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0",
+    "typescript": "7.0.2"
+  },
+  "overrides": {
+    "app-builder-lib": {
+      "semver@~7.7.3": "7.8.6",
+      "tar": "8.1.10",
+      "node-gyp": {
+        "tar": "7.5.24"
+      }
+    }
+  }
+}

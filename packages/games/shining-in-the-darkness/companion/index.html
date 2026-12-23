@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shining in the Darkness</title>
+<style>
+  html, body { height: 100%; margin: 0; background: #000; color: #dfe4ec; font-family: system-ui, "Segoe UI", Roboto, sans-serif; }
+  body { display: grid; grid-template-columns: minmax(0, 1fr); overflow: hidden; }
+  #game { display: none; min-width: 0; min-height: 0; background: #000; }
+  #gamehost { flex: 1; min-height: 0; min-width: 0; display: flex; }
+  body.native { grid-template-columns: minmax(0, 1fr) clamp(280px, 26vw, 460px); }
+  body.native #game { display: flex; }
+  body.native.sf-gameonly { grid-template-columns: minmax(0, 1fr); }
+  body.native.sf-gameonly #companion { display: none; }
+  #companion { --mm: 3.6px; display: flex; flex-direction: column; gap: 10px; min-width: 0; min-height: 0; overflow: auto; background: #141821; border-left: 1px solid #262c3a; padding: 10px 12px 12px; box-sizing: border-box; }
+  h1 { margin: 0; font-size: 1rem; font-weight: 650; }
+  h2 { margin: 4px 0 0; font-size: 0.9rem; font-weight: 650; color: #9aa3b5; }
+  #note { color: #8a93a6; font-size: 0.85rem; }
+  .panel { flex: none; }
+  #map { min-height: 220px; }
+</style>
+</head>
+<body>
+<section id="game"><div id="gamehost"></div></section>
+<div id="companion">
+  <h1>Shining in the Darkness</h1>
+  <div id="note">Off until Companion is beside the game. M shows or hides this panel.</div>
+  <h2>Map</h2>
+  <div class="panel" id="map"></div>
+  <h2>Party</h2>
+  <div class="panel" id="party"></div>
+</div>
+<script type="module" src="/packages/games/shining-in-the-darkness/companion/page.ts"></script>
+</body>
+</html>

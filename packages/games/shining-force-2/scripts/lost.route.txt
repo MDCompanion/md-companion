@@ -1,0 +1,15 @@
+# A branch of the opening route: the same battle, lost, and then the church where the party
+# wakes up, with a save. Steps for tools/play.ts, starting from the position "battle_start"
+# (made by opening.route.txt), so the script holds the opening's presses and these after them.
+#   node packages/games/shining-force-2/tools/play.ts --from battle_start --steps packages/games/shining-force-2/scripts/lost.route.txt \
+#     --script packages/games/shining-force-2/scripts/lost.script.json --positions packages/games/shining-force-2/scripts/lost.positions.json
+
+# Without the wait in the menu the same helper loses this battle: the leader falls.
+battle:400::60000:5:3:6:6 mark:battle_lost
+text:C:300 idle mark:after_lost_battle
+
+# The church: its greeting, its four-way menu, and a save in the slot in use.
+Up:4 wait:8 C:3 wait:60 mark:church_text
+C:3 wait:60 C:3 wait:60 mark:church_menu
+Down:3 wait:10 C:3 wait:90 mark:church_save_question
+text:C:200 idle mark:church_saved

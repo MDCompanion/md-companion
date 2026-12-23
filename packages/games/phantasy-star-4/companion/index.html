@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Phantasy Star IV</title>
+<style>
+  html, body { height: 100%; margin: 0; background: #000; color: #dfe4ec; font-family: system-ui, "Segoe UI", Roboto, sans-serif; }
+  body { display: grid; grid-template-columns: minmax(0, 1fr); overflow: hidden; }
+  #game { display: none; min-width: 0; min-height: 0; background: #000; }
+  #gamehost { flex: 1; min-height: 0; min-width: 0; display: flex; }
+  body.native { grid-template-columns: minmax(0, 1fr) clamp(280px, 28vw, 520px); }
+  body.native #game { display: flex; }
+  body.native.sf-gameonly { grid-template-columns: minmax(0, 1fr); }
+  body.native.sf-gameonly #companion { display: none; }
+  #companion { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: #141821; border-left: 1px solid #262c3a; }
+  header { padding: 10px 12px 4px; flex: none; }
+  h1 { margin: 0; font-size: 1rem; font-weight: 650; }
+  #note { color: #8a93a6; font-size: 0.85rem; margin-top: 2px; }
+  #party { flex: none; padding: 4px 12px 8px; }
+  .member { display: grid; grid-template-columns: 1fr auto; gap: 0 12px; padding: 6px 0; border-top: 1px solid #262c3a; }
+  .member b { font-weight: 650; }
+  .nums { color: #c5cad6; font-variant-numeric: tabular-nums; }
+  .flag { grid-column: 1 / -1; color: #e0b15a; font-size: 0.85rem; }
+  .flag.down { color: #d07070; }
+  .member .bar { grid-column: 1 / -1; display: block; height: 4px; margin-top: 4px; background: #2a2f3b; border-radius: 2px; overflow: hidden; }
+  .member .bar i { display: block; height: 100%; background: #3f8a52; }
+  .member.down .bar i { background: #a04848; }
+  .member.foe .bar i { background: #b0603c; }
+  .member.foe.down b { color: #59606f; }
+  #maproot { flex: 1; min-height: 0; min-width: 0; overflow: hidden; margin: 0 12px 12px; }
+</style>
+</head>
+<body>
+<section id="game"><div id="gamehost"></div></section>
+<div id="companion">
+  <header>
+    <h1>Party and map</h1>
+    <div id="note">M shows or hides these panels.</div>
+  </header>
+  <div id="party"></div>
+  <div id="maproot"></div>
+</div>
+<script type="module" src="/packages/games/phantasy-star-4/companion/page.ts"></script>
+</body>
+</html>

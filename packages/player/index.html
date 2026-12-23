@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MD Companion</title>
+<style>
+  :root { color-scheme: dark; }
+  html, body { height: 100%; margin: 0; background: #000; overflow: hidden; }
+  body { display: flex; flex-direction: column; }
+  #game { flex: 1; min-height: 0; display: flex; }
+</style>
+</head>
+<body>
+<!-- The game by itself: it has the whole window, and its menu opens with Esc. /game.js is made
+     by the server: it names the game module that goes with the ROM in local/config.json. -->
+<div id="game"></div>
+<script type="module">
+  import { mountPlayer } from "/packages/player/player.ts";
+  import { game, place } from "/game.js";
+  document.title = place.title ?? game.title;
+  mountPlayer(document.getElementById("game"), game, place);
+</script>
+</body>
+</html>

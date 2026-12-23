@@ -1,0 +1,26 @@
+[
+ {
+  "name": "town_edge",
+  "frame": 8265,
+  "kind": "free control town map 16 next to the top edge",
+  "at": "mode 12 routine 0 map 16",
+  "ram": "67d6e19a49bb0888ab426b09fea6b975a1a98c54779df94831194c3c9266fa2d",
+  "vram": "4e57af6bc5a060f15cc3c918bcbf59a26f6ec08ba614ecef7e9dd4d22fb2fadd"
+ },
+ {
+  "name": "town_far",
+  "frame": 8753,
+  "kind": "free control town map 16 far corner",
+  "at": "mode 12 routine 0 map 16",
+  "ram": "85e68031735c80bb5057710da5f554b5e752278d707e04897adafea0454bfc54",
+  "vram": "3eac6634566f09214aa43f7e66c97d95e1e308dbfed1233a02dedc9e821812f6"
+ },
+ {
+  "name": "indoors",
+  "frame": 9023,
+  "kind": "free control inside a building map 28",
+  "at": "mode 12 routine 0 map 28",
+  "ram": "35bde9540c601680096a7b216cc68dcea9bb8f9adda01dda6409dca3890b341d",
+  "vram": "285b80b8ad5895de63d8253f451f1b22288d36b0f1104c67dc76df2056f11d29"
+ }
+]

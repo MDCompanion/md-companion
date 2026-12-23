@@ -1,0 +1,26 @@
+[
+ {
+  "name": "field_edge",
+  "frame": 42836,
+  "kind": "free control open field map 0 westmost point reached",
+  "at": "mode 12 routine 0 map 0",
+  "ram": "77ea16486dd0e3deaae926ed5486910301d011fa72068a1c8d7d82f2fdde0b8d",
+  "vram": "6ee84138aefb837062fd6a93fae22c8e7ea37bd765b0686d06fb22149e081908"
+ },
+ {
+  "name": "field_battle_menu",
+  "frame": 43348,
+  "kind": "battle on the field waiting for a command",
+  "at": "mode 20 routine 0 map 0",
+  "ram": "90f635f59184c7966bd7d499b254a75758af5130d2bfc4f95f0ae6e3d6b47458",
+  "vram": "be4daad1222e16a7a37c3d3b1857501f45b2c5e8c239c2462a1d06d68581a000"
+ },
+ {
+  "name": "field_after_battle",
+  "frame": 45424,
+  "kind": "free control open field map 0 after a battle",
+  "at": "mode 12 routine 0 map 0",
+  "ram": "c59ddb7dd4d20e2588558cf17c1757cbbfae25b3dea1be6a8d628173b9455a6f",
+  "vram": "cf4aa4918849116d19fe70ed816ceabb6adb02af67a312607fea4c7af96387b2"
+ }
+]

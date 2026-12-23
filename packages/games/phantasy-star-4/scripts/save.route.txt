@@ -1,0 +1,19 @@
+# Route "save": from position "town", save through the game's own menu into the first slot, then
+# power off and on (keeping the save memory) and load that slot from the title's menu.
+#   node packages/games/phantasy-star-4/tools/play.ts --from town --name save --route packages/games/phantasy-star-4/scripts/save.route.txt
+# The reset is recorded in the script as an event "reset" (tools/sweep.ts replays it).
+# Save files are scratch files under local/testsave/.
+
+wait:5 stats
+# The menu opened with Start: its first entry saves; then the first slot.
+tap:Start wait:40 tap:C wait:40 tap:C wait:60 stats
+again:B:20:routine=0&win=0:10 wait:20
+pos:saved:free_control_after_saving_in_the_first_slot_map_19 info
+battery:local/testsave/save.bin
+
+# Power off and on; through the title to its menu; first entry (load), first slot.
+reset
+wait:400 Start:4 wait:200 Start:4 wait:200
+tap:C wait:60 tap:C
+until:mode=12&routine=0&lit=1:900 wait:30
+pos:loaded:free_control_after_loading_the_first_slot_map_19 info stats

@@ -1,0 +1,101 @@
+{
+ "frames": 49749,
+ "positions": [
+  {
+   "name": "opening_logo",
+   "frame": 295
+  },
+  {
+   "name": "title",
+   "frame": 443
+  },
+  {
+   "name": "file_select_text",
+   "frame": 596
+  },
+  {
+   "name": "explore_indoors",
+   "frame": 2461
+  },
+  {
+   "name": "conversation",
+   "frame": 2850
+  },
+  {
+   "name": "menu_field",
+   "frame": 3202
+  },
+  {
+   "name": "menu_member_list",
+   "frame": 3278
+  },
+  {
+   "name": "menu_member_status",
+   "frame": 3341
+  },
+  {
+   "name": "menu_item_action",
+   "frame": 3503
+  },
+  {
+   "name": "menu_item_member_list",
+   "frame": 3566
+  },
+  {
+   "name": "menu_item_list",
+   "frame": 3629
+  },
+  {
+   "name": "explore_town",
+   "frame": 4016
+  },
+  {
+   "name": "explore_second_map",
+   "frame": 13613
+  },
+  {
+   "name": "explore_outdoors",
+   "frame": 19927
+  },
+  {
+   "name": "battle_opening_scene",
+   "frame": 20429
+  },
+  {
+   "name": "battle_start",
+   "frame": 24042
+  },
+  {
+   "name": "battle_menu",
+   "frame": 24090
+  },
+  {
+   "name": "battle_enemy_turn",
+   "frame": 24246
+  },
+  {
+   "name": "battle_ally_turn",
+   "frame": 25455
+  },
+  {
+   "name": "battle_target",
+   "frame": 26412
+  },
+  {
+   "name": "battle_scene",
+   "frame": 26745
+  },
+  {
+   "name": "battle_message",
+   "frame": 47733
+  },
+  {
+   "name": "battle_won",
+   "frame": 49418
+  },
+  {
+   "name": "after_battle",
+   "frame": 49749
+  }
+ ]
+}

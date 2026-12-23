@@ -1,0 +1,30 @@
+# Route "field": from position "after_battle" (script dungeon), on through the dungeon to a scripted
+# battle, and that battle won (the walk back to the town and out onto the field is commented out).
+#   node packages/games/phantasy-star-4/tools/play.ts --from after_battle --name field --route packages/games/phantasy-star-4/scripts/field.route.txt
+# Buttons, waits and structure only. Paths were found by a breadth-first walk over saved states.
+
+# Maps 21 and 22 to map 23 (a scripted scene on entry); advance it.
+Down:11 Down:11 Left:11 Left:11 Left:11 Up:11 Left:11 Left:11 Left:11 Left:11 Left:11 Left:11 Left:11 Up:11 Up:11 Up:11 Up:11 Left:11 Up:11 Up:11 Up:11 Up:11 Right:11 Right:11 Right:11 Right:9 wait:150 Down:11 Left:11 Down:11 Down:11 Down:11 Down:11 Left:11 Down:11 Down:11 Left:11 Left:11 Left:11 Left:11 Left:11 Left:11 Left:11 Left:11 Left:11 Left:11 Left:11 Left:11 Left:11 Left:11 Left:11 Left:11 Left:11 Left:11 Left:11 Left:11 Up:1 wait:550
+again:C:40:routine=0&win=0&lit=1:400 wait:30
+pos:before_battle_2:free_control_map_23_before_the_scripted_battle info
+# Walk to the far end of map 23 and press C: a scripted battle (mode 16, then 20). Win by defaults.
+Up:11 Up:11 Up:11 Up:11 Up:11 tap:C until:mode=20&lit=1:600 wait:300
+pos:battle_2_menu:battle_waiting_for_a_command_battle_2 info
+again:C:30:mode=12&routine=0&lit=1&win=0:600 wait:30
+pos:after_battle_2:free_control_after_battle_2_won_map_23 info
+# The walk below no longer follows: since the first battle pays differently, the walk on map 17
+# leaves by the west door into map 19 (not map 16), and on map 19 it stops at cell 21,15. It is
+# kept as written, commented out, until it is measured again; this route ends after battle 2.
+# Back through maps 22, 21, 18, 17, 16 and 19 to map 20; talk there (a long scripted scene).
+# Down:11 Down:11 Down:9 wait:150 Up:11 Right:11 Right:11 Right:11 Right:11 Right:11 Right:11 Right:11 Right:11 Right:11 Right:11 Right:11 Right:11 Right:11 Up:11 Right:11 Right:11 Right:11 Right:11 Right:11 Right:11 Up:11 Up:11 Up:11 Up:11 Up:11 Up:11 Right:11 Up:11 Right:9 wait:150 Down:11 Down:11 Left:11 Left:11 Left:11 Down:11 Down:11 Down:11 Down:11 Down:11 Right:11 Down:11 Right:11 Right:11 Right:11 Right:11 Right:11 Right:11 Right:11 Right:11 Right:11 Right:11 Right:11 Up:11 Up:11 Up:11 Up:11 Up:11 Up:11 Up:11 Right:9 wait:150 Down:11 Left:11 Left:11 Left:11 Left:11 Down:11 Down:11 Down:11 Down:11 Down:11 Down:9 wait:150 Down:11 Down:11 Down:11 Down:11 Down:11 Down:11 Down:11 Left:11 Left:11 Left:11 Down:11 Left:11 Left:11 Left:11 Left:11 Left:9 wait:150 Up:11 Up:11 Right:11 Right:11 Right:11 Right:11 Right:11 Right:11 Up:11 Up:11 Up:11 Right:11 Right:11 Up:11 Up:11 Up:5 wait:150
+# go:Up:200 tap:C wait:60 again:C:30:routine=0&win=0&lit=1:400 wait:30
+# pos:scripted_scene_2_done:free_control_after_a_scripted_scene_map_20 info
+# Out through maps 19, 17 and 16 to the open field.
+# Down:11 Down:11 Down:11 Up:5 wait:150 Down:11 Down:11 Down:11 Down:11 Left:11 Left:11 Left:11 Left:11 Down:11 Down:11 Left:11 Left:11 Left:11 Left:11 Left:9 wait:150 Up:11 Right:11 Right:11 Right:11 Right:11 Right:11 Right:11 Right:11 Right:11 Right:11 Right:11 Down:11 Down:11 Up:5 wait:150 Down:11 Down:11 Down:11 Down:11 Down:11 Down:11 Down:11 Down:11 Down:11 Down:11 Down:11 Down:11 Down:11 Down:11 Down:11 Left:11 Down:11 Down:11 Down:11 Down:11 Down:11 Down:11 Down:11 Down:11 Down:11 Down:11 Down:11 Down:11 Right:11 Down:11 Up:5 wait:150
+# until:map=0&routine=0&lit=1:600 wait:30
+# pos:field:free_control_open_field_map_0 info
+
+# On across map 0 to the reachable point farthest from the town (896 pixels east, 1184 north).
+# Up:11 Up:11 Up:11 Up:11 Right:11 Right:11 Up:11 Up:11 Up:11 Up:11 Right:11 Right:11 Up:11 Up:11 Up:11 Up:11 Up:11 Up:11 Up:11 Up:11 Up:11 Up:11 Up:11 Up:11 Up:11 Up:11 Up:11 Up:11 Up:11 Up:11 Right:11 Up:11 Up:11 Right:11 Right:11 Up:11 Up:11 Up:11 Right:11 Right:11 Right:11 Right:11 Right:11 Right:11 Right:11 Right:11 Up:11 Right:11 Up:11 Up:11 Up:11 Right:11 Up:11 Up:11 Up:11 Up:11 Up:11 Up:11 Up:11 Up:11 Up:11 Right:11 Up:11 Right:11 Up:11 Right:11 Right:11 Right:11 Up:11 Up:11 Up:11 Up:11 Up:11 Up:11 Up:11 Up:11 Up:11 Up:11 Up:11 Right:11 Right:11 Up:11 Up:11 Right:11 Right:11 Right:11 Up:11 Up:11 Right:11 Right:11 Up:11
+# wait:10
+# pos:field_far:free_control_open_field_map_0_far_from_the_town info

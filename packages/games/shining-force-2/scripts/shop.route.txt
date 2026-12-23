@@ -1,0 +1,38 @@
+# A continuation of the opening route to the first shop, then the
+# shop check (buy one, sell it, buy two of another, open a second keeper's list).
+# Steps for tools/play.ts, starting from the position "after_battle" (the end of opening.route.txt).
+#   node packages/games/shining-force-2/tools/play.ts --from after_battle --steps packages/games/shining-force-2/scripts/shop.route.txt \
+#     --script packages/games/shining-force-2/scripts/shop.script.json --positions packages/games/shining-force-2/scripts/shop.positions.json
+# `fields` prints the six shop and storage fields, money and the first eight members' items.
+
+# Route step 8: back the way the party came. Map 57 down to 40, 40 to 21, 21 to 20, 20 to 19.
+walk:7,19 wait:150 idle
+walk:4,31 wait:150 idle
+walk:3,16 wait:150 idle
+# Map 20 puts the leader on a doorway square the layout calls closed: step off by hand.
+Right:14 wait:20 walk:6,37 wait:150 idle
+Left:14 wait:20 walk:22,5 Up:6 wait:30 wait:60
+# Up the stairs into map 20, then the stairs above that room, then the trigger square (type 5) at 27,52.
+Right:6 wait:60 text:C:300 idle
+walk:26,36 Left:6 wait:60 text:C:300 idle
+walk:27,52 text:C:600 idle
+# Route step 9 is the end of that scene (map 19). Out by the main door to the town, map 3.
+walk:26,30 Down:14 wait:150 idle mark:town_after_scene
+# Route step 11: the building with the counter (door at 7,22), keeper entity 6 (shop index 0).
+walk:7,24 Up:14 wait:20 Up:14 wait:20 talk:6 fields mark:shop_menu
+C:3 wait:60 C:3 wait:60 fields mark:shop_buy_list
+# Buy the first item (yes, then who: the leader), decline equipping it.
+C:3 wait:90 C:3 wait:90 C:3 wait:90 C:3 wait:90 C:3 wait:90 B:3 wait:90 fields mark:shop_bought
+C:3 wait:90 B:3 wait:60
+# Sell (left in the shop's menu): the leader, the third slot (right), yes.
+Left:3 wait:30 C:3 wait:150
+C:3 wait:90 C:3 wait:90 Right:3 wait:30
+C:3 wait:120 C:3 wait:120 fields mark:shop_sold
+# Back to buying: the second item, twice, for the second member and then the third.
+C:3 wait:90 B:3 wait:90 B:3 wait:90 B:3 wait:90 Up:3 wait:20 C:3 wait:150 Right:3 wait:30
+C:3 wait:90 C:3 wait:90 C:3 wait:90 Down:3 wait:20 Down:3 wait:20 C:3 wait:90
+C:3 wait:120 C:3 wait:120 fields
+C:3 wait:90 C:3 wait:90 C:3 wait:90 C:3 wait:90 C:3 wait:90 Down:3 wait:20 Down:3 wait:20
+C:3 wait:120 B:3 wait:120 fields mark:shop_bought_two
+# Out of that keeper; the other keeper behind the same counter (entity 29, shop index 15).
+C:3 wait:90 B:3 wait:90 B:3 wait:90 text:C:120 idle talk:29 fields C:3 wait:150 fields mark:shop_second_list

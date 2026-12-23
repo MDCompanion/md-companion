@@ -1,0 +1,8 @@
+# Route "conversation": from position "town", walk to the nearest other character on map 19 and talk.
+#   node packages/games/phantasy-star-4/tools/play.ts --from town --name conversation --route packages/games/phantasy-star-4/scripts/conversation.route.txt
+
+Up:32 go:Left:120 tap:C
+until:routine=8&win=1:120 wait:200
+pos:conversation:talking_text_on_screen_waiting_for_a_button_map_19 info
+# Close it again and check free control comes back.
+again:C:30:routine=0&win=0:20 info

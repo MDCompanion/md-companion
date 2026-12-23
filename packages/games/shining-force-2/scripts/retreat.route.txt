@@ -1,0 +1,10 @@
+# A branch of the opening route: the same battle, left by the leader's escape spell.
+# Steps for tools/play.ts, starting from the position "battle_start" (see lost.route.txt).
+#   node packages/games/shining-force-2/tools/play.ts --from battle_start --steps packages/games/shining-force-2/scripts/retreat.route.txt \
+#     --script packages/games/shining-force-2/scripts/retreat.script.json --positions packages/games/shining-force-2/scripts/retreat.positions.json
+
+# Two ally turns by the helper, then the leader: magic (left), first spell, first level, confirm.
+battle:2::6000
+C:3 wait:30 Left:3 wait:10 C:3 wait:40 mark:battle_spell_menu
+C:3 wait:40 C:3 wait:60 C:3 wait:60 mark:battle_retreating
+text:C:300 idle mark:after_retreat

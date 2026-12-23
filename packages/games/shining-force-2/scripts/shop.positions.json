@@ -1,0 +1,33 @@
+{
+ "frames": 68254,
+ "positions": [
+  {
+   "name": "town_after_scene",
+   "frame": 62778
+  },
+  {
+   "name": "shop_menu",
+   "frame": 63786
+  },
+  {
+   "name": "shop_buy_list",
+   "frame": 63912
+  },
+  {
+   "name": "shop_bought",
+   "frame": 64470
+  },
+  {
+   "name": "shop_sold",
+   "frame": 65277
+  },
+  {
+   "name": "shop_bought_two",
+   "frame": 67279
+  },
+  {
+   "name": "shop_second_list",
+   "frame": 68254
+  }
+ ]
+}

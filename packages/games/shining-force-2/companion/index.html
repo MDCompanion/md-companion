@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shining Force II</title>
+<style>
+  /* The companion: what this playthrough has shown so far, fed by the game as it is played.
+     One status line, then panels: one at a time, or several side by side where there is room.
+     page.ts picks the layout from the room #companion has (l-roomy, l-wide, l-tall, l-single,
+     l-handheld). With the game on this page (body.native) the game has the page and the
+     companion is a column beside it, or hidden (body.sf-gameonly); ?panels=1 is the companion
+     alone, for a window of its own. Structure only here: everything shown comes from the log. */
+  :root {
+    --bg: #0b0d12; --panel: #141821; --raised: #1c212d; --line: #262c3a; --text: #dfe4ec; --dim: #8a93a6;
+    --accent: #7aa2ff; --warn: #e8c170; --bad: #ff8b82; --ok: #56d364; --enemy: #ff9b70; --ally: #7fd0ff;
+    font-family: system-ui, "Segoe UI", Roboto, sans-serif; font-size: 16px; color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; background: var(--bg); color: var(--text); }
+  body { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); overflow: hidden; }
+  [hidden] { display: none !important; }
+  .dim { color: var(--dim); }
+
+  /* The game, when it runs in this page. */
+  #game { display: none; min-width: 0; min-height: 0; background: #000; }
+  #gamehost { flex: 1; min-height: 0; min-width: 0; display: flex; }
+  body.native { grid-template-columns: minmax(0, 1fr) clamp(400px, 30vw, 760px); }
+  body.native #game { display: flex; }
+  body.native #companion { border-left: 1px solid var(--line); }
+  body.native.sf-gameonly { grid-template-columns: minmax(0, 1fr); background: #000; }
+  body.native.sf-gameonly #companion { display: none; }
+  @media (max-aspect-ratio: 1/1) {
+    body.native:not(.sf-gameonly) { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 0.8fr) minmax(0, 1fr); }
+    body.native #companion { border-left: none; border-top: 1px solid var(--line); }
+  }
+
+  #companion { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  #companion button { font: inherit; color: var(--text); background: var(--raised); border: 1px solid var(--line); border-radius: 8px; cursor: pointer; min-height: 36px; padding: 0 12px; }
+  #companion button:active { background: #2a3142; }
+  #companion input[type="search"], #companion input[type="text"] { font: inherit; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; min-height: 38px; }
+
+  /* Status line: where the game is, the money, the playthrough; the connection is a dot. */
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 8px 12px 6px; flex: none; }
+  #where { font-size: 1.15rem; font-weight: 650; }
+  #scene { color: var(--dim); }
+  #money { font-variant-numeric: tabular-nums; color: var(--warn); font-weight: 600; }
+  .who { margin-left: auto; display: flex; align-items: center; gap: 8px; color: var(--dim); font-size: 0.9rem; min-width: 0; }
+  #camp { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 22ch; }
+  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--bad); flex: none; }
+  .dot.on { background: var(--ok); }
+  #link { display: flex; align-items: center; gap: 6px; background: none !important; border: none !important; color: var(--warn) !important; padding: 0 4px !important; }
+
+  /* "Last time": the previous session in a few lines, under the status line. */
+  .recap { position: relative; margin: 0 10px 8px; background: var(--panel); border: 1px solid #34405a; border-radius: 10px; padding: 10px 14px; max-height: 45%; overflow: auto; flex: none; }
+  .recap h2 { margin: 0 44px 4px 0; font-size: 1.05rem; }
+  .recap ul { margin: 4px 0 0; padding-left: 1.1em; }
+  .recap li { margin: 2px 0; }
+  #companion .recap .rclose { position: absolute; right: 6px; top: 6px; width: 40px; height: 40px; padding: 0; background: none; border: none; font-size: 1.3rem; color: var(--dim); }
+
+  /* Panels. A panel is a section with an id "p-<name>"; page.ts shows the ones the layout has room for. */
+  main { flex: 1; min-height: 0; display: grid; gap: 8px 10px; padding: 0 10px 10px; }
+  .l-single main, .l-tall main { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); grid-template-areas: "tabs" "a"; }
+  .l-wide main { grid-template-columns: minmax(0, 1.25fr) minmax(360px, 1fr); grid-template-rows: auto minmax(0, 1fr); grid-template-areas: "a tabs" "a b"; }
+  .l-roomy main { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); grid-template-areas: "a tabs tabs" "a b c"; }
+  .l-handheld main { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; grid-template-areas: "a" "tabs"; padding-bottom: 6px; }
+
+  #tabs { grid-area: tabs; display: flex; background: var(--panel); border-radius: 10px; padding: 3px; gap: 2px; min-width: 0; overflow-x: auto; }
+  #companion #tabs button { flex: 1 1 0; min-width: 0; min-height: 40px; border: none; background: none; color: var(--dim); font-weight: 600; border-radius: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 6px; }
+  #companion #tabs button.on { background: #2a3550; color: #fff; }
+  #companion #tabs button.pin::after { content: " \1F4CC"; font-size: 0.75em; }
+  .l-handheld #tabs { padding: 4px; gap: 4px; }
+  #companion .l-handheld #tabs button, .l-handheld #companion #tabs button { min-height: 64px; font-size: 1.05rem; }
+  .tabcount { font-weight: 400; opacity: 0.75; margin-left: 4px; font-variant-numeric: tabular-nums; }
+
+  .panel { display: none; flex-direction: column; min-width: 0; min-height: 0; background: var(--panel); border-radius: 10px; overflow: hidden; }
+  .panel.slot-a { grid-area: a; display: flex; }
+  .panel.slot-b { grid-area: b; display: flex; }
+  .panel.slot-c { grid-area: c; display: flex; }
+  .panel > h3 { margin: 0; padding: 10px 14px 4px; font-size: 0.8rem; font-weight: 600; color: var(--dim); text-transform: uppercase; letter-spacing: 0.05em; flex: none; }
+  .panel > .body { flex: 1; min-height: 0; overflow: auto; position: relative; }
+  .empty { color: var(--dim); padding: 14px; }
+  .failed { color: var(--bad); padding: 14px; }
+
+  /* Shared marks the panels use. */
+  .unv { color: var(--warn); font-size: 0.72rem; font-weight: 500; border: 1px solid var(--warn); border-radius: 3px; padding: 0 4px; margin-left: 6px; vertical-align: middle; white-space: nowrap; cursor: help; }
+  .probable { color: var(--dim); font-size: 0.72rem; border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; margin-left: 6px; white-space: nowrap; cursor: help; }
+  .low { color: var(--bad); font-weight: 600; }
+  .ally { color: var(--ally); }
+  .enemy { color: var(--enemy); }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th { color: var(--dim); font-weight: 500; font-size: 0.78rem; text-align: left; }
+  td, th { padding: 5px 6px; border-bottom: 1px solid var(--line); }
+  .bar { display: inline-block; width: 52px; height: 6px; border-radius: 3px; background: var(--raised); vertical-align: middle; overflow: hidden; }
+  .bar i { display: block; height: 100%; background: var(--ok); }
+  .bar.mp i { background: var(--accent); }
+  .bar.low i { background: var(--bad); }
+  .chip { display: inline-block; border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px; font-size: 0.8rem; margin: 1px 2px; white-space: nowrap; }
+  .tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--line); flex: none; }
+  .tools input[type="search"] { flex: 1 1 10em; min-width: 0; }
+
+  @media (pointer: coarse) { #companion button { min-height: 48px; } #companion #tabs button { min-height: 56px; } }
+  /* More room, larger type: a whole screen is read from further away. */
+  html.l-roomy { font-size: clamp(17px, 0.42vw + 8px, 24px); }
+  /* The handheld's lower screen (1280 x 960, touch): large type and targets. */
+  html.l-handheld { font-size: 20px; }
+  .l-handheld #companion button, .l-handheld #companion .recap .rclose { min-height: 52px; min-width: 52px; }
+</style>
+</head>
+<body>
+<!-- The game, when this page runs it: the player mounts itself here (packages/player/player.ts). -->
+<section id="game"><div id="gamehost"></div></section>
+<div id="companion">
+  <header>
+    <span id="where">Waiting for the game</span>
+    <span id="scene"></span>
+    <span id="money"></span>
+    <span class="who">
+      <span id="camp" title="This playthrough (press to name it)"></span>
+      <button id="recapbtn" hidden title="What happened last time you played">Last time</button>
+      <button id="link" title="Connection to the game"><span id="dot" class="dot"></span><span id="conn">connecting</span></button>
+    </span>
+  </header>
+  <section id="recap" class="recap" hidden aria-label="Last time"></section>
+  <main>
+    <nav id="tabs" aria-label="Panels"></nav>
+  </main>
+</div>
+<script type="module" src="/packages/games/shining-force-2/companion/page.ts"></script>
+</body>
+</html>

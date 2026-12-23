@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Starflight</title>
+<style>
+  /* The companion beside the game: one status line, the map, and the rest in tabs (or side by
+     side where there is room: page.ts picks m-roomy, m-wide, m-tall or m-single by the size of
+     #companion). The panels' own styles are companion/style.ts. */
+  html, body { height: 100%; margin: 0; background: #0b0d12; color: #dfe4ec; }
+  body { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); overflow: hidden; }
+  [hidden] { display: none !important; }
+  #game { display: none; min-width: 0; min-height: 0; background: #000; }
+  #gamehost { flex: 1; min-height: 0; min-width: 0; display: flex; }
+  body.native { grid-template-columns: minmax(0, 1fr) clamp(380px, 28vw, 640px); }
+  body.native #game { display: flex; }
+  body.native #companion { border-left: 1px solid #262c3a; }
+  body.native.sf-gameonly { grid-template-columns: minmax(0, 1fr); background: #000; }
+  body.native.sf-gameonly #companion { display: none; }
+  @media (max-aspect-ratio: 1/1) {
+    body.native:not(.sf-gameonly) { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 0.8fr) minmax(0, 1fr); }
+    body.native #companion { border-left: none; border-top: 1px solid #262c3a; }
+  }
+</style>
+</head>
+<body>
+<section id="game"><div id="gamehost"></div></section>
+<div id="companion" class="sf desk">
+  <header>
+    <span id="date" class="date">--:-- -- ----</span>
+    <span id="where" class="where dim">no data yet</span>
+    <span id="pos" class="pos"></span>
+    <span class="who">
+      <span id="camp"></span>
+      <button type="button" id="objnote" class="objnote" hidden title="A new objective: open Goals">New objective</button>
+      <button type="button" id="recapbtn" hidden title="What happened last time you played">Last time</button>
+      <button type="button" id="split" hidden title="Keep this game's journal and planet log separate from an earlier game with the same captain name">Separate log</button>
+      <button type="button" id="optbtn" title="Companion options" aria-expanded="false" aria-controls="opts">Options</button>
+      <button type="button" id="link" class="link" title="Connection to the game" aria-expanded="false"><span id="dot" class="dot"></span><span id="conn">connecting</span></button>
+    </span>
+    <div id="linkinfo" class="linkinfo" hidden></div>
+  </header>
+  <div id="opts" class="opts" hidden role="group" aria-label="Companion options">
+    <button type="button" class="rwarn" id="optobj"><span class="box"></span>Objectives <span class="dim">(the Goals tab and its notes)</span></button>
+    <button type="button" class="rwarn" id="opthint"><span class="box"></span>Hint buttons <span class="dim">(hints stay hidden until you ask)</span></button>
+    <button type="button" class="rwarn" id="opttype"><span class="box"></span>Keyboard types names <span class="dim">(where the game asks for a name: letters, Space, Backspace, Enter when done)</span></button>
+  </div>
+  <div id="notice" class="notice" hidden></div>
+  <div id="fuelwarn" class="fuelwarn" role="status" hidden></div>
+  <section id="recap" class="recap" hidden aria-label="Last time"></section>
+  <main>
+    <section class="map" data-panel="map"></section>
+    <nav id="tabs" class="tabs">
+      <button type="button" data-tab="map">Map</button>
+      <button type="button" data-tab="journal">Journal</button>
+      <button type="button" data-tab="goals" title="Objectives: what the game has given you to do">Goals<span class="count gcount" id="gcount"></span></button>
+      <button type="button" data-tab="systems" title="Travel log: the star systems you have been in, and their planets">Systems<span class="count pcount" id="pcount"></span></button>
+      <button type="button" data-tab="leads">Leads<span class="count" id="lcount"></span></button>
+      <button type="button" data-tab="ship">Ship</button>
+      <button type="button" data-tab="crew">Crew</button>
+      <button type="button" data-tab="bridge" title="The ship's stations: a click presses the game's own bridge menu">Bridge</button>
+    </nav>
+    <section class="pane p-journal" data-panel="journal"></section>
+    <section class="pane p-goals" data-panel="goals"></section>
+    <section class="pane p-planets" data-panel="systems"></section>
+    <section class="pane p-leads" data-panel="leads"></section>
+    <section class="pane p-ship" data-panel="ship"></section>
+    <section class="pane p-crew" data-panel="crew"></section>
+    <section class="pane p-bridge" data-panel="bridge"></section>
+  </main>
+</div>
+<script type="module" src="/packages/games/starflight/companion/page.ts"></script>
+</body>
+</html>

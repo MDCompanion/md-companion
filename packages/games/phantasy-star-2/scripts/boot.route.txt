@@ -1,0 +1,32 @@
+wait:900 Start:4 wait:120 Start:4 wait:120 C:3 wait:60 C:3 wait:60 C:3 wait:20 C:3 wait:20 Down:3 wait:10 Down:3 wait:10 Down:3 wait:10 Right:3 wait:10 Right:3 wait:10 C:3 wait:180
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+wait:120 Down:8 wait:30 wait:200 Down:16 wait:20 Right:16 wait:20 wait:300

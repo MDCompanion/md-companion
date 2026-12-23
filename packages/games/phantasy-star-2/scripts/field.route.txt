@@ -1,0 +1,93 @@
+wait:900 Start:4 wait:120 Start:4 wait:120 C:3 wait:60 C:3 wait:60 C:3 wait:20 C:3 wait:20 Down:3 wait:10 Down:3 wait:10 Down:3 wait:10 Right:3 wait:10 Right:3 wait:10 C:3 wait:180
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+C:3 wait:40
+wait:200
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+C:3 wait:40 info
+wait:60 B:3 wait:30 B:3 wait:30 info pos:ps2_town:free_control_map_4 go:Down:600 info go:Left:600 info go:Left:300 info wait:120 info pos:ps2_field:free_control_map_0 go:Left:300 info go:Down:300 info go:Left:300 info go:Up:300 info go:Left:300 info go:Down:300 info go:Up:300 info go:Down:300 info go:Up:300 info go:Down:300 info go:Up:300 info go:Down:300 info go:Left:300 info go:Up:300 info go:Left:300 info go:Down:300 info go:Left:300 info go:Up:300 info go:Left:300 info go:Down:300 info go:Up:300 info wait:40 pos:ps2_battle:battle_1 again:C:40:mode=12:200 info wait:120 info pos:ps2_field2:free_control_map_0 C:3 wait:40 pos:ps2_menu:menu_map_0 B:3 wait:40 go:Up:200 info

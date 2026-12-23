@@ -1,0 +1,22 @@
+# Route "save2": from position "saved" (the first slot already holds a save), take a few steps,
+# save through the game's own menu into the second slot, then power off and on (keeping the save
+# memory) and load the second slot from the title's menu. Made to prove which slot a save and a
+# load of the game's own went to.
+#   node packages/games/phantasy-star-4/tools/play.ts --from saved --name save2 --route packages/games/phantasy-star-4/scripts/save2.route.txt
+# The reset is recorded in the script as an event "reset" (tools/sweep.ts replays it).
+# Save files are scratch files under local/testsave/.
+
+wait:5 stats
+go:Left:40 wait:10 info
+# The menu opened with Start: its first entry saves; then down to the second slot.
+tap:Start wait:40 tap:C wait:40 tap:Down wait:20 tap:C wait:60 stats
+again:B:20:routine=0&win=0:10 wait:20
+pos:saved2:free_control_after_saving_in_the_second_slot_map_19 info
+battery:local/testsave/save2.bin
+
+# Power off and on; through the title to its menu; first entry (load), down to the second slot.
+reset
+wait:400 Start:4 wait:200 Start:4 wait:200
+tap:C wait:60 tap:Down wait:20 tap:C
+until:mode=12&routine=0&lit=1:900 wait:30
+pos:loaded2:free_control_after_loading_the_second_slot_map_19 info stats

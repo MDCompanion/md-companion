@@ -1,0 +1,17 @@
+{
+ "frames": 25528,
+ "positions": [
+  {
+   "name": "battle_spell_menu",
+   "frame": 24964
+  },
+  {
+   "name": "battle_retreating",
+   "frame": 25133
+  },
+  {
+   "name": "after_retreat",
+   "frame": 25528
+  }
+ ]
+}

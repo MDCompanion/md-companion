@@ -1,0 +1,21 @@
+# Route "boot": from power-on to the first moment of free play, a short walk and two menus.
+# Steps for tools/play.ts. Buttons and waits only; nothing here says what any screen shows.
+#   node packages/games/phantasy-star-4/tools/play.ts --name boot --route packages/games/phantasy-star-4/scripts/boot.route.txt
+
+wait:300 pos:logo
+wait:100 Start:4 wait:200 pos:title
+wait:100 Start:4 wait:200 pos:start_menu
+wait:100 Start:4 wait:90 pos:opening_text
+
+# The opening: scripted scenes on three maps, then a scene of scrolling text, all advanced with C.
+again:C:30:map=94&lit=1:20 wait:60 pos:scripted_scene
+again:C:30:map=0&camx=0&lit=1:200 wait:300 pos:opening_scroll
+again:C:30:map=19&lit=1:200
+again:C:30:routine=0&win=0:60 pos:town
+
+# A short walk, then the two menus, opened and closed.
+Down:40 Left:40 Up:40 Right:40 wait:10 pos:town_walked
+A:3 wait:40 pos:menu_field
+B:3 wait:40
+Start:3 wait:40 pos:menu_start
+B:3 wait:60

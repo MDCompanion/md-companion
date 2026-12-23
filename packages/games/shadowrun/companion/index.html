@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shadowrun</title>
+<style>
+  html, body { height: 100%; margin: 0; background: #000; color: #dfe4ec; font-family: system-ui, "Segoe UI", Roboto, sans-serif; }
+  body { display: grid; grid-template-columns: minmax(0, 1fr); overflow: hidden; }
+  #game { display: none; min-width: 0; min-height: 0; background: #000; }
+  #gamehost { flex: 1; min-height: 0; min-width: 0; display: flex; }
+  body.native { grid-template-columns: minmax(0, 1fr) clamp(260px, 24vw, 440px); }
+  body.native #game { display: flex; }
+  body.native.sf-gameonly { grid-template-columns: minmax(0, 1fr); }
+  body.native.sf-gameonly #companion { display: none; }
+  #companion { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: #141821; border-left: 1px solid #262c3a; overflow: auto; }
+  header { padding: 10px 12px 4px; flex: none; }
+  .headrow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  h1 { margin: 0; font-size: 1rem; font-weight: 650; flex: 1 1 auto; }
+  .headbtns { display: flex; align-items: center; gap: 6px; }
+  .headbtns button { padding: 3px 8px; min-height: 28px; border: 1px solid #333a4a; border-radius: 6px; background: #1b202b; color: #dfe4ec; font: inherit; font-size: 0.8rem; cursor: pointer; white-space: nowrap; }
+  .headbtns .goalnote { background: #1d2a1f; border-color: #2f6b3c; color: #b7f0c0; }
+  .dim { color: #8a93a6; font-size: 0.85rem; }
+  #status { padding: 4px 12px 10px; flex: none; }
+  #danger { padding: 0 12px; flex: none; }
+  #maproot, #goalsroot, #taxiroot, #logroot, #peopleroot, #shopsroot, #runnersroot { flex: 1; min-height: 220px; padding: 0 12px 12px; overflow: hidden; }
+  #goalsroot .sr-goals-toggle { display: none; }
+  #tabs { display: flex; flex-wrap: wrap; gap: 5px; padding: 8px 12px 6px; border-top: 1px solid #262c3a; flex: none; }
+  #tabs button { flex: 1 0 auto; min-width: 0; padding: 0 6px; height: 32px; border: 2px solid #333a4a; border-radius: 6px; background: #1b202b; color: #dfe4ec; font: inherit; font-size: 0.85rem; cursor: pointer; }
+  #tabs button[aria-pressed="true"] { border-color: #f2d16b; background: #262b18; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<section id="game"><div id="gamehost"></div></section>
+<div id="companion">
+  <header>
+    <div class="headrow">
+      <h1>Shadowrun companion</h1>
+      <div class="headbtns">
+        <button type="button" id="goalnote" class="goalnote" hidden title="A new goal became active">New goal</button>
+        <button type="button" id="goalopt" aria-pressed="true" title="Show or hide the Goals tab">Goals: On</button>
+      </div>
+    </div>
+    <div class="dim" id="note">M shows or hides these panels.</div>
+  </header>
+  <div id="danger" hidden></div>
+  <div id="status"></div>
+  <div id="tabs" role="tablist">
+    <button type="button" data-show="maproot" aria-pressed="true">Map</button>
+    <button type="button" data-show="goalsroot" id="goalstab" aria-pressed="false">Goals</button>
+    <button type="button" data-show="taxiroot" aria-pressed="false">Taxi</button>
+    <button type="button" data-show="logroot" aria-pressed="false">Log</button>
+    <button type="button" data-show="peopleroot" aria-pressed="false">People</button>
+    <button type="button" data-show="shopsroot" aria-pressed="false">Shops</button>
+    <button type="button" data-show="runnersroot" aria-pressed="false">Runners</button>
+  </div>
+  <div id="maproot"></div>
+  <div id="goalsroot" hidden></div>
+  <div id="taxiroot" hidden></div>
+  <div id="logroot" hidden></div>
+  <div id="peopleroot" hidden></div>
+  <div id="shopsroot" hidden></div>
+  <div id="runnersroot" hidden></div>
+</div>
+<script type="module" src="/packages/games/shadowrun/companion/page.ts"></script>
+</body>
+</html>

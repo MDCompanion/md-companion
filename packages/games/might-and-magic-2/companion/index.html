@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Might and Magic</title>
+<style>
+  html, body { height: 100%; margin: 0; background: #000; color: #dfe4ec; font-family: system-ui, "Segoe UI", Roboto, sans-serif; }
+  body { display: grid; grid-template-columns: minmax(0, 1fr); overflow: hidden; }
+  #game { display: none; min-width: 0; min-height: 0; background: #000; }
+  #gamehost { flex: 1; min-height: 0; min-width: 0; display: flex; }
+  body.native { grid-template-columns: minmax(0, 1fr) clamp(300px, 30vw, 560px); }
+  body.native #game { display: flex; }
+  body.native.sf-gameonly { grid-template-columns: minmax(0, 1fr); }
+  body.native.sf-gameonly #companion { display: none; }
+  #companion { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: #141821; border-left: 1px solid #262c3a; overflow: auto; }
+  /* Each panel is one section, so a later window or second screen can show it alone
+     (?panel=map, world, battle, bestiary, here, skills, party, journal, quests, spells, hirelings, town or codex). Alone, a panel fills the page: a PC window or the
+     1280 by 960 bottom screen. */
+  .panel { padding: 8px 12px; border-top: 1px solid #262c3a; }
+  .panel:first-child { border-top: 0; }
+  body.one .panel { display: none; }
+  body.one-map #panel-map, body.one-world #panel-map, body.one-battle #panel-map, body.one-bestiary #panel-map, body.one-here #panel-here, body.one-skills #panel-skills, body.one-party #panel-party, body.one-journal #panel-journal, body.one-quests #panel-quests, body.one-spells #panel-spells, body.one-hirelings #panel-hirelings, body.one-town #panel-town, body.one-codex #panel-codex { display: block; border-top: 0; }
+  #codexlist { max-height: 36vh; overflow-y: auto; }
+  body.one #codexlist { max-height: 48vh; }
+  .codexrow { cursor: pointer; }
+  #codexdetail h2 { margin: 8px 0 2px; font-size: 0.95rem; }
+  #spells h2, #town h2 { margin: 8px 0 2px; font-size: 0.95rem; }
+  #journal { max-height: 40vh; overflow-y: auto; }
+  body.one #journal { max-height: none; }
+  #journal .line .dim { display: block; }
+  #panel-recap { background: #1b2233; border-bottom: 1px solid #6f86c0; }
+  #panel-recap h2 { margin: 0 0 4px; font-size: 1rem; }
+  #quests h2 { margin: 8px 0 2px; font-size: 0.95rem; }
+  body.one-map .tabs, body.one-world .tabs, body.one-battle .tabs, body.one-bestiary .tabs { display: none; }
+  body.one-battle #maprow, body.one-bestiary #maprow, body.one-battle #ages, body.one-bestiary #ages { display: none; }
+  .tabs { flex-wrap: wrap; }
+  .card { padding: 5px 0; border-top: 1px solid #262c3a; }
+  .card b { font-weight: 650; }
+  .card .hp { color: #c5cad6; font-variant-numeric: tabular-nums; }
+  .card div { font-size: 0.9em; color: #c5cad6; }
+  details.card summary { cursor: pointer; }
+  .item { cursor: pointer; text-decoration: underline dotted; }
+  .item.on { color: #7fd08f; }
+  #compare { margin-top: 6px; padding-top: 4px; border-top: 1px solid #343c4f; font-size: 0.9rem; }
+  body.one #compare { font-size: 1em; }
+  .better { color: #7fd08f; }
+  .worse { color: #d07070; }
+  body.one #map { max-width: min(100%, 78vh); }
+  body.one #world { max-width: min(100%, 97.5vh); }
+  body.one .panel { font-size: 1.2rem; }
+  body.one .line, body.one .dim, body.one .more, body.one .warn { font-size: 1em; }
+  body.one h1 { font-size: 1.3em; }
+  .tabs { display: flex; gap: 6px; margin: 4px 0; }
+  .tabs button { min-height: 34px; padding: 3px 14px; }
+  .tabs button.on { background: #34405c; border-color: #6f86c0; }
+  #world { aspect-ratio: 5 / 4; max-width: 640px; image-rendering: pixelated; cursor: default; }
+  .line { padding: 3px 0; border-top: 1px solid #262c3a; font-size: 0.9rem; }
+  .line.unseen { color: #a9b1c4; }
+  .ok { color: #7fd08f; }
+  .lack { color: #e0b15a; }
+  .warn { color: #e0b15a; font-size: 0.9rem; }
+  h1 { margin: 0 0 4px; font-size: 1rem; font-weight: 650; }
+  .dim { color: #8a93a6; font-size: 0.85rem; }
+  [hidden] { display: none !important; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 4px 0; }
+  select, input, button { background: #1d2330; color: #dfe4ec; border: 1px solid #343c4f; border-radius: 4px; padding: 3px 6px; font: inherit; font-size: 0.9rem; }
+  input { flex: 1; min-width: 0; }
+  canvas { background: #0b0d12; display: block; width: 100%; max-width: 480px; aspect-ratio: 1; cursor: crosshair; }
+  .member { display: grid; grid-template-columns: 1fr auto; gap: 0 12px; padding: 5px 0; border-top: 1px solid #262c3a; }
+  .member b { font-weight: 650; }
+  .nums { color: #c5cad6; font-variant-numeric: tabular-nums; }
+  .more { grid-column: 1 / -1; color: #8a93a6; font-size: 0.85rem; }
+  .hurt { color: #e0b15a; }
+  .down { color: #d07070; }
+</style>
+</head>
+<body>
+<section id="game"><div id="gamehost"></div></section>
+<div id="companion">
+  <section class="panel" id="panel-recap" hidden>
+    <div id="recap"></div>
+  </section>
+  <section class="panel" id="panel-map">
+    <h1 id="where">Automap</h1>
+    <div class="row" id="maprow">
+      <label for="mode">Automap</label>
+      <select id="mode"></select>
+      <label for="layoutmode">Full layout</label>
+      <select id="layoutmode"><option value="off">Off</option><option value="on">On</option></select>
+      <span class="dim" id="at"></span>
+    </div>
+    <div class="tabs">
+      <button id="tab-area" class="on">Area map</button>
+      <button id="tab-world">World map</button>
+      <button id="tab-battle">Battle</button>
+      <button id="tab-bestiary">Bestiary</button>
+    </div>
+    <div class="warn" id="ages"></div>
+    <canvas id="map" width="480" height="480"></canvas>
+    <canvas id="world" width="640" height="512" hidden></canvas>
+    <div class="dim" id="worldkey" hidden>White in a red ring: the party. Yellow: a town. Pink: a castle. Orange: a cave.</div>
+    <div id="foepanel" hidden>
+      <div class="row">
+        <label for="foes">Foe details</label>
+        <select id="foes"></select>
+        <span class="dim" id="foecount"></span>
+      </div>
+      <div id="battle"></div>
+      <div id="bestiary"></div>
+    </div>
+    <div class="dim" id="why"></div>
+    <div class="dim" id="picked">Click a square for the way there and a note. M shows or hides these panels.</div>
+    <div class="row" id="noterow" hidden>
+      <input id="note" maxlength="80" placeholder="Note on this square">
+      <button id="save">Save note</button>
+      <button id="clear">Clear way</button>
+    </div>
+    <div class="row" id="walkrow">
+      <label for="walkmode">Tap to walk</label>
+      <select id="walkmode"><option value="off">Off</option><option value="on">On</option></select>
+      <button id="walkthere" hidden>Walk there</button>
+      <button id="walkstop" hidden>Stop walking</button>
+    </div>
+    <div class="dim" id="walkline"></div>
+  </section>
+  <section class="panel" id="panel-here">
+    <h1 id="heretitle">What's here</h1>
+    <div class="row">
+      <label for="notes">Place notes</label>
+      <select id="notes"></select>
+    </div>
+    <div id="here"></div>
+  </section>
+  <section class="panel" id="panel-town">
+    <h1>Town board</h1>
+    <div class="dim">Services follow the Place notes setting; the blacksmith's lists follow Item compare.</div>
+    <div id="town"></div>
+  </section>
+  <section class="panel" id="panel-skills">
+    <h1>Skills check</h1>
+    <div id="skills"></div>
+  </section>
+  <section class="panel" id="panel-journal">
+    <h1>Journal</h1>
+    <div class="row">
+      <input id="search" maxlength="40" placeholder="Search the journal">
+      <select id="journalfilter"></select>
+    </div>
+    <div class="dim" id="journalcount"></div>
+    <div id="journal"></div>
+  </section>
+  <section class="panel" id="panel-quests">
+    <h1>Quest log</h1>
+    <div class="row">
+      <label for="questlevel">Reveal</label>
+      <select id="questlevel"></select>
+    </div>
+    <div id="quests"></div>
+  </section>
+  <section class="panel" id="panel-spells">
+    <h1>Spell book</h1>
+    <div class="row">
+      <label for="spelllevel">Spell book</label>
+      <select id="spelllevel"></select>
+    </div>
+    <div id="spells"></div>
+  </section>
+  <section class="panel" id="panel-hirelings">
+    <h1>Hirelings</h1>
+    <div class="row">
+      <label for="hirelevel">Hirelings</label>
+      <select id="hirelevel"></select>
+    </div>
+    <div id="hirelings"></div>
+  </section>
+  <section class="panel" id="panel-codex" hidden>
+    <h1>Codex</h1>
+    <div class="tabs" id="codextabs"></div>
+    <div class="row">
+      <input id="codexsearch" type="search" maxlength="40" placeholder="Search names" aria-label="Search the codex by name" autocomplete="off">
+      <span class="dim" id="codexcount"></span>
+    </div>
+    <div id="codexlist"></div>
+    <div id="codexdetail"></div>
+  </section>
+  <section class="panel" id="panel-party">
+    <h1>Party</h1>
+    <div id="party"></div>
+    <div class="row">
+      <label for="comparemode">Item compare</label>
+      <select id="comparemode"><option value="off">Off</option><option value="on">On</option></select>
+    </div>
+    <div class="row">
+      <label for="codexmode">Codex</label>
+      <select id="codexmode"><option value="off">Off</option><option value="on">On</option></select>
+    </div>
+    <div id="gear"></div>
+    <div id="compare"></div>
+  </section>
+</div>
+<script type="module" src="/packages/games/might-and-magic-2/companion/page.ts"></script>
+</body>
+</html>

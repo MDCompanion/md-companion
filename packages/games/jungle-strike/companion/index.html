@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jungle Strike</title>
+<style>
+  html, body { height: 100%; margin: 0; background: #000; color: #dfe4ec; font-family: system-ui, "Segoe UI", Roboto, sans-serif; }
+  body { display: grid; grid-template-columns: minmax(0, 1fr); overflow: hidden; }
+  #game { display: none; min-width: 0; min-height: 0; background: #000; }
+  #gamehost { flex: 1; min-height: 0; min-width: 0; display: flex; }
+  body.native { grid-template-columns: minmax(0, 1fr) clamp(240px, 22vw, 420px); }
+  body.native #game { display: flex; }
+  body.native.sf-gameonly { grid-template-columns: minmax(0, 1fr); }
+  body.native.sf-gameonly #companion { display: none; }
+  #companion { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: #141821; border-left: 1px solid #262c3a; }
+  header { padding: 10px 12px 4px; flex: none; }
+  h1 { margin: 0; font-size: 1rem; font-weight: 650; }
+  #note { color: #8a93a6; font-size: 0.85rem; margin-top: 2px; }
+  #status { flex: none; padding: 4px 12px 8px; display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-variant-numeric: tabular-nums; }
+  #status b { font-weight: 650; color: #c5cad6; }
+  #where { padding: 0 12px 4px; font-weight: 650; }
+  #wrap { flex: 1; min-height: 0; overflow: auto; padding: 0 12px 12px; }
+  canvas { background: #0b0d12; image-rendering: pixelated; }
+  #key { display: grid; grid-template-columns: auto 1fr auto; gap: 3px 8px; align-items: center; padding-top: 10px; font-size: 0.9rem; }
+  #key canvas { background: none; }
+  #key b { font-weight: 650; color: #c5cad6; font-variant-numeric: tabular-nums; }
+  #key .goal { color: #ffd9d4; font-weight: 650; }
+  #key .more { color: #8a93a6; }
+  #option { display: block; padding-top: 10px; font-size: 0.9rem; color: #c5cad6; cursor: pointer; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<section id="game"><div id="gamehost"></div></section>
+<div id="companion">
+  <header>
+    <h1>Status, level map and missions</h1>
+    <div id="note">Off until Companion is beside the game. M shows or hides these panels.</div>
+  </header>
+  <div id="status"></div>
+  <div id="where">Level map</div>
+  <div id="wrap"><canvas id="map" width="200" height="300"></canvas><div id="key"></div><label id="option" hidden><input type="checkbox" id="allmissions"> Show all missions</label></div>
+</div>
+<script type="module" src="/packages/games/desert-strike/companion/page.ts"></script>
+</body>
+</html>

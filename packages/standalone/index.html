@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>MD Companion</title>
+</head>
+<body>
+<!-- The player with no server: boot.ts keeps the ROM files and saves in the
+     page's own storage and shows the chooser, the ROM picker or the game. cli/build.ts writes this
+     file with the scripts as plain JavaScript (and data-defaults="handheld" on <html> with
+     --handheld). -->
+<div id="game"></div>
+<script type="module" src="/packages/standalone/boot.ts"></script>
+</body>
+</html>

@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fantastic Dizzy</title>
+<style>
+  html, body { height: 100%; margin: 0; background: #000; color: #dfe4ec; font-family: system-ui, "Segoe UI", Roboto, sans-serif; }
+  body { display: grid; grid-template-columns: minmax(0, 1fr); overflow: hidden; }
+  #game { display: none; min-width: 0; min-height: 0; background: #000; }
+  #gamehost { flex: 1; min-height: 0; min-width: 0; display: flex; }
+  body.native { grid-template-columns: minmax(0, 1fr) clamp(260px, 24vw, 440px); }
+  body.native #game { display: flex; }
+  body.native.sf-gameonly { grid-template-columns: minmax(0, 1fr); }
+  body.native.sf-gameonly #companion { display: none; }
+  #companion { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: #141821; border-left: 1px solid #262c3a; overflow: auto; }
+  header { padding: 10px 12px 4px; flex: none; }
+  h1 { margin: 0; font-size: 1rem; font-weight: 650; }
+  .dim { color: #8a93a6; font-size: 0.85rem; }
+  #statusroot { flex: none; padding: 4px 12px 10px; }
+  #maproot { flex: 1; min-height: 220px; padding: 8px 12px 12px; border-top: 1px solid #262c3a; overflow: hidden; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<section id="game"><div id="gamehost"></div></section>
+<div id="companion">
+  <header>
+    <h1>Status and map</h1>
+    <div class="dim" id="note">M shows or hides these panels.</div>
+  </header>
+  <div id="statusroot"></div>
+  <div id="maproot"></div>
+</div>
+<script type="module" src="/packages/games/fantastic-dizzy/companion/page.ts"></script>
+</body>
+</html>
