@@ -36,6 +36,8 @@ rewritten from hardware documents:
 
 This list covers those parts only. The sound code was not rewritten as a whole.
 
+The sound implementation in `sound.ts` follows some of the timing behaviour of Genesis Plus GX, including the calculation of 68000 wait states during Z80 bus access. This calculation matches an earlier implementation in Genesis Plus GX.
+
 ## Console core (68000 BCD instructions)
 
 - **`NBCD`, `ABCD`, and `SBCD` in `packages/machine/src/m68k.ts`** follow the BCD arithmetic and
