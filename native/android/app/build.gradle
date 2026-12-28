@@ -50,6 +50,9 @@ android {
             // Android runs the Java of a debuggable app slowly. With -Pinspect, `run-as` can read the app's files.
             debuggable project.hasProperty('inspect')
             vcsInfo.include = false
+            // Installs beside the released app, with its own saves.
+            applicationIdSuffix '.dev'
+            manifestPlaceholders = [appLabel: 'MD Companion (Dev)']
         }
         // Not signed here.
         release {
