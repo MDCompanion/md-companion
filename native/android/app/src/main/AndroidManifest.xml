@@ -19,7 +19,82 @@
             android:exported="true"
             android:screenOrientation="sensorLandscape"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|touchscreen|locale|layoutDirection|colorMode|fontWeightAdjustment|mcc|mnc"
-            android:launchMode="singleTask" />
+            android:launchMode="singleTask">
+            <!-- A ROM opened from another app, such as a game launcher. Only content URIs: MainActivity takes no other. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:host="*" />
+                <data android:mimeType="*/*" />
+                <!-- Android 12 and later match the end of the path. Android 11 ignores these and needs the patterns,
+                     where each dot in the name takes a pattern of its own. -->
+                <data android:pathSuffix=".md" />
+                <data android:pathSuffix=".MD" />
+                <data android:pathSuffix=".gen" />
+                <data android:pathSuffix=".GEN" />
+                <data android:pathSuffix=".bin" />
+                <data android:pathSuffix=".BIN" />
+                <data android:pathSuffix=".smd" />
+                <data android:pathSuffix=".SMD" />
+                <data android:pathSuffix=".sgd" />
+                <data android:pathSuffix=".SGD" />
+                <data android:pathSuffix=".68k" />
+                <data android:pathSuffix=".68K" />
+                <data android:pathSuffix=".zip" />
+                <data android:pathSuffix=".ZIP" />
+                <data android:pathSuffix=".7z" />
+                <data android:pathSuffix=".7Z" />
+                <data android:pathPattern=".*\\.md" />
+                <data android:pathPattern=".*\\..*\\.md" />
+                <data android:pathPattern=".*\\..*\\..*\\.md" />
+                <data android:pathPattern=".*\\.MD" />
+                <data android:pathPattern=".*\\..*\\.MD" />
+                <data android:pathPattern=".*\\..*\\..*\\.MD" />
+                <data android:pathPattern=".*\\.gen" />
+                <data android:pathPattern=".*\\..*\\.gen" />
+                <data android:pathPattern=".*\\..*\\..*\\.gen" />
+                <data android:pathPattern=".*\\.GEN" />
+                <data android:pathPattern=".*\\..*\\.GEN" />
+                <data android:pathPattern=".*\\..*\\..*\\.GEN" />
+                <data android:pathPattern=".*\\.bin" />
+                <data android:pathPattern=".*\\..*\\.bin" />
+                <data android:pathPattern=".*\\..*\\..*\\.bin" />
+                <data android:pathPattern=".*\\.BIN" />
+                <data android:pathPattern=".*\\..*\\.BIN" />
+                <data android:pathPattern=".*\\..*\\..*\\.BIN" />
+                <data android:pathPattern=".*\\.smd" />
+                <data android:pathPattern=".*\\..*\\.smd" />
+                <data android:pathPattern=".*\\..*\\..*\\.smd" />
+                <data android:pathPattern=".*\\.SMD" />
+                <data android:pathPattern=".*\\..*\\.SMD" />
+                <data android:pathPattern=".*\\..*\\..*\\.SMD" />
+                <data android:pathPattern=".*\\.sgd" />
+                <data android:pathPattern=".*\\..*\\.sgd" />
+                <data android:pathPattern=".*\\..*\\..*\\.sgd" />
+                <data android:pathPattern=".*\\.SGD" />
+                <data android:pathPattern=".*\\..*\\.SGD" />
+                <data android:pathPattern=".*\\..*\\..*\\.SGD" />
+                <data android:pathPattern=".*\\.68k" />
+                <data android:pathPattern=".*\\..*\\.68k" />
+                <data android:pathPattern=".*\\..*\\..*\\.68k" />
+                <data android:pathPattern=".*\\.68K" />
+                <data android:pathPattern=".*\\..*\\.68K" />
+                <data android:pathPattern=".*\\..*\\..*\\.68K" />
+                <data android:pathPattern=".*\\.zip" />
+                <data android:pathPattern=".*\\..*\\.zip" />
+                <data android:pathPattern=".*\\..*\\..*\\.zip" />
+                <data android:pathPattern=".*\\.ZIP" />
+                <data android:pathPattern=".*\\..*\\.ZIP" />
+                <data android:pathPattern=".*\\..*\\..*\\.ZIP" />
+                <data android:pathPattern=".*\\.7z" />
+                <data android:pathPattern=".*\\..*\\.7z" />
+                <data android:pathPattern=".*\\..*\\..*\\.7z" />
+                <data android:pathPattern=".*\\.7Z" />
+                <data android:pathPattern=".*\\..*\\.7Z" />
+                <data android:pathPattern=".*\\..*\\..*\\.7Z" />
+            </intent-filter>
+        </activity>
 
         <!-- The name of the versions up to 0.70. Frontends and icons on home screens start the app by it. -->
         <activity-alias
