@@ -76,8 +76,28 @@ pub fn status(ram: &[u8]) -> Status {
 
 pub struct Seen {
     pub status: Status,
+    pub landing: &'static str,
 }
-say::fields!(Seen { status });
+say::fields!(Seen { status, landing });
+
+/// The flight cursor changes before the game chooses the arrival point. Read the destination's
+/// flag, not the previous room or the entry word that is cleared when moving the cursor.
+fn landing(rom: &[u8], ram: &[u8]) -> &'static str {
+    let place = ram.u16(0x8f34);
+    if state(ram) != FLIES || !(1..=7).contains(&place)
+        || ram.u8(0xeef9) != 0 || ram.u8(0xeefa) != 0
+        || rom.len() != 0x80000 || rom.u16(0x9d82) != 0xeebf
+        || rom.u32(0x9d8c) != 0x31fb0008 || rom.u16(0x9d90) != 0x8f74
+        || rom.u16(0x9d96 + place * 2) == 0
+    {
+        return "";
+    }
+    match ram.u8(0xeebf + place) {
+        0 => "From the beginning",
+        0xff => "From the return point",
+        _ => "",
+    }
+}
 
 #[derive(Default)]
 pub struct Reader;
@@ -85,7 +105,7 @@ pub struct Reader;
 impl View for Reader {
     type Seen = Seen;
 
-    fn read(&mut self, _rom: &[u8], ram: &[u8], _frame: u64) -> Seen {
-        Seen { status: status(ram) }
+    fn read(&mut self, rom: &[u8], ram: &[u8], _frame: u64) -> Seen {
+        Seen { status: status(ram), landing: landing(rom, ram) }
     }
 }

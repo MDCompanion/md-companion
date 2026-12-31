@@ -548,7 +548,7 @@ mod tests {
     fn old_states_load() {
         let rom = cartridge();
         for oldest in [false, true] {
-            let setup = Settings { region: Region::Overseas, six_button: false, saves: None };
+            let setup = Settings { region: Region::Overseas, six_button: false, ..Default::default() };
             let mut console = Genesis::new(rom.clone(), setup, Playing::plain(Box::new(Renderer::new())));
             assert_eq!(begin(&mut console, &old(oldest), &rom, None, &[]), Ok(()));
             let state = console.save_state();

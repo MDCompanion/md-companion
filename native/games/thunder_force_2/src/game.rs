@@ -7,7 +7,7 @@ pub static GAME: Game = Game {
     six_button: false,
     speed_steps: false,
     tall_table: false,
-    button_names: Table(&[]),
+    button_names: Table(&[("A", "Change weapon"), ("B", "Fire, or hold to keep firing"), ("C", "Change weapon")]),
     touch_names: Table(&[]),
     right_stick: Table(&[]),
     title_buttons: &[],
@@ -48,6 +48,61 @@ pub static CARTRIDGES: &[Cartridge] = &[
         needs: None,
     },
 ];
+// Both releases check the word sum at startup. Each option balances its own changes
+// in a separate padding word. Only the instruction addresses differ between releases.
+const fn lives(at: u32) -> [Change; 2] {
+    [
+        Edit { at, expect: &[0x31, 0xfc, 0x00, 0x03, 0x98, 0x28], put: &[0x31, 0xfc, 0x00, 0x09, 0x98, 0x28] },
+        Edit { at: 0x7fff0, expect: &[0xff, 0xff], put: &[0xff, 0xf9] },
+    ]
+}
+
+const fn weapons(top: u32, claws: u32, side: u32) -> [Change; 4] {
+    [
+        Edit {
+            at: top,
+            expect: &[0x42, 0x79, 0x00, 0xff, 0x9a, 0x00, 0x42, 0x78],
+            put: &[
+                0x4e, 0x71, 0x4e, 0x71, 0x4e, 0x71, 0x4e, 0x71, 0x4e, 0x71, 0x4e, 0x71, 0x4e, 0x71, 0x4e, 0x71, 0x4e, 0x71,
+            ],
+        },
+        Edit { at: claws, expect: &[0x42, 0x78, 0x9a, 0x04], put: &[0x4e, 0x71, 0x4e, 0x71] },
+        Edit {
+            at: side,
+            expect: &[0x42, 0x78, 0x99, 0xf4, 0x42, 0xb8, 0x99, 0xf6, 0x42, 0x78, 0x99, 0xfa],
+            put: &[0x4e, 0x71, 0x4e, 0x71, 0x4e, 0x71, 0x4e, 0x71, 0x4e, 0x71, 0x4e, 0x71],
+        },
+        Edit { at: 0x7fff2, expect: &[0xff, 0xff], put: &[0xaf, 0x66] },
+    ]
+}
+
+const fn interval(at: u32) -> Change {
+    Edit {
+        at,
+        expect: &[0x06, 0xb8, 0x00, 0x00, 0x27, 0x10, 0x98, 0x1e],
+        put: &[0x06, 0xb8, 0x00, 0x00, 0x13, 0x88, 0x98, 0x1e],
+    }
+}
+
+const fn extra_lives(first: u32, awards: [u32; 3]) -> [Change; 5] {
+    [
+        Edit {
+            at: first,
+            expect: &[0x21, 0xfc, 0x00, 0x00, 0x07, 0xd0, 0x98, 0x1e],
+            put: &[0x21, 0xfc, 0x00, 0x00, 0x03, 0xe8, 0x98, 0x1e],
+        },
+        interval(awards[0]),
+        interval(awards[1]),
+        interval(awards[2]),
+        Edit { at: 0x7fff4, expect: &[0xff, 0xff], put: &[0x3e, 0x7f] },
+    ]
+}
+
+const fn option(id: &'static str, label: &'static str, edits: &'static [Change]) -> Choice {
+    Choice { value: "on", label, suggest: None, patch: Patch { id, edits }, moves: true }
+}
+
+// US first, then Japan MD. The three award sites do not all move by the same amount.
 pub static TWEAKS: &[Tweak] = &[
     Tweak {
         id: "lives",
@@ -58,23 +113,8 @@ pub static TWEAKS: &[Tweak] = &[
         pad: Table(&[]),
         keys: Table(&[]),
         choices: &[
-            Choice {
-                value: "on",
-                label: "9",
-                suggest: None,
-                patch: Patch {
-                    id: "nine-lives",
-                    edits: &[
-                        Edit {
-                            at: 0x8fe,
-                            expect: &[0x31, 0xfc, 0x00, 0x03, 0x98, 0x28],
-                            put: &[0x31, 0xfc, 0x00, 0x09, 0x98, 0x28],
-                        },
-                        Edit { at: 0x7fff0, expect: &[0xff, 0xff], put: &[0xff, 0xf9] },
-                    ],
-                },
-                moves: true,
-            },
+            option("nine-lives", "9", &const { lives(0x8fe) }),
+            option("nine-lives", "9", &const { lives(0x8f8) }),
         ],
     },
     Tweak {
@@ -86,32 +126,8 @@ pub static TWEAKS: &[Tweak] = &[
         pad: Table(&[]),
         keys: Table(&[]),
         choices: &[
-            Choice {
-                value: "on",
-                label: "Kept",
-                suggest: None,
-                patch: Patch {
-                    id: "keep-weapons",
-                    edits: &[
-                        Edit {
-                            at: 0x1e1a,
-                            expect: &[0x42, 0x79, 0x00, 0xff, 0x9a, 0x00, 0x42, 0x78],
-                            put: &[
-                                0x4e, 0x71, 0x4e, 0x71, 0x4e, 0x71, 0x4e, 0x71, 0x4e, 0x71, 0x4e, 0x71, 0x4e, 0x71,
-                                0x4e, 0x71, 0x4e, 0x71,
-                            ],
-                        },
-                        Edit { at: 0x1364, expect: &[0x42, 0x78, 0x9a, 0x04], put: &[0x4e, 0x71, 0x4e, 0x71] },
-                        Edit {
-                            at: 0x1378,
-                            expect: &[0x42, 0x78, 0x99, 0xf4, 0x42, 0xb8, 0x99, 0xf6, 0x42, 0x78, 0x99, 0xfa],
-                            put: &[0x4e, 0x71, 0x4e, 0x71, 0x4e, 0x71, 0x4e, 0x71, 0x4e, 0x71, 0x4e, 0x71],
-                        },
-                        Edit { at: 0x7fff2, expect: &[0xff, 0xff], put: &[0xaf, 0x66] },
-                    ],
-                },
-                moves: true,
-            },
+            option("keep-weapons", "Kept", &const { weapons(0x1e1a, 0x1364, 0x1378) }),
+            option("keep-weapons", "Kept", &const { weapons(0x1e14, 0x135e, 0x1372) }),
         ],
     },
     Tweak {
@@ -123,38 +139,8 @@ pub static TWEAKS: &[Tweak] = &[
         pad: Table(&[]),
         keys: Table(&[]),
         choices: &[
-            Choice {
-                value: "on",
-                label: "10k / 50k",
-                suggest: None,
-                patch: Patch {
-                    id: "extra-lives",
-                    edits: &[
-                        Edit {
-                            at: 0x9c8,
-                            expect: &[0x21, 0xfc, 0x00, 0x00, 0x07, 0xd0, 0x98, 0x1e],
-                            put: &[0x21, 0xfc, 0x00, 0x00, 0x03, 0xe8, 0x98, 0x1e],
-                        },
-                        Edit {
-                            at: 0x62a,
-                            expect: &[0x06, 0xb8, 0x00, 0x00, 0x27, 0x10, 0x98, 0x1e],
-                            put: &[0x06, 0xb8, 0x00, 0x00, 0x13, 0x88, 0x98, 0x1e],
-                        },
-                        Edit {
-                            at: 0x7d8,
-                            expect: &[0x06, 0xb8, 0x00, 0x00, 0x27, 0x10, 0x98, 0x1e],
-                            put: &[0x06, 0xb8, 0x00, 0x00, 0x13, 0x88, 0x98, 0x1e],
-                        },
-                        Edit {
-                            at: 0x68fa,
-                            expect: &[0x06, 0xb8, 0x00, 0x00, 0x27, 0x10, 0x98, 0x1e],
-                            put: &[0x06, 0xb8, 0x00, 0x00, 0x13, 0x88, 0x98, 0x1e],
-                        },
-                        Edit { at: 0x7fff4, expect: &[0xff, 0xff], put: &[0x3e, 0x7f] },
-                    ],
-                },
-                moves: true,
-            },
+            option("extra-lives", "10k / 50k", &const { extra_lives(0x9c8, [0x62a, 0x7d8, 0x68fa]) }),
+            option("extra-lives", "10k / 50k", &const { extra_lives(0x9c2, [0x622, 0x7d6, 0x68f4]) }),
         ],
     },
 ];

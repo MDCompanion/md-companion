@@ -2,11 +2,12 @@
 //! The second screen of Streets of Rage 2: the player's state, and in plain pixels the foes, the moves and the fighters.
 
 use crate::facts::{Fighter, Foe, Id, Weapon, What, FIGHTERS, MOVES, PRICE};
+use crate::look;
 use crate::status::{Reader, Side, Street};
-use mdpages::sheet::{fitting, part, width, Rect, Sheet};
-use mdpages::ui::{Page, Pen, SMALL_HIGH};
-use mdpages::{Act, Console, Entry, Game, Kept, Room, Style, Wanted};
-use shared::streetpages;
+use mdpages::sheet::{part, Rect, Sheet};
+use mdpages::ui::{Look, Page, Pen, SMALL_HIGH};
+use mdpages::{Act, Console, Entry, Game, Kept, Now, Room, Style, Wanted};
+use shared::streetpages::{self, Beside};
 use shared::watched::Watched;
 
 const BACK: u32 = 0x0b1018;
@@ -21,6 +22,9 @@ const BLOOD: u32 = 0xff5a4a;
 const EMPTY: u32 = 0x05080c;
 /// The two players' marks.
 const PLAYER: [u32; 2] = [0xff8f80, 0x8fb8ff];
+/// What the look's colours take the place of, and what the pages mean something by.
+const OWN: [u32; 4] = [BACK, PLATE, LINE, TEXT];
+const MEANT: [u32; 6] = [CHOSEN, BEST, HARM, BLOOD, PLAYER[0], PLAYER[1]];
 
 const STYLE: &str = ".board { width: 100%; height: 100%; }";
 /// Name in `Kept`: the player's answer to "How to beat it".
@@ -34,6 +38,7 @@ pub fn earlier(record: &mut dyn FnMut(&str) -> Option<Vec<u8>>, kept: &mut Kept)
 
 pub struct FightPages {
     pub watched: Watched<Reader>,
+    look: Option<Look>,
 }
 
 /// Shows and hides how a guardian is beaten.
@@ -44,7 +49,13 @@ type P<'a> = Page<'a, Act<Help>>;
 
 impl FightPages {
     pub fn new(kept: &Kept) -> FightPages {
-        FightPages { watched: Watched::new(Reader { help: kept.is_on(HELP, false), ..Reader::default() }) }
+        FightPages { watched: Watched::new(Reader { help: kept.is_on(HELP, false), ..Reader::default() }), look: None }
+    }
+
+    /// The game's look from its cartridge, so that already the first words wear it.
+    pub fn with_rom(mut self, rom: &[u8]) -> FightPages {
+        self.look = look::from_rom(rom);
+        self
     }
 }
 
@@ -53,11 +64,30 @@ impl shared::pages::Follows for FightPages {}
 impl Game for FightPages {
     type Ask = Help;
 
-    const STYLE: Style = Style { sheets: &[streetpages::STYLE, STYLE], letters: [4.5, 4.5], look: &[] };
+    const STYLE: Style = Style { sheets: &[streetpages::STYLE, STYLE], letters: [5.0, 5.0], look: &[] };
     const FIRST: &'static str = "foes";
 
     fn after_frame(&mut self, c: &Console, _kept: &mut Kept) {
         self.watched.after_frame(c);
+    }
+
+    fn beside(&mut self, sides: [i32; 2], figures: &[i32]) {
+        self.watched.view.beside = Beside { sides, figures: figures.to_vec() };
+    }
+
+    fn set_state(&mut self, _state: &str, _frame: u64) {
+        self.watched.view.forget();
+    }
+
+    fn look(&self) -> Option<&Look> {
+        self.look.as_ref()
+    }
+
+    fn added_now(&self, key: &str) -> Now {
+        match key {
+            "help" => Now::Chosen(if self.watched.view.help { "On" } else { "Off" }.into()),
+            _ => Now::Unknown,
+        }
     }
 
     fn entries(&self) -> Vec<Entry> {
@@ -72,18 +102,19 @@ impl Game for FightPages {
     }
 
     fn page<'a>(&'a self, id: &str, room: Room<'a>, p: &mut P<'a>) {
-        let Some(seen) = self.watched.seen() else { return };
-        let unit = room.unit;
-        match (id, &seen.street) {
-            ("status", _) => streetpages::status(p, seen.status.as_ref()),
+        // Nothing is seen before the game's first frame; the pages then say what they wait for.
+        let seen = self.watched.seen();
+        let (unit, look) = (room.unit, room.look);
+        match (id, seen.and_then(|seen| seen.street.as_ref())) {
+            ("status", _) => streetpages::status(p, seen.and_then(|seen| seen.status.as_ref())),
             ("fighters", street) => {
                 let mine = || street.iter().flat_map(|s| &s.sides).map(|side| side.fighter).collect();
-                let chosen: Vec<usize> = seen.choosing.clone().unwrap_or_else(mine);
-                p.board(&["board"], [], move |pen| fighters(pen, &chosen, unit));
+                let chosen: Vec<usize> = seen.and_then(|seen| seen.choosing.clone()).unwrap_or_else(mine);
+                p.board(&["board"], [], move |pen| fighters(pen, &chosen, unit, look));
             }
-            (_, None) => p.say("div", &["street"], "This page fills when a stage starts."),
-            ("moves", Some(street)) => p.board(&["board"], [], move |pen| moves(pen, &street.sides, unit)),
-            (_, Some(street)) => p.board(&["board"], [Act::Do(Help)], move |pen| foes(pen, street, unit)),
+            (_, None) => p.say("div", &["street"], "Enter a stage."),
+            ("moves", Some(street)) => p.board(&["board"], [], move |pen| moves(pen, &street.sides, unit, look)),
+            (_, Some(street)) => p.board(&["board"], [Act::Do(Help)], move |pen| foes(pen, street, unit, look)),
         }
     }
 
@@ -109,14 +140,24 @@ fn middle(y: i32, high: i32, k: i32) -> i32 {
 }
 
 fn cost() -> String {
-    format!("Special: {PRICE} strength if it hits. Forward: always {PRICE}.")
+    format!("Normally {PRICE} HP on hit for Special, hit or miss for Forward.")
+}
+
+/// One scale for all the words of a column in the game's letters. In the small font each line has its own.
+fn even<'a>(s: &Sheet, look: Option<&Look>, words: impl Iterator<Item = &'a str>, wide: i32, k: i32) -> i32 {
+    look.and_then(|_| words.map(|words| s.fitting(words, wide, k)).min()).unwrap_or(k)
+}
+
+/// What the special moves cost, on more lines in the game's wider letters.
+fn cost_lines(s: &Sheet, look: Option<&Look>, wide: i32, k: i32) -> Vec<String> {
+    if look.is_some() { s.lines(&cost(), k, wide) } else { vec![cost()] }
 }
 
 type Figure = (&'static str, Box<dyn Fn(&Fighter) -> i32>);
 
 /// The four side by side; `chosen` holds the fighter under each player's mark.
-fn fighters(pen: &mut Pen, chosen: &[usize], unit: f32) {
-    let s = &mut Sheet::new(pen, BACK);
+fn fighters(pen: &mut Pen, chosen: &[usize], unit: f32, look: Option<&Look>) {
+    let s = &mut Sheet::inked(pen, OWN, &MEANT, look);
     let k = letters(s, unit);
     let pad = k * 2;
     let mut figures: Vec<Figure> = vec![
@@ -127,7 +168,8 @@ fn fighters(pen: &mut Pen, chosen: &[usize], unit: f32) {
     let own = figures.len();
     figures.extend(MOVES.iter().map(|m| (m.name, Box::new(|f: &Fighter| f.harm[m.id as usize]) as Box<dyn Fn(&Fighter) -> i32>)));
     let head = SMALL_HIGH * k * 2 + pad * 2;
-    let foot = SMALL_HIGH * k + pad * 2;
+    let costs = cost_lines(s, look, s.w - pad * 2, k);
+    let foot = (SMALL_HIGH * k + pad) * costs.len() as i32 + pad;
     let high = (s.h - head - foot) / (figures.len() as i32 + 1);
     let first = (s.w as f32 * 0.36).round() as i32;
     let wide = (s.w - first) / FIGHTERS.len() as i32;
@@ -135,13 +177,15 @@ fn fighters(pen: &mut Pen, chosen: &[usize], unit: f32) {
     for (i, f) in FIGHTERS.iter().enumerate() {
         let at = [column(i), 0, wide - k, s.h - foot];
         let on = chosen.contains(&i);
-        s.fill(at, if on { CHOSEN_BOX } else { PLATE });
-        let n = fitting("Skate", at[2] - pad * 2, k * 2);
+        // In the game's look the frame alone marks the chosen one: the brown is not the game's.
+        s.fill(at, if on && look.is_none() { CHOSEN_BOX } else { PLATE });
+        let n = s.fitting("Skate", at[2] - pad * 2, k * 2);
         s.centred(f.name, at, head - pad - SMALL_HIGH * n, n, if on { CHOSEN } else { TEXT });
         if on {
             s.frame(at, k, CHOSEN);
         }
     }
+    let small = even(s, look, figures.iter().map(|f| f.0), first - pad * 2, k);
     let mut y = head;
     for (n, (name, of)) in figures.iter().enumerate() {
         if n == own {
@@ -150,7 +194,7 @@ fn fighters(pen: &mut Pen, chosen: &[usize], unit: f32) {
             y += high;
         }
         let at = middle(y, high, k);
-        s.text(name, pad, at, k, TEXT);
+        s.text(name, pad, middle(y, high, small), small, TEXT);
         let all = FIGHTERS.iter().map(of);
         let best = all.clone().max();
         for (i, figure) in all.enumerate() {
@@ -158,7 +202,9 @@ fn fighters(pen: &mut Pen, chosen: &[usize], unit: f32) {
         }
         y += high;
     }
-    s.say(&cost(), pad, s.h - foot + pad, s.w - pad * 2, k, TEXT);
+    for (i, words) in (0..).zip(&costs) {
+        s.say(words, pad, s.h - foot + pad + i * (SMALL_HIGH * k + pad), s.w - pad * 2, k, TEXT);
+    }
 }
 
 fn weapon_words(w: &Weapon) -> String {
@@ -172,15 +218,16 @@ fn weapon_words(w: &Weapon) -> String {
 }
 
 /// Every move of the fighter in hand; with two players both.
-fn moves(pen: &mut Pen, sides: &[Side], unit: f32) {
-    let s = &mut Sheet::new(pen, BACK);
+fn moves(pen: &mut Pen, sides: &[Side], unit: f32, look: Option<&Look>) {
+    let s = &mut Sheet::inked(pen, OWN, &MEANT, look);
     let k = letters(s, unit);
     let pad = k * 2;
     let two = sides.len() > 1;
     let armed: Vec<(&Side, &Weapon)> = sides.iter().filter_map(|p| Some((p, p.weapon.as_ref()?))).collect();
     let line = SMALL_HIGH * k + pad * 2;
     let head = SMALL_HIGH * k * 2 + pad * 2;
-    let foot = line * (1 + armed.len() as i32);
+    let costs = cost_lines(s, look, s.w - pad * 2, k);
+    let foot = line * (costs.len() + armed.len()) as i32;
     let high = (s.h - head - foot) / MOVES.len() as i32;
     let column = (s.w as f32 * 0.15).round() as i32;
     let press = (s.w as f32 * 0.34).round() as i32;
@@ -189,15 +236,16 @@ fn moves(pen: &mut Pen, sides: &[Side], unit: f32) {
     s.text(title, pad, pad, k * 2, CHOSEN);
     for (x, p) in (end..).step_by(column.max(1) as usize).zip(sides) {
         let (name, most, colour) = if two { (FIGHTERS[p.fighter].name, part(k, 1.5), PLAYER[p.player]) } else { ("Harm", k, HARM) };
-        let n = fitting(name, column - pad, most);
+        let n = s.fitting(name, column - pad, most);
         s.centred(name, [x, 0, column, head], head - pad - SMALL_HIGH * n, n, colour);
     }
+    let names = even(s, look, MOVES.iter().map(|m| m.name), press - pad * 2, k);
+    let presses = even(s, look, MOVES.iter().map(|m| m.press), end - press - pad, k);
     for (n, m) in (0..).zip(&MOVES) {
         let y = head + n * high;
         s.fill([0, y, s.w, high - (k >> 1).max(1)], PLATE);
-        let at = middle(y, high, k);
-        s.say(m.name, pad, at, press - pad * 2, k, TEXT);
-        s.say(m.press, press, at, end - press - pad, k, CHOSEN);
+        s.say(m.name, pad, middle(y, high, names), press - pad * 2, names, TEXT);
+        s.say(m.press, press, middle(y, high, presses), end - press - pad, presses, CHOSEN);
         for (x, p) in (end..).step_by(column.max(1) as usize).zip(sides) {
             let big = part(k, 1.25);
             s.centred(&FIGHTERS[p.fighter].harm[m.id as usize].to_string(), [x, y, column, high], middle(y, high, big), big, HARM);
@@ -209,7 +257,10 @@ fn moves(pen: &mut Pen, sides: &[Side], unit: f32) {
         s.say(&format!("{whose}{}", weapon_words(weapon)), pad, y, s.w - pad * 2, k, BEST);
         y += line;
     }
-    s.say(&cost(), pad, y, s.w - pad * 2, k, TEXT);
+    for words in &costs {
+        s.say(words, pad, y, s.w - pad * 2, k, TEXT);
+        y += line;
+    }
 }
 
 /// What helps against a guardian, from the figures of the two.
@@ -232,8 +283,8 @@ fn help_against(foe: &Foe, fighter: &Fighter) -> Vec<String> {
     out
 }
 
-fn foes(pen: &mut Pen, v: &Street, unit: f32) {
-    let s = &mut Sheet::new(pen, BACK);
+fn foes(pen: &mut Pen, v: &Street, unit: f32, look: Option<&Look>) {
+    let s = &mut Sheet::inked(pen, OWN, &MEANT, look);
     let k = letters(s, unit);
     let pad = k * 3;
     let line = SMALL_HIGH * k + pad;
@@ -269,7 +320,7 @@ fn foes(pen: &mut Pen, v: &Street, unit: f32) {
         let lines = against.map_or(Vec::new(), |g| help_against(g, &FIGHTERS[v.sides.first().map_or(0, |p| p.fighter)]));
         let h = SMALL_HIGH * k + pad * 3;
         bottom -= h + lines.len() as i32 * line + pad;
-        let w = width(words, k) + pad * 6;
+        let w = s.width(words, k) + pad * 6;
         let button: Rect = [if v.help { s.w - w } else { (s.w - w) >> 1 }, bottom + pad, w, h];
         s.fill(button, LINE);
         s.frame(button, k, TEXT);
@@ -284,7 +335,7 @@ fn foes(pen: &mut Pen, v: &Street, unit: f32) {
         }
     }
     if v.foes.is_empty() {
-        return s.centred("Nobody left on the screen.", [0, 0, s.w, bottom], middle(0, bottom, k), k, TEXT);
+        return s.centred("No foes listed.", [0, 0, s.w, bottom], middle(0, bottom, k), k, TEXT);
     }
     // A guardian takes the room of two, and no row grows past a fifth of the page.
     let rows = |f: &Foe| if f.guardian { 2 } else { 1 };
@@ -298,18 +349,24 @@ fn foes(pen: &mut Pen, v: &Street, unit: f32) {
         }
         let big = if f.guardian { k * 2 } else { part(k, 1.5) }.min((high - pad * 3) / 2 / SMALL_HIGH).max(1);
         s.text(&f.name, pad, y + pad, big, if f.guardian { CHOSEN } else { TEXT });
-        let count = if f.left == f.full { f.left.to_string() } else { format!("{} of {}", f.left, f.full) };
-        s.text(&count, s.w - pad - width(&count, big), y + pad, big, TEXT);
+        let count = if f.left == f.full { f.left.to_string() } else { format!("{}, had {}", f.left, f.full) };
+        s.text(&count, s.w - pad - s.width(&count, big), y + pad, big, TEXT);
         if f.hit != 0 {
-            let from = pad * 3 + width(&f.name, big);
+            let from = pad * 3 + s.width(&f.name, big);
             let words = format!("hits for up to {}, reaches {}", f.hit, f.reach);
-            let n = fitting(&words, s.w - from - width(&count, big) - pad * 3, k);
+            let n = s.fitting(&words, s.w - from - s.width(&count, big) - pad * 3, k);
             s.text(&words, from, y + pad + (big - n) * SMALL_HIGH, n, HARM);
         }
         let top = y + pad * 2 + big * SMALL_HIGH;
         let h = (y + high - k - pad - top).max(k);
-        s.fill([pad, top, inner, h], EMPTY);
-        s.fill([pad, top, (inner as f32 * f.left as f32 / f.full.max(1) as f32).round() as i32, h], BLOOD);
+        // No bar while there is nothing to compare with: a full one would claim an unhurt foe.
+        if !f.unseen || f.left < f.full {
+            s.fill([pad, top, inner, h], EMPTY);
+            s.fill([pad, top, (inner as f32 * f.left as f32 / f.full.max(1) as f32).round() as i32, h], BLOOD);
+            if look.is_some() {
+                s.frame([pad, top, inner, h], (k >> 1).max(1), LINE);
+            }
+        }
         y += high;
     }
 }

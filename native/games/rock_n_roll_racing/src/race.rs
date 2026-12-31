@@ -269,9 +269,11 @@ impl View for Reader {
     type Seen = Seen;
 
     fn read(&mut self, rom: &[u8], ram: &[u8], _frame: u64) -> Seen {
-        // While one screen makes way for the next the page stays as it is.
+        // Keep the race and season through transitions, but never keep a previous offer.
         if ram.u8(SCREEN + 1) != 0 {
             self.last = Seen { compare: shop_of(rom, ram), race: race_of(rom, ram), season: season_view(rom, ram) };
+        } else {
+            self.last.compare = None;
         }
         self.last.clone()
     }

@@ -5,7 +5,7 @@ use super::cart::Cart;
 use super::compare::{is_menu, level_table, Compare};
 use super::gear::{capital, cell, list, percent, row};
 use super::techniques::strength;
-use crate::japanese::name;
+use super::party::called;
 use crate::ram::*;
 use shared::Bytes;
 
@@ -27,14 +27,14 @@ struct Standing {
     techniques: Vec<i32>,
 }
 
-fn standing(ram: &[u8], index: i32, japanese: bool) -> Standing {
+fn standing(ram: &[u8], index: i32, cart: &Cart) -> Standing {
     let at = LEADER + index * RECORD_BYTES;
     let who = ram.u8(at + WHO);
     let tp = if who & CASTERS != 0 { ram.u16(at + TP_MOST) } else { 0 };
     let [speed, skill, luck] = [SPEED, SKILL, LUCK].map(|of| ram.u8(at + of));
     Standing {
         who,
-        name: Some(name(ram, at + NAME, 8, japanese)).filter(|n| !n.is_empty()).unwrap_or_else(|| (index + 1).to_string()),
+        name: called(ram, at, cart.japanese, cart.look.as_ref(), index + 1),
         level: ram.u16(at + LEVEL),
         figures: [ram.u16(at + HP_MOST), tp, ram.u16(at + ATTACK), ram.u16(at + DEFENCE), speed, skill, luck],
         hp: ram.u16(at + HP),
@@ -72,7 +72,7 @@ impl Levels {
             self.gained.clear();
         }
         self.battle = battle;
-        let now: Vec<Standing> = (0..party_size(ram)).map(|i| standing(ram, i, cart.japanese)).collect();
+        let now: Vec<Standing> = (0..party_size(ram)).map(|i| standing(ram, i, cart)).collect();
         if battle {
             for (i, (after, before)) in now.iter().zip(&self.last).enumerate() {
                 if before.who == after.who && after.level > before.level && before.level > 0 {

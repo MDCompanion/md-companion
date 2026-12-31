@@ -1,20 +1,24 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Lemmings (Sunsoft, 1992). Addresses are those of the Japan/US releases, and the Europe release keeps the same work RAM.
 
+pub mod added;
 pub mod game;
 pub mod hand;
 pub mod level;
+mod look;
 pub mod pages;
+pub mod poses;
+pub mod wideview;
 
-use mdengine::renderer::Renderer;
-use shared::pages::{Follows, Pages, Squares};
+use shared::pages::{Follows, Pages, Squares, THEME};
 use shared::Module;
+use widescreen::Wide;
 
 pub static MODULE: Module = Module {
     game: &game::GAME,
     cartridges: game::CARTRIDGES,
     tweaks: game::TWEAKS,
-    picture: || Box::new(Renderer::new()),
+    picture: || Box::new(Wide::<wideview::Sides>::default()),
     view: || Box::<level::Reader>::default(),
     pages: Some(&PAGES),
     hands: Some(&hand::HANDS),
@@ -23,9 +27,12 @@ pub static MODULE: Module = Module {
 };
 
 static PAGES: Pages = Pages {
-    rows: &[],
+    rows: &[THEME],
     squares: Squares { left: false, top: false },
-    open: |with| with.show(pages::LevelPages::new()),
+    open: |with| {
+        let game = pages::LevelPages::new().with_rom(with.rom);
+        with.show(game)
+    },
     earlier: None,
 };
 

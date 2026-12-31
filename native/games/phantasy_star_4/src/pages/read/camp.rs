@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! The thing, technique or skill the cursor points at in the game's own menu, and what it would do for each member.
 
-use super::gear::{compare, mark_best, traits, Compared};
+use super::gear::{compare, mark_best, traits, Compared, CARRIED};
 use super::ram::{self, record};
 use super::rom::{self, healing, item_at, item_name, skill_at, skill_name, tech_at, tech_name, titled, Ability};
 use super::sheets::{item_words, member_name};
@@ -181,7 +181,7 @@ pub fn camp(rom: &[u8], ram: &[u8], guide: bool) -> Option<Camp> {
             Some(Camp {
                 text: if item.is_gear() { traits(&item) } else { item_words(&item, id, androids, guide) },
                 has: in_bag(id),
-                members: if item.is_gear() { all(id) } else { Vec::new() },
+                members: if item.is_gear() && id != CARRIED { all(id) } else { Vec::new() },
                 results: aim(window >= 0x30, results),
                 ..blank(Kind::Item, item_name(rom, id))
             })
@@ -246,12 +246,12 @@ pub fn camp(rom: &[u8], ram: &[u8], guide: bool) -> Option<Camp> {
             }
             let n = 8 * ram.u16(EQUIP_PAGE) as usize + second;
             let id = Some(ram.u8(WEARABLE + n)).filter(|id| n < ram.u16(EQUIP_COUNT) as usize && is_item(id))?;
-            // The hand the player has chosen for it.
+            // What the game is about to set. A weapon of one hand shows both hands whichever is asked, as in the shop.
             let setting = four(ABOUT_TO_WEAR);
             let is_it = |b: u8| i32::from(b) == id;
             let asked = setting.iter().any(|&b| is_it(b)) && setting.iter().zip(worn).all(|(&b, w)| is_it(b) || b == w || b == 0);
             let mut members = all(id);
-            if asked {
+            if asked && !item_at(rom, id).one_hand() {
                 members[at] = Compared { best: members[at].best, ..compare(rom, ram, member, id, Some(setting)) };
             }
             members[..=at].rotate_right(1);

@@ -14,8 +14,8 @@ use mdpages::artmap::{Builder, Facts, Pace};
 use mdpages::compare::{draw, Scales};
 use mdpages::gamestyle::{read_from, Source, StyleFacts};
 use mdpages::nav::Wanted;
-use mdpages::ui::{Colour, Look, Own, Page, Pen};
-use mdpages::{Act, Console, Entry, Game, Kept, Room, Style};
+use mdpages::ui::{when, Colour, Look, Own, Page, Pen};
+use mdpages::{Act, Console, Entry, Game, Kept, Now, Room, Style};
 use shared::watched::Watched;
 use shared::Bytes;
 
@@ -41,7 +41,26 @@ const STYLE: &str = "
 .sb2.match .fill { width: 100%; height: 100%; }
 .sb2.match .side { flex: 1; height: 100%; overflow: auto; display: flex; flex-direction: column; gap: calc(var(--mm) * 0.8); }
 .sb2.match .side > * { flex: none; }
+.sb2.match .view-key { display: flex; align-items: center; gap: calc(var(--mm) * 1.4); }
+.sb2.match .view-frame { flex: none; width: calc(var(--mm) * 7); height: calc(var(--mm) * 4); box-sizing: border-box; border: calc(var(--mm) * 0.5) solid #ffffff; }
 .table { width: 100%; height: 100%; }
+.sb2.narrow .row { flex-wrap: wrap; row-gap: 0; }
+.sb2.narrow .row > * { white-space: normal; }
+.sb2.narrow .row > .lead { flex: 1 0 100%; }
+.sb2.narrow .pick { flex-wrap: wrap; }
+.sb2.narrow button { flex: 1 1 40%; }
+";
+
+/// Under this many layout units, as in the column beside the picture, a row's label stands above its values.
+const NARROW: f32 = 90.0;
+
+/// With the game's look: square boxes on the gym's dark ground, rows parted by the frame's light colour, buttons in its
+/// frame and the chosen one turned about. A long cell takes a second line, as the game's letters are wide.
+const LOOK: &str = "
+.look .sb2 .row { border-top: 2px solid var(--gs-light); }
+.look .sb2 .row > * { white-space: normal; }
+.look .sb2 button { color: var(--gs-text); background: var(--gs-back); border-color: transparent; border-radius: 0; frame: var(--gs-button-fw); }
+.look .sb2 button.on { color: var(--gs-back); background: var(--gs-text); border-color: var(--gs-text); frame: none; }
 ";
 
 /// The whole font lies in the cartridge, 32 bytes a tile: capitals (colour 8), the digits 0 to 9 (colour 1), small
@@ -181,7 +200,7 @@ fn draw_pitch(pen: &mut Pen, m: &Match, land: Option<&std::sync::Arc<mdpages::ui
         pen.land(land, None, [left, top, w, h], PLAIN);
     }
     let r = (16.0 * k).max(5.0);
-    // What the top screen shows now.
+    // The original pitch window. Widescreen can keep its extra width with black sides during a replay.
     let [x, y] = at(m.camera.x, m.camera.y);
     pen.edge(x, y, 320.0 * k, 184.0 * k, (3.0 * k).max(1.0), BRIGHT);
     for (side, lit) in m.stars.iter().enumerate() {
@@ -272,43 +291,79 @@ fn ordinal(n: i32) -> String {
     format!("{n}{}", ["th", "st", "nd", "rd"].get(n as usize).copied().unwrap_or("th"))
 }
 
-fn squad_page(p: &mut P, v: &Seen, squad: &[SquadMan], picked: Option<(usize, i32)>) {
-    let group = picked.filter(|p| p.1 == v.row).map_or(v.row.min(3) as usize, |p| p.0);
+/// The lines of three on the Squad page.
+const LINES: [&str; 4] = ["Defence", "Midfield", "Attack", "Bench"];
+
+/// The line the Squad page shows: the one picked there, until the game's own line moves.
+fn shown_line(picked: Option<(usize, i32)>, row: i32) -> usize {
+    picked.filter(|p| p.1 == row).map_or(row.min(3) as usize, |p| p.0)
+}
+
+/// Men to a table on the Squad page: the line of three, but two in the game's large letters where the page is narrow.
+fn squad_to_table(look: bool, narrow: bool) -> usize {
+    if look && narrow { 2 } else { 3 }
+}
+
+/// The longest word of a name that stands whole beside another man in the column: eight of the game's large letters.
+const LONGEST: usize = 8;
+
+/// The tables of a list of men, at most `most` to each. In a narrow page a table with a longer name in it is parted into
+/// one man a table, which has room for seventeen letters.
+fn tables<T>(men: &[T], most: usize, narrow: bool, name: fn(&T) -> &str) -> Vec<&[T]> {
+    let long = |some: &[T]| some.iter().any(|m| name(m).split(' ').any(|word| word.len() > LONGEST));
+    men.chunks(most).flat_map(|some| some.chunks(if narrow && long(some) { 1 } else { most })).collect()
+}
+
+fn squad_page(p: &mut P, v: &Seen, squad: &[SquadMan], picked: Option<(usize, i32)>, most: usize, narrow: bool) {
+    let group = shown_line(picked, v.row);
     p.el("div", &["pick"], |p| {
-        for (g, name) in ["Defence", "Midfield", "Attack", "Bench"].iter().enumerate() {
+        for (g, name) in LINES.iter().enumerate() {
             p.button(&[if g == group { "on" } else { "" }], Act::Do(Ask::Group(g)), |p| p.say("span", &[], name));
         }
     });
     let Some(men) = squad.get(group * 3..group * 3 + 3) else { return };
     const SHORT: [&str; 12] =
         ["Goal", "Left", "Right", "Left", "Right", "Centre", "Left wing", "Right wing", "Centre", "Sub 1", "Sub 2", "Sub 3"];
-    let names: Vec<&str> = men.iter().map(|m| m.name.as_str()).collect();
-    let figures: Vec<&[i32]> = men.iter().map(|m| m.figures.as_slice()).collect();
-    let places = std::iter::once("Place".into()).chain((0..3).map(|i| SHORT[group * 3 + i].into())).collect();
-    let worths = std::iter::once("Worth".into()).chain(men.iter().map(|m| credits(m.worth))).collect();
-    men_table(p, &names, &figures, [places, worths]);
+    let mut next = group * 3;
+    for men in tables(men, most, narrow, |m| m.name.as_str()) {
+        let first = next;
+        next += men.len();
+        let names: Vec<&str> = men.iter().map(|m| m.name.as_str()).collect();
+        let figures: Vec<&[i32]> = men.iter().map(|m| m.figures.as_slice()).collect();
+        let places = std::iter::once("Place".into()).chain((0..men.len()).map(|i| SHORT[first + i].into())).collect();
+        let worths = std::iter::once("Worth".into()).chain(men.iter().map(|m| credits(m.worth))).collect();
+        men_table(p, &names, &figures, [places, worths]);
+    }
     let bank = credits(v.money.map_or(0, |m| m.bank));
     line(p, &format!("The gym trains to {} now.", squad[0].limit), &format!("Bank {bank}"), "");
 }
 
-fn market_page(p: &mut P, v: &Seen, market: &[MarketMan]) {
+/// Men to a table on the Market page: the page scrolls down and never sideways. Two columns of the game's large letters
+/// stand beside the figures' names, or three of the app's, as on the Squad page.
+fn men_to_table(look: bool) -> usize {
+    if look { 2 } else { 3 }
+}
+
+fn market_page(p: &mut P, v: &Seen, market: &[MarketMan], look: bool, narrow: bool) {
     let bank = credits(v.money.map_or(0, |m| m.bank));
     if market.is_empty() {
         p.say("h3", &[], "Nobody is for sale now.");
         p.say("p", &[], "Men come and go between matches. The key TRA on the manager's page opens the market when somebody is there.");
         return line(p, "Bank", &bank, "");
     }
-    let names: Vec<&str> = market.iter().map(|m| m.name.as_str()).collect();
-    let figures: Vec<&[i32]> = market.iter().map(|m| m.figures.as_slice()).collect();
-    let group = |g: i32| GROUPS.get(g as usize).copied().unwrap_or("").to_string();
-    let lines = std::iter::once("Line".into()).chain(market.iter().map(|m| group(m.group))).collect();
-    let worths = std::iter::once("Worth".into()).chain(market.iter().map(|m| credits(m.worth))).collect();
-    men_table(p, &names, &figures, [lines, worths]);
-    line(p, "You pay his worth less that of the man he replaces.", &format!("Bank {bank}"), "");
+    for market in tables(market, men_to_table(look), narrow, |m| m.name.as_str()) {
+        let names: Vec<&str> = market.iter().map(|m| m.name.as_str()).collect();
+        let figures: Vec<&[i32]> = market.iter().map(|m| m.figures.as_slice()).collect();
+        let group = |g: i32| GROUPS.get(g as usize).copied().unwrap_or("").to_string();
+        let lines = std::iter::once("Line".into()).chain(market.iter().map(|m| group(m.group))).collect();
+        let worths = std::iter::once("Worth".into()).chain(market.iter().map(|m| credits(m.worth))).collect();
+        men_table(p, &names, &figures, [lines, worths]);
+    }
+    line(p, "Your player's worth reduces the fee.", &format!("Bank now {bank}"), "");
 }
 
 fn next_page(p: &mut P, v: &Seen) {
-    let Some(next) = &v.next else { return p.say("p", &[], "Your next match shows here once the fixture is up.") };
+    let Some(next) = &v.next else { return p.say("p", &[], "Waiting for the next fixture.") };
     let (mine, theirs) = (&next.mine, &next.theirs);
     let standing = v.division.as_ref().map_or(String::new(), |_| {
         format!("{}, {} points", ordinal(next.rival.place), next.rival.points)
@@ -331,7 +386,7 @@ const MATCHES: i32 = 14;
 
 fn season_page(p: &mut P, v: &Seen) {
     let found = v.division.as_ref().and_then(|clubs| clubs.iter().find(|c| c.mine).map(|me| (clubs, me)));
-    let Some((clubs, me)) = found else { return p.say("p", &[], "The table shows here in a league season.") };
+    let Some((clubs, me)) = found else { return p.say("p", &[], "Start a league season to see the table.") };
     let at = (me.place - 1) as usize;
     let left = (MATCHES - me.played).max(0);
     let gap = clubs[if at != 0 { 0 } else { 1 }].points - me.points;
@@ -423,6 +478,10 @@ fn match_lines(p: &mut P, v: &Seen, m: &Match) {
             p.say("span", &[], &share(man));
         });
     }
+    p.el("div", &["view-key"], |p| {
+        p.el("div", &["view-frame"], |_| {});
+        p.say("span", &[], "Original view");
+    });
 }
 
 pub struct TeamPages {
@@ -432,6 +491,8 @@ pub struct TeamPages {
     /// The line of three picked on the Squad page, and the game's own line when it was: the game's next move wins.
     picked: Option<(usize, i32)>,
     known: bool,
+    /// The serial that the gym's comparison asks for.
+    us_code: bool,
 }
 
 impl TeamPages {
@@ -443,6 +504,7 @@ impl TeamPages {
             pitch: Builder::new(PitchArt, Pace::default(), run),
             picked: None,
             known,
+            us_code: rom.get(0x183..0x18e).is_some_and(|code| code == b"T-69026 -00"),
         }
     }
 
@@ -471,7 +533,7 @@ impl TeamPages {
 impl Game for TeamPages {
     type Ask = Ask;
 
-    const STYLE: Style = Style { sheets: &[STYLE], letters: [5.2, 6.4], look: &[] };
+    const STYLE: Style = Style { sheets: &[STYLE], letters: [5.2, 6.4], look: &[LOOK] };
 
     fn after_frame(&mut self, c: &Console, _kept: &mut Kept) {
         if self.known {
@@ -482,6 +544,19 @@ impl Game for TeamPages {
 
     fn look(&self) -> Option<&Look> {
         self.look.as_ref()
+    }
+
+    fn added_now(&self, key: &str) -> Now {
+        match key {
+            // Every page says only that it needs the US version.
+            _ if !self.known => Now::Absent,
+            "gym-match" | "short" | "capped" | "rate" if !self.us_code => Now::Absent,
+            "line" => match self.seen().filter(|v| v.squad.is_some()) {
+                Some(v) => Now::Chosen(LINES[shown_line(self.picked, v.row)].into()),
+                None => Now::Unknown,
+            },
+            _ => Now::Unknown,
+        }
     }
 
     fn entries(&self) -> Vec<Entry> {
@@ -503,14 +578,14 @@ impl Game for TeamPages {
 
     fn wanted(&self) -> Option<Wanted> {
         let seen = self.seen()?;
-        let page = if seen.compare.is_some() { "compare" } else { page_for(seen)? };
-        Some(Wanted { page, scene: "" })
+        let page = if seen.compare.is_some() { Some("compare") } else { page_for(seen) };
+        Some(page.map_or(Wanted::STAY, |page| Wanted { page, scene: "" }))
     }
 
     fn page<'a>(&'a self, id: &str, room: Room<'a>, p: &mut P<'a>) {
         let Some(v) = self.seen() else { return };
         if !v.known {
-            return p.say("div", &["sb2"], "These pages know the US cartridge only.");
+            return p.say("div", &["sb2"], "These panels need the US version.");
         }
         if id == "compare" {
             let Some(table) = v.compare.as_ref().map(|c| c.table.table()) else { return };
@@ -522,21 +597,23 @@ impl Game for TeamPages {
             return self.match_page(p, v, m, room);
         }
         let kind = if id == "figures" { "figures" } else { "plain" };
-        p.el("div", &["sb2", kind], |p| {
-            let none = "Start a league or a cup to see this.";
+        // In the season's table the label that moves up is the club's name.
+        let narrow = matches!(id, "squad" | "market" | "next" | "season") && room.units() < NARROW;
+        p.el("div", &["sb2", kind, when(narrow, "narrow")], |p| {
+            let none = "Start a league or cup.";
             match id {
                 "squad" => match &v.squad {
-                    Some(squad) => squad_page(p, v, squad, self.picked),
+                    Some(squad) => squad_page(p, v, squad, self.picked, squad_to_table(room.look.is_some(), narrow), narrow),
                     None => p.say("p", &[], none),
                 },
                 "market" => match &v.squad {
-                    Some(_) => market_page(p, v, &v.market),
+                    Some(_) => market_page(p, v, &v.market, room.look.is_some(), narrow),
                     None => p.say("p", &[], none),
                 },
                 "next" => next_page(p, v),
                 "season" => season_page(p, v),
                 "figures" => figures_page(p),
-                _ => p.say("p", &[], "The pitch shows here while you play."),
+                _ => p.say("p", &[], "Start a match to see the pitch."),
             }
         });
     }
@@ -552,3 +629,31 @@ impl Game for TeamPages {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn every_man_for_sale_has_a_column_within_the_page() {
+        let men: Vec<usize> = (0..18).collect();
+        for (look, most) in [(true, 2), (false, 3)] {
+            let tables: Vec<&[usize]> = men.chunks(super::men_to_table(look)).collect();
+            assert!(tables.iter().all(|t| t.len() <= most));
+            assert_eq!(tables.concat(), men);
+        }
+    }
+
+    #[test]
+    fn a_long_name_takes_a_table_to_itself_only_in_a_narrow_page() {
+        let men = ["Ab", "Abcdefghi", "Abcd Efgh", "Ij"];
+        let sizes = |narrow| super::tables(&men, 2, narrow, |m| m).iter().map(|t| t.len()).collect::<Vec<_>>();
+        assert_eq!(sizes(true), [1, 1, 2]);
+        assert_eq!(sizes(false), [2, 2]);
+    }
+
+    #[test]
+    fn only_the_large_letters_in_a_narrow_page_part_the_line_of_three() {
+        assert_eq!(super::squad_to_table(true, true), 2);
+        for (look, narrow) in [(true, false), (false, true), (false, false)] {
+            assert_eq!(super::squad_to_table(look, narrow), 3);
+        }
+    }
+}

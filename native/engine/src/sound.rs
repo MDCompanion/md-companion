@@ -41,7 +41,7 @@ const PSG_WRITES: usize = 64;
 /// Capacity of the ring buffer of output samples (a power of two).
 const BUFFER: usize = 1 << 11;
 /// Two seconds of the master clock: far more than ever lies between the chips' times.
-pub(crate) const FAR: i64 = 2 * 53_693_175;
+pub const FAR: i64 = 2 * 53_693_175;
 
 /// `a / b`, rounded up. `b` is above 0.
 fn ceil_div(a: i64, b: i64) -> i64 {
@@ -251,7 +251,7 @@ impl SoundBoard {
     }
 
     /// A 68000 read of the Z80's address `addr`, above its RAM.
-    pub fn bus_read(&mut self, mclk: i64, addr: i32, mem: &Mem) -> i32 {
+    pub fn bus_read(&mut self, mclk: i64, addr: i32, mem: &mut Mem) -> i32 {
         self.inner.map_read(mem, addr, mclk)
     }
 
@@ -444,7 +444,7 @@ impl SoundInner {
     }
 
     /// A read above the Z80's RAM.
-    fn map_read(&mut self, mem: &Mem, addr: i32, time: i64) -> i32 {
+    fn map_read(&mut self, mem: &mut Mem, addr: i32, time: i64) -> i32 {
         if addr < 0x6000 {
             // On the discrete YM2612 only the first of the four ports returns the status; the others read 0.
             if addr & 3 != 0 {
@@ -455,6 +455,9 @@ impl SoundInner {
         }
         if addr >= 0x8000 {
             let a = self.bank << 15 | (addr as u32 & 0x7fff);
+            if let Some(byte) = mem.addon_read8(time - self.frame_start, a) {
+                return byte as i32;
+            }
             if a < 0x400000 {
                 return mem.cart8(a) as i32;
             }
@@ -483,6 +486,8 @@ impl SoundInner {
             if a >= 0xe00000 {
                 mem.ram[(a & 0xffff) as usize] = value as u8;
                 mem.z80_wrote = true;
+            } else {
+                mem.addon_write8(time - self.frame_start, a, value as u32);
             }
         }
     }

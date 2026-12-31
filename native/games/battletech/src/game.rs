@@ -7,7 +7,12 @@ pub static GAME: Game = Game {
     six_button: false,
     speed_steps: false,
     tall_table: false,
-    button_names: Table(&[]),
+    button_names: Table(&[
+        ("A", "Fire the heavy weapon"),
+        ("B", "Fire, or hold to turn turret"),
+        ("C", "Fire the tactical weapon"),
+        ("Start", "Show the radar"),
+    ]),
     touch_names: Table(&[]),
     right_stick: Table(&[]),
     title_buttons: &[],

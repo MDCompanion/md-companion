@@ -13,7 +13,7 @@ use crate::panels::Point;
 use crate::quests::QUESTS;
 use map::Chart;
 use mdpages::ui::{when, Gesture, Look, Own, Page};
-use mdpages::{Act, Console, Entry, Game, Kept, Room, Style, Wanted};
+use mdpages::{Act, Console, Entry, Game, Kept, Now, Room, Style, Wanted};
 use shared::View;
 
 /// What can be pressed.
@@ -53,6 +53,8 @@ pub struct Pages {
     /// Which spells are shown: those to learn, and from which on.
     learn: bool,
     from: usize,
+    /// Whether the cartridge's tables are at their places, once it has been seen.
+    tables: Option<bool>,
 }
 
 impl Pages {
@@ -68,7 +70,15 @@ impl Pages {
             listing: false,
             learn: false,
             from: 0,
+            tables: None,
         }
+    }
+
+    /// The game's look from its cartridge, so that already the first words wear it.
+    pub fn with_rom(mut self, rom: &[u8]) -> Pages {
+        self.look.start_with(rom);
+        self.tables = Some(crate::figures::Tables::read(rom).is_some());
+        self
     }
 
     pub fn views(&self) -> Option<&Journey> {
@@ -119,7 +129,7 @@ fn next_of(v: &Journey, slot: i32) -> Option<&Caster> {
 }
 
 fn party(p: &mut P, v: &Journey, room: Room) {
-    let (Some(s), Some(at)) = (v.status, v.party) else { return p.text("Start or load a game to see the party.") };
+    let (Some(s), Some(at)) = (v.status, v.party) else { return p.text("Start or load a game.") };
     p.el("div", &["many", columns(room, 8.0, 0.8, 3)], |p| {
         for (name, n) in [("Food", s.food), ("Water", s.water), ("Gold", s.gold)] {
             line(p, name, &n.to_string(), None);
@@ -165,7 +175,7 @@ fn dashboard(p: &mut P, v: &Journey) {
 
 fn goals(p: &mut P, v: &Journey, listing: bool, room: Room) {
     if !v.on {
-        return p.text("Start or load a game to see the goals.");
+        return p.text("Start or load a game.");
     }
     if listing {
         p.say("b", &["head"], "Choose a goal");
@@ -217,7 +227,7 @@ fn goals(p: &mut P, v: &Journey, listing: bool, room: Room) {
 
 fn rings(p: &mut P, v: &Journey) {
     let Some(flags) = v.rings else {
-        return p.text(if v.on { "Waiting for the party inventory." } else { "Start or load a game to see the rings." });
+        return p.text(if v.on { "Waiting for the party inventory." } else { "Start or load a game." });
     };
     let held = |i: usize| flags >> i & 1 != 0;
     let count = (0..RINGS.len()).filter(|&i| held(i)).count();
@@ -234,7 +244,7 @@ fn rings(p: &mut P, v: &Journey) {
 fn spells(p: &mut P, v: &Journey, learn: bool, from: usize) {
     let who = v.casters.iter().find(|c| c.slot == v.caster).filter(|_| !v.spells.is_empty());
     let Some(who) = who else {
-        return p.text(if v.on { "Waiting for the party." } else { "Start or load a game to see the spells." });
+        return p.text(if v.on { "Waiting for the party." } else { "Start or load a game." });
     };
     let mut list: Vec<_> = v.spells.iter().filter(|s| s.known != learn).collect();
     if !learn {
@@ -277,7 +287,18 @@ fn spells(p: &mut P, v: &Journey, learn: bool, from: usize) {
                 row(p, "spell", &[title, "", "Harm", last], 2);
             }
             let cost = s.cost.to_string();
-            row(p, "spell", &[&s.name, &s.what, &s.harm, if s.now { &cost } else { &s.why }], 2);
+            if s.left < 0 {
+                row(p, "spell", &[&s.name, &s.what, &s.harm, if s.now { &cost } else { &s.why }], 2);
+                continue;
+            }
+            // Two lines: the column is too narrow for both figures side by side.
+            p.el("div", &["row", "spell"], |p| {
+                cells(p, &[&s.name, &s.what, &s.harm], 1);
+                p.el("div", &[], |p| {
+                    p.say("div", &["right"], &cost);
+                    p.say("div", &["right"], &format!("{} left", s.left));
+                });
+            });
         }
     });
 }
@@ -285,9 +306,9 @@ fn spells(p: &mut P, v: &Journey, learn: bool, from: usize) {
 fn fight(p: &mut P, v: &Journey) {
     let Some(f) = &v.fight else {
         return p.text(if v.on {
-            "In a fight this page shows each foe's health, and which of your spells takes most from them."
+            "In battle, check each foe's health and your strongest spell against them."
         } else {
-            "Start or load a game first."
+            "Start or load a game."
         });
     };
     p.el("div", &["heading"], |p| {
@@ -318,7 +339,7 @@ fn fight(p: &mut P, v: &Journey) {
 }
 
 fn shop(p: &mut P, v: &Journey) {
-    let Some(status) = v.status else { return p.text("Start or load a game first.") };
+    let Some(status) = v.status else { return p.text("Start or load a game.") };
     if let Some(s) = &v.shop {
         p.say("b", &["head"], &s.pick);
         let left = if s.left < 0 { "Too dear".into() } else { s.left.to_string() };
@@ -349,7 +370,7 @@ fn shop(p: &mut P, v: &Journey) {
         line(p, &format!("{} {}", g.n, g.name), &towns, None);
     }
     if v.goods.is_empty() {
-        p.say("div", &[], "You hold none. When a shop's Buy list is open, this page shows what each thing gives you and the gold left.");
+        p.say("div", &[], "No trade goods. Open a shop's Buy list to see item effects and gold left.");
     }
 }
 
@@ -378,6 +399,37 @@ impl Game for Pages {
 
     fn look(&self) -> Option<&Look> {
         self.look.look.as_ref()
+    }
+
+    fn added_now(&self, key: &str) -> Now {
+        let chosen = |words: &str| Now::Chosen(words.into());
+        let on = |yes: bool| chosen(if yes { "On" } else { "Off" });
+        let land = self.reader.0.as_ref().map(|book| book.land.is_some());
+        let v = self.views.as_ref().filter(|v| v.on);
+        match key {
+            "panel-spells" | "panel-fight" | "spell-list" | "caster" | "fight-pick" | "buy" | "lessons" | "forward" | "trade"
+            | "power-left" | "pattern"
+                if self.tables == Some(false) =>
+            {
+                Now::Absent
+            }
+            "names" | "land" if land == Some(false) => Now::Absent,
+            "way" => v.map_or(Now::Unknown, |v| on(v.way)),
+            "goal" => v.map_or(Now::Unknown, |v| chosen(QUESTS[v.quest].title)),
+            "checklist" => v.map_or(Now::Unknown, |v| {
+                Now::Chosen(format!("{} of {}", v.done.iter().filter(|&&done| done).count(), v.done.len()))
+            }),
+            "map-view" => chosen(self.chart.view()),
+            "names" => v.map_or(Now::Unknown, |v| on(v.names)),
+            "pin" => v.map_or(Now::Unknown, |v| chosen(if v.pin.is_some() { "Set" } else { "None" })),
+            "spell-list" => chosen(if self.learn { "To learn" } else { "Known" }),
+            "caster" => v.and_then(|v| v.casters.iter().find(|c| c.slot == v.caster)).map_or(Now::Unknown, |c| chosen(&c.name)),
+            "fight-pick" => v
+                .and_then(|v| v.fight.as_ref())
+                .and_then(|f| f.foes.iter().find(|foe| foe.id == f.on).map(|foe| format!("{}, {}", f.by.name, foe.name)))
+                .map_or(Now::Unknown, Now::Chosen),
+            _ => Now::Unknown,
+        }
     }
 
     fn entries(&self) -> Vec<Entry> {

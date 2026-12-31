@@ -49,9 +49,11 @@ pub fn leader(ram: &[u8]) -> [i32; 2] {
 }
 
 impl Ground {
-    /// Another moment was loaded: the next look marks nothing.
+    /// Forget the old party's location, keeping the record of explored ground.
     pub fn reset(&mut self) {
         self.last = None;
+        self.area = None;
+        self.made = None;
     }
 
     pub fn area(&self) -> Area {

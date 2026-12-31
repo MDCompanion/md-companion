@@ -83,13 +83,18 @@ say::fields!(JrViews { map, find });
 /// The tasks with a box, each with the place of its thing if that is in memory.
 fn tasks(ram: &[u8]) -> Vec<(Task, Option<[i32; 2]>)> {
     let all = records(ram);
+    let (required, accepted) = (ram.u8(WANTED), ram.u8(DONE));
     let mut out: Vec<(Task, Option<[i32; 2]>)> = Vec::new();
     for &at in &all {
         let bit = ram.u16(at + 0x12);
-        if ram.u8(at + KIND) != BOX_KIND || ram.u16(at + FLAGS) == 0 || bit > 7 || out.iter().any(|t| t.0.bit == bit) {
+        if ram.u8(at + KIND) != BOX_KIND || ram.u16(at + FLAGS) == 0 || bit > 7 {
             continue;
         }
-        let done = ram.u8(at + 0x7c) != 0 || ram.u8(DONE) >> bit & 1 != 0;
+        // Use the level's two masks for the pictures and ticks as well as the count.
+        if required >> bit & 1 == 0 || out.iter().any(|t| t.0.bit == bit) {
+            continue;
+        }
+        let done = accepted >> bit & 1 != 0;
         let is_wanted = |thing: &&i32| {
             let same = |own: i32, wanted: i32| ram.u16(**thing + own) == ram.u16(at + wanted);
             ram.u8(**thing + KIND) == ram.u8(at + 0x70) && ram.u16(**thing + FLAGS) != 0 && same(0x18, 0x64) && same(0x1a, 0x66)
@@ -153,12 +158,20 @@ pub struct Reader {
 }
 
 impl Reader {
+    /// Loading another position can move time forward on the very same map.
+    pub(crate) fn forget(&mut self) {
+        self.chart.forget();
+        self.marks.clear();
+    }
+
     fn mark(&mut self, ram: &[u8], tasks: &[(Task, Option<[i32; 2]>)]) {
+        // Remember an animal that swam out of range only while its task is still open.
+        self.marks.retain(|mark| {
+            tasks.iter().any(|(task, _)| !task.done && task.bit == mark.bit && task.picture == mark.picture)
+        });
         let Some(size) = level_size::<Jr>(ram) else { return };
         for (task, place) in tasks {
-            if task.done {
-                self.marks.retain(|m| m.bit != task.bit);
-            } else if let Some([x, y]) = place {
+            if let Some([x, y]) = place {
                 let mark = Mark { bit: task.bit, picture: task.picture, x: x.rem_euclid(size[0]), y: y.rem_euclid(size[1]) };
                 match self.marks.iter_mut().find(|m| m.bit == task.bit) {
                     Some(own) => *own = mark,

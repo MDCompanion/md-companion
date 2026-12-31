@@ -204,7 +204,7 @@ function drawnPage(page: {
       const pen = penFor(box, box.querySelector("canvas")!, size);
       if (!pen) return;
       if (shown) paint(pen, views, guide);
-      else Caps.of(pen).para("Start an adventure to see this.");
+      else Caps.of(pen).para("Start an adventure.");
     },
   };
 }

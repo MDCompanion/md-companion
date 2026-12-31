@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! The flippers on the upper shoulders and the nudge on the lower right one. X, Y and Z stand for them: the game reads a
+//! The flippers on the lower shoulders and the nudge on the top face button. X, Y and Z stand for them: the game reads a
 //! three-button pad and never sees those three.
 
 use shared::touch::{Change, Hand, Hands, Moment, Touch};

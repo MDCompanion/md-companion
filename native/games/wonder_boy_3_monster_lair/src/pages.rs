@@ -4,8 +4,8 @@
 
 use crate::map::{same_code, FLIGHT, PART, ROUND};
 use crate::things::PLAYERS;
-use mdpages::ui::{when, Own, Page};
-use mdpages::{Act, Entry, Game, Kept, Room, Style, Wanted};
+use mdpages::ui::{when, Look, Own, Page};
+use mdpages::{Act, Entry, Game, Kept, Now, Room, Style, Wanted};
 use shared::watched::Watched;
 use shared::{Bytes, View};
 
@@ -33,14 +33,28 @@ const WEAPONS: [[&str; 2]; 7] = [
 ];
 
 const STYLE: &str = "
-.ml { display: flex; flex-direction: column; justify-content: center; gap: calc(4 * var(--mm)); height: 100%; font-size: calc(6 * var(--mm)); line-height: 1.15; color: #ffffff; }
-.ml .held { display: flex; flex-direction: column; gap: calc(2 * var(--mm)); padding: calc(2.5 * var(--mm)); border: 2px solid #f0c020; border-radius: calc(2 * var(--mm)); background: #101a4c; }
-.ml .top { display: flex; justify-content: space-between; gap: .6em; font-size: 1.5em; font-weight: bold; }
-.ml .top .time { color: #ffd83a; }
-.ml .bar { height: .8em; border-radius: .2em; background: #000000; overflow: hidden; }
+.ml { display: flex; flex-direction: column; height: 100%; overflow-y: auto; font-size: calc(6 * var(--mm)); line-height: 1.15; color: #ffffff; }
+.ml .cards { flex: none; margin: auto 0; display: flex; flex-direction: column; gap: calc(3 * var(--mm)); }
+.ml .held { display: flex; flex-direction: column; gap: calc(1.5 * var(--mm)); padding: calc(2.5 * var(--mm)); border: 2px solid #f0c020; border-radius: calc(2 * var(--mm)); background: #101a4c; }
+.ml .held.second { border-color: #78ddff; }
+.ml .top { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 .5em; font-size: 1.5em; font-weight: bold; }
+.ml .top .time { color: #ffd83a; white-space: nowrap; }
+.ml .next { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 .6em; color: #b4eaff; }
+.ml .next .loss { color: #ffb18b; font-weight: bold; }
+.ml .bar { height: .8em; border-radius: .2em; overflow: hidden; }
+.ml .bar.timed { background: #000000; }
 .ml .bar .fill { height: 100%; background: #2fd45c; }
-.ml .soon .top .time { color: #ff8a5c; }
+.ml .soon .top .time { color: #101a4c; background: #ff8a5c; padding: 0 .2em; }
 .ml .soon .bar .fill { background: #ff6a3c; }
+";
+
+/// With the game's own look: its letters and colours, and the frame of its status boxes round each card.
+const LOOK: &str = "
+.look .ml, .look .ml .next { color: var(--gs-text); }
+.look .ml .held { border: 0; border-radius: 0; background: var(--gs-back); frame: var(--gs-button-fw); }
+.look .ml .top { font-size: var(--gs-head); }
+.look .ml .top .time { color: var(--gs-mark); }
+.look .ml .soon .top .time { color: var(--gs-back); }
 ";
 
 pub struct Held {
@@ -104,40 +118,75 @@ type P<'a> = Page<'a, Act<Ask>>;
 
 fn player(p: &mut P, held: Option<&Held>, number: Option<usize>) {
     let soon = held.is_some_and(|h| h.weapon != 0 && h.seconds <= 3);
-    p.el("div", &["held", when(soon, "soon")], |p| {
-        if let Some(number) = number {
-            p.say("div", &[], &format!("Player {number}"));
-        }
-        let Some(held) = held else { return p.say("div", &["top"], "Out of the game") };
+    p.el("div", &["held", when(number == Some(2), "second"), when(soon, "soon")], |p| {
+        let who = number.map_or_else(String::new, |n| format!("P{n}  "));
+        let Some(held) = held else { return p.say("div", &["top"], &format!("{who}Out of the game")) };
         let [name, what] = WEAPONS.get(held.weapon as usize).copied().unwrap_or(WEAPONS[0]);
         p.el("div", &["top"], |p| {
-            p.say("div", &[], name);
-            if held.weapon != 0 {
+            p.say("div", &[], &format!("{who}{name}"));
+            if held.weapon == 0 {
+                p.say("div", &[], "No timer");
+            } else if soon {
+                p.say("div", &["time"], &format!("{} s left", held.seconds));
+            } else {
                 p.say("div", &["time"], &format!("{} s", held.seconds));
             }
         });
-        p.el("div", &["bar"], |p| p.sized("div", &["fill"], Own::percent(held.share as f32), |_| {}));
+        // Reserve the same space for plain shots so the other player's card stays put.
+        p.el("div", &["bar", when(held.weapon != 0, "timed")], |p| {
+            if held.weapon != 0 {
+                p.sized("div", &["fill"], Own::percent(held.share as f32), |_| {});
+            }
+        });
+        // Both outcomes use this player's current reading. Adding a whole pickup before or
+        // after rounding gives the same seconds. Don't project beyond the timer's valid range.
+        let pickup = LASTS / 60;
+        let again = held.seconds + pickup;
+        if held.weapon == 0 {
+            p.say("div", &["next"], &format!("New weapons start at {pickup} s."));
+        } else if again * 60 < 0x8000 {
+            p.el("div", &["next"], |p| {
+                p.say("div", &[], &format!("{name} again {again} s"));
+                p.say("div", &[when(held.seconds > pickup, "loss")], &format!("Switch {pickup} s"));
+            });
+        }
         p.say("div", &[], what);
     });
 }
 
 pub struct Pages {
     pub watched: Watched<Reader>,
+    /// Whether the cartridge has the code that the page reads by; None until it was seen.
+    known: Option<bool>,
+    /// The game's letters and frame, kept once seen.
+    look: Option<Look>,
 }
 
 impl Default for Pages {
     fn default() -> Self {
-        Pages { watched: Watched::new(Reader) }
+        Pages { watched: Watched::new(Reader), known: None, look: None }
     }
 }
 
 impl Game for Pages {
     type Ask = Ask;
 
-    const STYLE: Style = Style { sheets: &[STYLE], letters: [6.0, 6.4], look: &[] };
+    const STYLE: Style = Style { sheets: &[STYLE], letters: [6.0, 6.4], look: &[LOOK] };
+
+    fn look(&self) -> Option<&Look> {
+        self.look.as_ref()
+    }
 
     fn after_frame(&mut self, c: &mdpages::Console, _kept: &mut Kept) {
+        if *self.known.get_or_insert_with(|| same_code(c.rom)) && self.look.is_none() {
+            self.look = crate::look::look(c.vdp);
+        }
         self.watched.after_frame(c);
+    }
+
+    fn added_now(&self, _key: &str) -> Now {
+        // Every entry rests on the page reading the game, which it does for that code only.
+        if self.known == Some(true) { Now::Unknown } else { Now::Absent }
     }
 
     fn entries(&self) -> Vec<Entry> {
@@ -152,11 +201,12 @@ impl Game for Pages {
     fn page<'a>(&'a self, _id: &str, _room: Room<'a>, p: &mut P<'a>) {
         let Some(seen) = self.watched.seen() else { return };
         p.el("div", &["ml"], |p| {
-            let Some(game) = &seen.game else { return p.say("div", &[], "Start a round to see your weapon and how long it lasts.") };
-            for (n, held) in game.players.iter().enumerate() {
-                player(p, held.as_ref(), (game.players.len() > 1).then_some(n + 1));
-            }
-            p.say("div", &[], "The same weapon again adds 10 seconds. Another one starts at 10.");
+            p.el("div", &["cards"], |p| {
+                let Some(game) = &seen.game else { return p.say("div", &[], "Start a round to see your weapon and how long it lasts.") };
+                for (n, held) in game.players.iter().enumerate() {
+                    player(p, held.as_ref(), (game.players.len() > 1).then_some(n + 1));
+                }
+            });
         });
     }
 

@@ -3,14 +3,11 @@
 
 use crate::marks::list;
 use crate::player::whereabouts;
-use crate::wideview::{clear_pattern, layout_entry, level_ready, FAR_STILL, GAME_MODE, HEIGHT_BLOCKS, LAYOUT, LEVEL, WIDTH_BLOCKS};
-use mdengine::genesis::Genesis;
-use mdengine::vdp::Vdp;
+use crate::wideview::{clear_pattern, layout_entry, level_ready, FAR_STILL, HEIGHT_BLOCKS, LAYOUT, LEVEL, WIDTH_BLOCKS};
 use mdpages::artmap::{brightness, Facts};
-use mdpages::gamestyle::{read_from, Source, StyleFacts};
-use mdpages::ui::{contrast, Look};
-use mdpages::{Console, Kept};
-use shared::blind::{self, Blind};
+use mdpages::gamestyle::{self, StyleFacts};
+use mdpages::ui::Look;
+use mdpages::Console;
 use shared::Bytes;
 use widescreen::Machine;
 
@@ -93,7 +90,6 @@ impl Facts for Land {
     }
 }
 
-const LINE: usize = 2;
 const LETTERS: [char; 42] = [
     'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y',
     'Z', '·', '1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '.', '\'', ',', '!', '?',
@@ -104,63 +100,79 @@ const FACTS: StyleFacts = StyleFacts {
     edges: &[2],
     // The story has no window: nine clear tiles.
     frame: Some([0x100; 9]),
-    frame_line: Some(LINE),
+    frame_line: Some(2),
+    accept: |look| look.back == [0, 0, 0, 255],
     ..StyleFacts::new(0x7d2, LETTERS.len(), |code| LETTERS.get(code.wrapping_sub(1)).copied())
 };
 
-/// The opening story's place in the game, and the frame from power-on by which its letters are there if nothing is pressed.
-const STORY: i32 = 0x18;
-const THERE: u64 = 650;
-/// Frames of the second console to one of the player's.
-const PACE: usize = 4;
+/// The packed letters in the cartridge, and the colours of the story's second picture, which are those of all its words.
+const LETTERS_AT: usize = 0x1da86;
+const COLOURS_AT: usize = 0x1c330;
 
-fn read(ram: &[u8], vdp: &Vdp) -> Option<Look> {
-    if ram.u16(GAME_MODE) != STORY {
-        return None;
-    }
-    let mut vram = vec![0; 0x10000];
-    let font = (FACTS.font_tile + 1) * 32..(FACTS.font_tile + 1 + LETTERS.len()) * 32;
-    vram[font.clone()].copy_from_slice(&vdp.vram[font]);
-    let look = read_from(&FACTS, &Source { vram: &vram, cram: &vdp.cram, reg: &[0; 24] })?;
-    (look.back == [0, 0, 0, 255] && contrast(look.text, look.back) >= 4.5).then_some(look)
-}
-
-/// The look. The game writes over the letters after the story, so a second console runs to it when the player's was not
-/// seen there.
-pub struct LookWatch {
-    look: Option<Look>,
-    second: Option<Box<Genesis<Blind>>>,
-    done: bool,
-}
-
-impl LookWatch {
-    pub fn new(kept: &Kept) -> LookWatch {
-        // A look kept from an earlier run makes the second console unnecessary.
-        LookWatch { look: None, second: None, done: kept.get("look").is_some() }
-    }
-
-    pub fn look(&self) -> Option<&Look> {
-        self.look.as_ref()
-    }
-
-    pub fn after_frame(&mut self, c: &Console) {
-        if self.done || c.frame < THERE {
-            return;
+/// The first `size` bytes of art in the game's own packing (sonicretro/kid-chameleon-disasm, `doc/formats.txt`): a word
+/// with the length of the orders, the orders bit by bit, then the bytes they take.
+fn unpack(rom: &[u8], at: usize, size: usize) -> Option<Vec<u8>> {
+    let mut from = at + 2 + usize::from(u16::from_be_bytes([*rom.get(at)?, *rom.get(at + 1)?]));
+    let mut order = (at + 2) * 8;
+    let mut bits = |count: usize| {
+        (0..count).try_fold(0, |all, _| {
+            order += 1;
+            Some(all << 1 | usize::from(rom.get((order - 1) / 8)? >> (7 - (order - 1) % 8) & 1))
+        })
+    };
+    let mut next = || {
+        from += 1;
+        rom.get(from - 1).map(|&byte| usize::from(byte))
+    };
+    let mut out: Vec<u8> = Vec::with_capacity(size);
+    while out.len() < size {
+        if bits(1)? == 1 {
+            out.push(next()? as u8);
+            continue;
         }
-        if c.frame == THERE {
-            self.look = read(c.ram, c.vdp);
+        let (back, count) = if bits(1)? == 0 {
+            (next()?, 2 + bits(1)?)
         } else {
-            let second = self.second.get_or_insert_with(|| blind::console(c.rom));
-            for _ in 0..PACE {
-                blind::run_frame(second);
+            let back = bits(3)? << 8 | next()?;
+            match bits(2)? {
+                3 => match next()? {
+                    0 => return None,
+                    // The game empties its buffer here.
+                    1..=5 => continue,
+                    count => (back, count),
+                },
+                more => (back, 3 + more),
             }
-            if second.frame < THERE {
-                return;
-            }
-            self.look = read(&second.board.mem.ram[..], &second.board.vdp);
+        };
+        let start = out.len().checked_sub(back).filter(|_| back > 0)?;
+        for i in start..start + count {
+            out.push(out[i]);
         }
-        // The story is over when a player pressed Start before it.
-        self.done = c.frame != THERE || self.look.is_some();
-        self.second = None;
+    }
+    out.truncate(size);
+    Some(out)
+}
+
+/// The look of the opening story, from the cartridge.
+pub fn look(rom: &[u8]) -> Option<Look> {
+    // Code 0 is no letter.
+    let mut own = vec![0; 32];
+    own.extend(unpack(rom, LETTERS_AT, LETTERS.len() * 32)?);
+    let line = own.len();
+    own.extend(rom.get(COLOURS_AT..)?.get(..6)?);
+    own.resize(line + 32, 0);
+    gamestyle::from_rom(&FACTS, &own, 0, line)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::unpack;
+
+    #[test]
+    fn letters_unpack() {
+        // Three plain bytes, three from 2 back, eight from 6 back with a count of their own.
+        let packed = [0, 2, 0b1110_0101, 0b0001_1000, 7, 8, 9, 2, 6, 8];
+        assert_eq!(unpack(&packed, 0, 14).unwrap(), [7, 8, 9, 8, 9, 8, 7, 8, 9, 8, 9, 8, 7, 8]);
+        assert_eq!(unpack(&packed, 0, 15), None);
     }
 }

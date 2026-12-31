@@ -7,12 +7,13 @@ use super::Ask;
 use crate::art::Art;
 use crate::model::JournalLine;
 use crate::romdata::battle_name;
+use crate::unread;
 use mdpages::ui::when;
 
 /// Lines shown at first, and added by each "Earlier".
 pub const SHOWN: usize = 150;
-/// The letters for a search, for a screen without a keyboard.
-const KEYS: [&str; 3] = ["abcdefghij", "klmnopqrst", "uvwxyz'"];
+/// The digits and letters for a search, for a screen without a keyboard; ten to a row at most.
+const KEYS: [&str; 4] = ["1234567890", "abcdefghij", "klmnopqrst", "uvwxyz'"];
 
 /// A line without the breaks that only the game's box needs.
 fn flat(text: &str) -> String {
@@ -76,10 +77,12 @@ pub fn journal(p: &mut P, s: &Sight) {
     if pages.typing {
         keys(p);
     }
-    let (shown, more) = lines(s);
+    // Until a game is under way the log is that of the playthrough before.
+    let (shown, more) = if s.c.playing { lines(s) } else { Default::default() };
     if shown.is_empty() {
-        let none = word.trim().is_empty();
-        return p.say("p", &[], if none { "What people say is kept here to read again." } else { "No lines found." });
+        let hears = !s.c.playing || s.c.hears() || !s.model().journal.is_empty();
+        let searched = s.c.playing && !word.trim().is_empty();
+        return p.say("p", &[], unread::lines(hears, searched));
     }
     p.el("div", &["log"], |p| {
         if more {

@@ -316,7 +316,7 @@ fn between(p: &mut P, s: &Sight, more: &More, b: &Battle) {
         p.button(&["box combo-tap", when(tapped, "on gold")], Act::Do(Ask::Combos(!tapped)), |p| p.text("Combinations"));
     };
     p.el("div", &["box mid"], |p| {
-        if shown.is_empty() && more.combos_by == Some(CombosBy::Setting) {
+        if shown.is_empty() && (!s.pages.fighting || more.combos_by == Some(CombosBy::Setting)) {
             return weaknesses(p);
         }
         p.el("div", &["halves", when(is_ready, "tall")], |p| {
@@ -516,6 +516,9 @@ fn combos(p: &mut P, s: &Sight, more: &More) {
 }
 
 pub fn battle(p: &mut P, s: &Sight) {
+    if let Some(japanese) = &s.views.japanese {
+        return super::japanese::battle(p, s, japanese);
+    }
     page(p, "p4-battle", s.narrow(), |p| match &s.views.more {
         None => unknown(p),
         Some(more) => match &more.battle {

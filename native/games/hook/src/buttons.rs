@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Flying in one press, and running on a shoulder. The game takes off on a second press of its jump button in the air, so
+//! Flying in one press, and running on a fourth button. The game takes off on a second press of its jump button in the air, so
 //! C, which it does not read, gives both presses, with the gap the game needs between them. Another jump lets go, as
 //! always. X is a second place for the sword, which held is also the run.
 
@@ -14,8 +14,8 @@ const A: u32 = 1 << 6;
 const X: u32 = 1 << 10;
 /// What the player does ($E68): 1 stands, 2 walks, 3 ducks, 4 is in the air, 6 flies.
 pub const DOES: i32 = 0x8aa3;
-const STANDS: i32 = 1;
-const AIR: i32 = 4;
+pub(crate) const STANDS: i32 = 1;
+pub(crate) const AIR: i32 = 4;
 pub const FLIES: i32 = 6;
 /// The buttons as the game last read them ($37B2); bit 7: the jump.
 const HELD: i32 = 0x805d;

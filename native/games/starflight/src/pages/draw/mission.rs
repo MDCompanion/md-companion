@@ -64,12 +64,6 @@ fn next(p: &mut P, s: &Sight) {
             p.say("span", &["grow dim"], &if done > 0 { format!("{} done", many(done, "goal")) } else { String::new() });
         });
     };
-    if !s.options.goals {
-        return p.el("div", &["scroll gap"], |p| {
-            p.say("p", &["dim"], "Goals are switched off in the options.");
-            foot(p);
-        });
-    }
     let open = open_goals(s);
     let Some((first, rest)) = open.split_first() else {
         return p.el("div", &["scroll"], |p| {
@@ -158,7 +152,7 @@ fn leads(p: &mut P, s: &Sight) {
     if all.is_empty() {
         p.el("div", &["scroll"], |p| {
             p.say("b", &["h"], "No open leads");
-            p.say("p", &["dim"], "Coordinates named in the game's messages appear here, nearest first.");
+            p.say("p", &["dim"], "Coordinates from messages appear nearest first.");
         });
     } else {
         p.el("div", &["label row"], |p| {

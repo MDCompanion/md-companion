@@ -119,11 +119,12 @@ pub static QUESTS: &[Quest] = &[
         aim: "Learn from Thalmus at the academy in Mind.",
         end: |s| s.on(164),
         steps: &[
-            Step { at: [116, 113], done: |s| s.school != 1, loose: false, text: "Find Thalmus at the back of the academy." },
-            Step { at: [120, 107], done: |s| s.school != 3, loose: false, text: "Visit Ak Thul in the temple by the square." },
+            Step { at: [116, 113], done: |s| matches!(s.school, 3 | 7 | 11), loose: false, text: "Find Thalmus at the back of the academy." },
+            Step { at: [120, 107], done: |s| s.school == 7 && s.has(17, 6), loose: false, text: "Visit Ak Thul in the temple by the square." },
             Step { at: [116, 113], done: |s| s.school == 11 || s.on(163), loose: false, text: "Take the tome back to Thalmus." },
-            Step { at: [116, 113], done: |s| s.off(9), loose: false, text: "Take the key beside the bed in Thalmus's room." },
-            Step { at: [116, 113], done: |s| s.off(12) || s.has(13, 6), loose: false, text: "Open the chest in Thalmus's room for the map." },
+            // The party can start with the map. It makes the key unnecessary but says nothing about the lessons.
+            Step { at: [116, 113], done: |s| s.off(9) || s.has(12, 0) || s.has(13, 6), loose: true, text: "If you need the map, take the key beside the bed in Thalmus's room." },
+            Step { at: [116, 113], done: |s| s.off(12) || s.has(13, 6), loose: true, text: "Open the chest in Thalmus's room for the map." },
             Step { at: [116, 113], done: |s| s.off(10) || s.warn, loose: false, text: "Pick up Warn near the map chest." },
             Step { at: [118, 119], done: |s| s.off(8), loose: false, text: "Ask the hermit Algoro in the hills south of Mind about your quest. He attacks: beat him and take the Eye." },
             Step { at: [116, 113], done: |s| s.on(164), loose: false, text: "Show the Eye to Thalmus. Save first: his meeting sends you far away." },

@@ -15,16 +15,23 @@ use std::sync::Arc;
 
 /// Work RAM: the four palette lines on their way to the chip.
 const PALETTE: i32 = 0x9f4c;
-const BUILD_TABLES: u32 = 0xc5be;
-const UNPACK: u32 = 0xc500;
+pub const BUILD_TABLES: u32 = 0xc5be;
+pub const UNPACK: u32 = 0xc500;
 const TABLES: u32 = 0xffff_d4ca;
-const TILES: usize = 0x100;
+pub const TILES: usize = 0x100;
 const STACK: u32 = 0xffff_fefc;
 /// Instructions in one frame, and frames after which the routine has gone astray.
-const STEPS: usize = 100_000;
+pub const STEPS: usize = 100_000;
 const FRAMES: u32 = 200;
 /// Where plane A is empty: a dark blue, before which the rooms stand out.
 const EMPTY: Colour = [24, 30, 48, 255];
+
+/// The registers with which both routines start, for the packed tiles at `at`.
+pub fn registers(at: u32) -> [u32; 16] {
+    let mut r = [0; 16];
+    (r[8], r[9], r[10], r[15]) = (at, 0xffff_0000 | TILES as u32, TABLES, STACK);
+    r
+}
 
 enum Work {
     Tables,
@@ -69,9 +76,7 @@ impl Art {
         let Some(status) = self.line.filter(|_| !self.lands.contains_key(&area)) else { return false };
         let mut job = self.job.take().filter(|job| job.area == area).unwrap_or_else(|| {
             let mut twin = Twin::new(rom.to_vec());
-            let mut r = [0; 16];
-            (r[10], r[15]) = (TABLES, STACK);
-            twin.start(BUILD_TABLES, r);
+            twin.start(BUILD_TABLES, registers(0));
             Job { area, work: Work::Tables, twin, frames: 0 }
         });
         job.frames += 1;
@@ -84,9 +89,7 @@ impl Art {
             return true;
         }
         if let Work::Tables = job.work {
-            let mut r = [0; 16];
-            (r[8], r[9], r[15]) = (part(rom, area, 0) as u32, 0xffff_0000 | TILES as u32, STACK);
-            job.twin.start(UNPACK, r);
+            job.twin.start(UNPACK, registers(part(rom, area, 0) as u32));
             job.work = Work::Tiles;
             self.job = Some(job);
             return false;

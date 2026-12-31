@@ -35,7 +35,7 @@ const LOOK_EVERY: i64 = 4;
 const PLANES_EVERY: i64 = 6;
 const SAVES: &str = "saves.json";
 const LONGEST_NOTE: usize = 200;
-/// Lines of the journal that the pages show.
+/// Lines of the journal in the views, which are compared as text. The pages have every message, from `Log::messages`.
 const JOURNAL: usize = 100;
 
 #[derive(Default)]

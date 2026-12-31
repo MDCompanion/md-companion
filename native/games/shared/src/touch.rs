@@ -11,6 +11,7 @@
 use crate::nameentry::Prompt;
 use mdengine::game::{Game, Watches};
 use mdengine::genesis::{Board, Mem};
+use mdengine::iochip::Mouse;
 use mdengine::m68k::M68k;
 use mdengine::renderer::{name_table_a, name_table_b, Image, PLANE_CELLS};
 use mdengine::state::Stream;
@@ -109,10 +110,19 @@ pub trait Hand {
         0
     }
 
+    /// For a game that reads Sega's mouse on the second port: what the mouse there tells in this frame, or None while none
+    /// is plugged in. Asked after `frame`, and only while the player lets touches go to the game.
+    fn mouse(&self, _now: &Moment) -> Option<Mouse> {
+        None
+    }
+
     fn reached(&mut self, _now: &Moment, _changes: &mut Vec<Change>) {}
 
     /// Forgets what is under way: the option was switched off, or a saved state was loaded or a rewind ended.
     fn cancel(&mut self);
+
+    /// The app stopped the game for its menu or a pause. Most games go on afterwards with what was under way.
+    fn paused(&mut self) {}
 
     /// A line for the player, such as why a tap was not taken; the oldest first, each once.
     fn said(&mut self) -> Option<String>;
@@ -160,6 +170,8 @@ pub struct Playing {
     hand: Option<Box<dyn Hand>>,
     may: &'static [Changes],
     changes: Vec<Change>,
+    /// The player lets touches on the picture go to the game.
+    touches: bool,
 }
 
 impl Playing {
@@ -170,12 +182,21 @@ impl Playing {
             hand: hands.and_then(|h| (h.open)(rom)),
             may: hands.map_or(&[], |h| h.changes),
             changes: Vec::new(),
+            touches: false,
         }
     }
 
     /// A picture without a hand.
     pub fn plain(picture: Box<dyn Picture>) -> Self {
-        Playing { picture, hand: None, may: &[], changes: Vec::new() }
+        Playing { picture, hand: None, may: &[], changes: Vec::new(), touches: false }
+    }
+
+    /// The player's choice whether touches on the picture go to the game. Off, what is under way is forgotten.
+    pub fn let_touches(&mut self, on: bool) {
+        self.touches = on;
+        if !on {
+            self.cancel();
+        }
     }
 
     /// Whether there is a hand for this cartridge.
@@ -217,6 +238,8 @@ impl Playing {
         let Some(hand) = &mut self.hand else { return held };
         let more = hand.frame(&Moment::new(cpu, board), held, &mut self.changes);
         let own = held & !hand.without();
+        let mouse = if self.touches { hand.mouse(&Moment::new(cpu, board)) } else { None };
+        board.io.mouse = mouse;
         self.change(board);
         own | more
     }
@@ -234,6 +257,13 @@ impl Playing {
     pub fn cancel(&mut self) {
         if let Some(hand) = &mut self.hand {
             hand.cancel();
+        }
+    }
+
+    /// See `Hand::paused`.
+    pub fn paused(&mut self) {
+        if let Some(hand) = &mut self.hand {
+            hand.paused();
         }
     }
 
@@ -451,6 +481,38 @@ mod tests {
         assert_eq!(told(true, &drag), ["Drags", "Gone", "Lifted"]);
         let pinch = [(0, 1, down), (20, 2, down), (90, 1, Finger::Up(near, spot(10))), (95, 2, Finger::Up(near, spot(10)))];
         assert!(told(true, &pinch).is_empty());
+    }
+
+    #[test]
+    fn a_mouse_is_plugged_in_only_for_a_game_that_reads_one_and_while_touches_are_on() {
+        use mdengine::genesis::{Genesis, Settings};
+        use mdengine::renderer::Renderer;
+
+        struct Still(bool);
+        impl Hand for Still {
+            fn touch(&mut self, _: &Moment, _: Touch) -> bool {
+                false
+            }
+            fn frame(&mut self, _: &Moment, _: u32, _: &mut Vec<Change>) -> u32 {
+                0
+            }
+            fn mouse(&self, _: &Moment) -> Option<Mouse> {
+                self.0.then(|| Mouse::new([0, 0], 0))
+            }
+            fn cancel(&mut self) {}
+            fn said(&mut self) -> Option<String> {
+                None
+            }
+        }
+        for reads_one in [false, true] {
+            let game = Playing { hand: Some(Box::new(Still(reads_one))), ..Playing::plain(Box::new(Renderer::new())) };
+            let mut m = Genesis::new(vec![0; 0x1000], Settings::default(), game);
+            for on in [false, true, false] {
+                m.game.let_touches(on);
+                assert_eq!(m.game.buttons(&m.cpu, &mut m.board, 32), 32);
+                assert_eq!(m.board.io.mouse.is_some(), reads_one && on);
+            }
+        }
     }
 
     #[test]

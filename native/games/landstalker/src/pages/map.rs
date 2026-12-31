@@ -5,8 +5,8 @@
 
 use super::write::beside;
 use super::{Ask, Sight, P};
-use crate::area::{AreaView, Mark, MarkKind};
-use crate::status::{step_kind, Diamond, RoomView, Step};
+use crate::area::{AreaView, MarkKind};
+use crate::status::{step_kind, Diamond, Footing, RoomView, Step, WayOn};
 use mdpages::map::Point;
 use mdpages::ui::{Colour, Pen};
 use mdpages::Act;
@@ -48,6 +48,7 @@ pub fn shade(hue: f32, strong: f32, light: f32) -> Colour {
 
 const NIGEL: Colour = [0xff, 0xd3, 0x58, 255];
 const WHITE: Colour = [255; 4];
+const ITEM: Colour = [0xff, 0x89, 0xca, 255];
 
 /// The floors in the colours of "From Nigel".
 fn step_colour(step: Step) -> Colour {
@@ -76,26 +77,38 @@ fn compass(pen: &mut Pen) {
     arrow(w / 2.0, h * 5.0 / 6.0, -1.0, 1.0);
 }
 
-pub fn room<'a>(p: &mut P<'a>, s: Sight<'a>) {
-    let Some(v) = &s.views.room else {
-        return p.el("div", &["land"], |p| p.say("div", &["title"], super::WAITING_MAP));
-    };
-    let (look, from_nigel) = (s.pages.look, s.pages.from_nigel);
+/// Identify the active steering table. A cartridge may have refused a preference.
+/// The console applies Tweaks before a frame. The unpatched cartridge at startup can't tell us this.
+pub(super) fn steering(rom: &[u8]) -> Option<&'static str> {
+    use shared::{facts::Edit, Bytes};
+    let rule = crate::game::TWEAKS.iter().find(|t| t.id == "steering")?;
+    for choice in rule.choices {
+        let matches = |patched| choice.patch.edits.iter().all(|edit| {
+            let Edit { at, expect, put } = *edit else { return false };
+            let bytes = if patched { put } else { expect };
+            rom.get(at as usize..).is_some_and(|r| r.starts_with(bytes))
+        });
+        if matches(true) {
+            return Some(choice.label);
+        }
+        if matches(false) {
+            return Some("Up depends on facing");
+        }
+    }
+    // The French translation jumps to its own reader. Only name its known set of four
+    // single-direction walkers in Up, Right, Down, Left order.
+    if rom.u16(0x18fc) == 0x4ef9 && rom.address(0x18fe) == 0x1ffed0 {
+        let walks = [1, 8, 2, 4].map(|index| rom.address(0x1ffefe + 4 * index));
+        if walks == [0x1f7c, 0x1a48, 0x1c5c, 0x1df2] {
+            return Some("Up walks up-left");
+        }
+    }
+    None
+}
+
+pub(super) fn room<'a>(p: &mut P<'a>, s: Sight<'a>, v: &'a RoomView) {
+    let look = s.pages.look;
     let top = look == Look::Top;
-    let mut notes = vec![if from_nigel {
-        "Gold: Nigel. Teal: level with him. Green: one jump up. Dark: too high. Blue: lower. Outlines: things.".to_string()
-    } else {
-        "Gold marks Nigel. Lighter ground is higher. Outlines: things in the room.".to_string()
-    }];
-    if top {
-        // The game's directions are named only where a hint uses them.
-        let more = if v.guide.is_some() { " Directions below are the game's." } else { "" };
-        notes.push(format!("Top of this map: up-right in the game.{more}"));
-    }
-    if let Some(way) = &v.guide {
-        let item = way.item.as_ref().map(|item| format!("Pink: {}. ", item.name)).unwrap_or_default();
-        notes.push(format!("White ring: way onward. {item}{}", way.hint));
-    }
     p.el("div", &["land"], |p| {
         p.el("div", &["land-head"], |p| {
             p.say("div", &["title"], &format!("Room {}", v.room));
@@ -104,10 +117,95 @@ pub fn room<'a>(p: &mut P<'a>, s: Sight<'a>) {
             }
             p.button(&[], Act::Do(Ask::Look), |p| p.text(if top { "View: Top-down" } else { "View: Tilted" }));
         });
-        let unit = s.room.unit;
-        p.drawing(&["plan"], move |pen| plan(pen, v, look, from_nigel, unit));
-        p.el("div", &["notes"], |p| notes.iter().for_each(|words| p.say("div", &[], words)));
+        p.drawing(&["plan"], move |pen| draw_room(&mut Writer::new(pen, s.letters()), s, v));
     });
+}
+
+/// A height difference is never a prediction about how far a jump can carry Nigel.
+fn footing(v: &RoomView, way: Option<&WayOn>) -> String {
+    let on = match v.footing {
+        Footing::Air => return "In the air".into(),
+        Footing::Ladder => return "On a ladder".into(),
+        Footing::Unknown => return String::new(),
+        Footing::Floor => "On the floor",
+        Footing::Object => "Gold outline underfoot",
+    };
+    let Some((way, height)) = way.and_then(|w| Some((w, w.height?))) else { return on.into() };
+    if let Some(item) = way.item.as_ref().filter(|_| v.support == Some(0)) {
+        // A named mark with a height is always the first visible object.
+        return format!("Standing on the {}", item.name.to_ascii_lowercase());
+    }
+    let what = way.item.as_ref().map_or_else(|| "The floor at the ring".to_string(), |item| format!("The {} top", item.name.to_ascii_lowercase()));
+    let difference = height - v.ground;
+    let relative = match step_kind(height, v.ground) {
+        Step::Level => "level with you",
+        Step::Wall => "above jump height",
+        Step::Up if difference == 16 => "one level up",
+        Step::Up => "higher",
+        Step::Drop if difference == -16 => "one level down",
+        Step::Drop => "lower",
+    };
+    format!("{what} is {relative}.")
+}
+
+fn draw_room(p: &mut Writer, s: Sight, v: &RoomView) {
+    let early = crate::tables::WAYPOINTS.get(v.room).is_some();
+    let way = v.guide.as_ref().filter(|_| early || s.views.guide.is_some_and(|g| g.how));
+    let mut key = Key::default();
+    key.add(p, Symbol::Nigel, "Nigel");
+    if let Some(way) = way {
+        key.add(p, Symbol::Ring, if early { "Way on" } else { "Approx. exit" });
+        if let Some(item) = &way.item {
+            key.add(p, Symbol::Item, item.name);
+        }
+    }
+    if s.pages.from_nigel {
+        key.next_line();
+    }
+    // In a jump the colours still tell the heights from the ground under Nigel: a floor that changed its colours at every
+    // jump would flash.
+    let relative = s.pages.from_nigel;
+    if relative {
+        for (step, label) in [(Step::Level, "Level"), (Step::Up, "Higher"), (Step::Wall, "Too high"), (Step::Drop, "Lower")] {
+            key.add(p, Symbol::Height(step), label);
+        }
+    } else {
+        key.add(p, Symbol::Levels, "Lighter is higher");
+    }
+    let (wide, body) = (p.width(), p.body());
+    let mode = s.pages.steering.unwrap_or("");
+    let orientation = if s.pages.look == Look::Top { format!("Map top is up-right. {mode}") } else { mode.to_string() };
+    let caption = match s.pages.levels_above_floor {
+        Some(1) => "1 level above floor".into(),
+        Some(n) => format!("{n} levels above floor"),
+        None => footing(v, way),
+    };
+    let mut lines = p.lines(&caption, wide, body);
+    if !orientation.is_empty() {
+        lines.extend(p.lines(orientation.trim_end(), wide, body));
+    }
+    if let Some(way) = way {
+        if early {
+            lines.extend(p.lines(&way.hint, wide, body));
+        } else {
+            // The Goals page keeps the entire route, including the later doors and any locks.
+            lines.push("See Goals for the route.".into());
+        }
+    }
+    // Keep the same space for the footing while Nigel jumps. A long route can't crowd out the floor.
+    let gap = (p.body() * 0.25).round();
+    let captions = lines.len() as f32 * p.line();
+    let high = (p.height() - captions - key.height(p) - gap).max(1.0);
+    p.pen.within([0.0, 0.0, wide, high], |pen| {
+        plan(pen, v, s.pages.look, relative, s.room.unit, high, way);
+    });
+    key.draw(p, high + gap);
+    let mut y = high + gap + key.height(p);
+    for (i, words) in lines.iter().enumerate() {
+        let x = (wide - p.measure(words)) / 2.0;
+        p.text(words, x, y, (i == 0).then_some(NIGEL));
+        y += p.line();
+    }
 }
 
 /// The marks in the map's units: the ring's radius and line, half the item's square, Nigel's dot and its edge, the outline
@@ -139,17 +237,18 @@ fn frame(v: &RoomView, look: Look) -> [f32; 4] {
     }
 }
 
-/// Pixels to a unit: a whole number, and none larger than `most` layout units.
-fn whole_scale(size: [f32; 2], pen: &Pen, most: f32) -> f32 {
-    (pen.width / size[0]).min(pen.height / size[1]).min(most).floor().max(1.0)
-}
-
-fn plan(pen: &mut Pen, v: &RoomView, look: Look, from_nigel: bool, unit: f32) {
+fn plan(pen: &mut Pen, v: &RoomView, look: Look, from_nigel: bool, unit: f32, room: f32, way: Option<&WayOn>) {
     let [left, top, wide, high] = frame(v, look);
     let from_above = look == Look::Top;
+    // Keep the edge of a mark inside the drawing even on narrow ledges at the edge of a room.
+    let pad = 2.5 * unit;
+    let scale = |w: f32, h: f32, most: f32| {
+        let fits = ((pen.width - pad * 2.0) / w).min((room - pad * 2.0) / h);
+        fits.min(most * unit).floor().max(1.0)
+    };
     // A tilted cell is four units wide, one from above a single unit: that one may grow as large.
-    let k = whole_scale([wide, high], pen, if from_above { 16.0 } else { 4.0 } * unit);
-    let corner = [((pen.width - wide * k) / 2.0).round(), ((pen.height - high * k) / 2.0).round()];
+    let k = scale(wide, high, if from_above { 16.0 } else { 4.0 });
+    let corner = [((pen.width - wide * k) / 2.0).round(), ((room - high * k) / 2.0).round()];
     let at = |x: f32, y: f32| {
         let [a, b] = look.lay(x, y);
         [corner[0] + (a - left) * k, corner[1] + (b - top) * k]
@@ -158,7 +257,7 @@ fn plan(pen: &mut Pen, v: &RoomView, look: Look, from_nigel: bool, unit: f32) {
         // From above the squares of a big room are small, and its marks with them. They are never drawn smaller than the
         // tilted view would draw them here.
         let [_, _, w, h] = frame(v, Look::Tilted);
-        let grow = (TILTED.player * whole_scale([w, h], pen, 4.0 * unit) / (FROM_ABOVE.player * k)).max(1.0);
+        let grow = (TILTED.player * scale(w, h, 4.0) / (FROM_ABOVE.player * k)).max(1.0);
         let m = FROM_ABOVE;
         Marks {
             ring: m.ring * grow,
@@ -171,7 +270,8 @@ fn plan(pen: &mut Pen, v: &RoomView, look: Look, from_nigel: bool, unit: f32) {
     } else {
         TILTED
     };
-    let height = |level: i32| if from_nigel { step_colour(step_kind(level * 16, v.ground)) } else { shade(170.0, 0.36, 0.27 + level as f32 * 0.03) };
+    let height = |level: i32| if from_nigel { step_colour(step_kind(level * 16, v.ground)) } else { floor_colour(level) };
+    pen.fill(0.0, 0.0, pen.width, room, DARK);
     if from_above {
         // A thin dark line keeps the squares apart.
         let line = (k * 0.06).max(1.0).round();
@@ -195,30 +295,78 @@ fn plan(pen: &mut Pen, v: &RoomView, look: Look, from_nigel: bool, unit: f32) {
             }
         }
     }
-    for t in &v.things {
+    // Give each change of level a dark seam and light the higher lip. Only compare
+    // neighbouring floor cells, never the empty space outside a room.
+    let thickness = (k * if from_above { 0.12 } else { 0.26 }).clamp(1.0, unit.max(1.0) * 0.45 + 1.0);
+    for (y, row) in v.rows.iter().enumerate() {
+        for (x, here) in row.bytes().enumerate().filter(|&(_, c)| c != b' ') {
+            let (a, b) = (x as f32, y as f32);
+            for (dx, dy) in [(1, 0), (0, 1)] {
+                let Some(&next) = v.rows.get(y + dy).and_then(|r| r.as_bytes().get(x + dx)) else { continue };
+                if next == b' ' || next == here {
+                    continue;
+                }
+                let (dx, dy) = (dx as f32, dy as f32);
+                let lip = if next > here { 1.0 } else { -1.0 };
+                let offset = lip * thickness / (k * if from_above { 1.0 } else { 1.8 });
+                let edge = |n: f32| (at(a + dx + dx * n, b + dy + dy * n), at(a + 1.0 + dx * n, b + 1.0 + dy * n));
+                let (start, end) = edge(0.0);
+                pen.line(start, end, thickness * 1.5, DARK);
+                let (start, end) = edge(offset);
+                pen.line(start, end, thickness, [0xbc, 0xee, 0xe4, 195]);
+            }
+        }
+    }
+    // Draw the support last so another object's footprint cannot cover its outline.
+    let others = v.things.iter().enumerate().filter(|(i, _)| Some(*i) != v.support);
+    let support = v.support.and_then(|i| v.things.get(i).map(|t| (i, t)));
+    for (i, t) in others.chain(support) {
         let [x0, x1, y0, y1] = [t.x0, t.x1, t.y0, t.y1].map(|n| n as f32);
         let corners = [at(x0, y0), at(x1, y0), at(x1, y1), at(x0, y1)];
         if from_nigel {
             pen.polygon(&corners, step_colour(step_kind(t.top, v.ground)));
         }
-        for i in 0..4 {
-            pen.line(corners[i], corners[(i + 1) % 4], marks.thing_line * k, [0xf4, 0xf1, 0xff, 255]);
+        let line = (marks.thing_line * k).max(1.5);
+        let (width, colour) = if Some(i) == v.support { ((line * 2.0).max(2.0), NIGEL) } else { (line, [0xf4, 0xf1, 0xff, 255]) };
+        for edge in 0..4 {
+            if Some(i) == v.support {
+                pen.line(corners[edge], corners[(edge + 1) % 4], width + 3.0, DARK);
+            }
+            pen.line(corners[edge], corners[(edge + 1) % 4], width, colour);
         }
     }
     let middle = |x: f32, y: f32| at(x + 0.5, y + 0.5);
     // The way onward and the marked item are kept on the tilted plan's own lines.
     let cell = |d: Diamond| middle((d.u + d.v) as f32 / 2.0, (d.v - d.u) as f32 / 2.0);
-    if let Some(way) = &v.guide {
+    let [nx, ny] = middle(v.x as f32, v.y as f32);
+    let player = (marks.player * k).max(unit * 1.5);
+    let edge = (marks.player_line * k / 2.0).max(unit * 0.4);
+    if let Some(way) = way {
         let [x, y] = cell(way.target);
-        ring(pen, [x, y], marks.ring * k, marks.ring_line * k, WHITE);
+        // Leave the ring visible even when Nigel stands exactly on the mark.
+        let thick = (marks.ring_line * k).max(unit * 0.55);
+        let radius = (marks.ring * k).max(player + edge + thick);
+        ring(pen, [x, y], radius, thick + 2.0, DARK);
+        ring(pen, [x, y], radius, thick, WHITE);
         if let Some(item) = &way.item {
-            let ([x, y], half) = (cell(Diamond { u: item.u, v: item.v }), marks.item * k);
-            pen.fill(x - half, y - half, half * 2.0, half * 2.0, [0xff, 0x89, 0xca, 255]);
+            let [x, y] = cell(Diamond { u: item.u, v: item.v });
+            let half = (marks.item * k).max(unit * 1.1);
+            if (x - nx).abs().max((y - ny).abs()) < player + edge {
+                // Keep the pink corners visible when the dot covers the item.
+                let side = player + edge + thick;
+                pen.edge(x - side, y - side, 2.0 * side, 2.0 * side, thick, ITEM);
+            } else {
+                pen.fill(x - half - 2.0, y - half - 2.0, half * 2.0 + 4.0, half * 2.0 + 4.0, DARK);
+                pen.fill(x - half, y - half, half * 2.0, half * 2.0, ITEM);
+            }
         }
     }
-    let [x, y] = middle(v.x as f32, v.y as f32);
-    pen.circle(x, y, (marks.player + marks.player_line / 2.0) * k, 0.0, [0x26, 0x1b, 0x35, 255]);
-    pen.circle(x, y, marks.player * k, 0.0, NIGEL);
+    pen.circle(nx, ny, player + edge, 0.0, DARK);
+    pen.circle(nx, ny, player, 0.0, NIGEL);
+}
+
+fn floor_colour(level: i32) -> Colour {
+    shade(170.0, 0.36, 0.27 + level as f32 * 0.03)
 }
 
 /// Shapes beside each other have smooth sides, through which the ground would shine: each reaches this many pixels under
@@ -230,42 +378,127 @@ fn ring(pen: &mut Pen, [x, y]: Point, radius: f32, thick: f32, colour: Colour) {
     pen.circle(x, y, radius + thick / 2.0, thick, colour);
 }
 
-/// The colour of each kind of mark on the area's map, and its line in the key, in the key's order.
+/// The key uses the same shapes as the map. Each symbol and its label stay on one line.
 const MARKS: [(MarkKind, Colour, &str); 7] = [
-    (MarkKind::Chest, [0xff, 0xd2, 0x00, 255], "Yellow: chest"),
-    (MarkKind::Opened, [0xff, 0xd2, 0x00, 255], "Empty box: opened"),
-    (MarkKind::Key, WHITE, "White box: key"),
-    (MarkKind::Switch, [0xff, 0x9f, 0x4a, 255], "Orange: switch"),
-    (MarkKind::Lock, [0xff, 0x6b, 0x5e, 255], "Red cross: locked"),
-    (MarkKind::Save, [0xc9, 0xb3, 0xff, 255], "Violet: priest"),
-    (MarkKind::Life, [0xff, 0x89, 0xca, 255], "Pink: Life Stock"),
+    (MarkKind::Chest, [0xff, 0xd2, 0x00, 255], "Chest"),
+    (MarkKind::Opened, [0xff, 0xd2, 0x00, 255], "Opened"),
+    (MarkKind::Key, WHITE, "Key"),
+    (MarkKind::Switch, [0xff, 0x9f, 0x4a, 255], "Switch"),
+    (MarkKind::Lock, [0xff, 0x6b, 0x5e, 255], "Locked"),
+    (MarkKind::Save, [0xc9, 0xb3, 0xff, 255], "Priest"),
+    (MarkKind::Life, ITEM, "Life Stock"),
 ];
 const FRESH: Colour = [0x5c, 0xe1, 0xe6, 255];
 const AWAY: Colour = [0xc9, 0xb3, 0xff, 255];
 const DARK: Colour = [0x0b, 0x09, 0x11, 255];
 
-/// The lines under the map: only what is on it. `roomy`: numbers and the doors out of the place are shown.
-fn key(p: &mut Writer, v: &AreaView, roomy: bool) -> Vec<String> {
-    let parts = [
-        (true, "Gold dot: Nigel"),
-        (!v.path.is_empty(), "Green: the way"),
-        (v.ways.iter().any(|w| w.fresh), "Blue: not taken yet"),
-        (roomy && v.ways.iter().any(|w| !w.fresh), "Arrow: out of here"),
-        (roomy && !v.links.is_empty(), "Same number: same door"),
-    ];
-    let marks = MARKS.iter().map(|&(kind, _, words)| (v.marks.iter().any(|m| m.kind == kind), words));
-    let mut lines: Vec<String> = Vec::new();
-    for (_, words) in parts.into_iter().chain(marks).filter(|part| part.0) {
-        if let Some(last) = lines.last_mut() {
-            let longer = format!("{last}, {words}");
-            if p.measure(&longer) <= p.width() {
-                *last = longer;
-                continue;
+#[derive(Clone, Copy)]
+enum Symbol {
+    Nigel,
+    Ring,
+    Item,
+    Levels,
+    Height(Step),
+    Way,
+    Fresh,
+    Exit,
+    Numbers,
+    Mark(MarkKind),
+}
+
+impl Symbol {
+    fn draw(self, pen: &mut Pen, [x, y]: Point, m: f32) {
+        let side = m * 2.0;
+        match self {
+            Self::Nigel => {
+                pen.circle(x, y, m + 2.0, 0.0, DARK);
+                pen.circle(x, y, m, 0.0, NIGEL);
             }
+            Self::Ring => ring(pen, [x, y], m, m * 0.4, WHITE),
+            Self::Item => pen.fill(x - m, y - m, side, side, ITEM),
+            Self::Levels => {
+                for (i, level) in [1, 7, 13].into_iter().enumerate() {
+                    pen.fill(x - m * 1.5 + i as f32 * m, y - m, m, side, floor_colour(level));
+                }
+            }
+            Self::Height(step) => {
+                pen.fill(x - m, y - m, side, side, step_colour(step));
+                pen.edge(x - m, y - m, side, side, 1.5, WHITE);
+            }
+            Self::Way => pen.line([x - m, y], [x + m, y], m * 0.55, GAIN),
+            Self::Fresh => pen.fill(x - m, y - m, side, side, FRESH),
+            Self::Exit => pen.polygon(&[[x, y - m], [x + m, y + m], [x - m, y + m]], AWAY),
+            Self::Numbers => {}
+            Self::Mark(kind) => draw_mark(pen, kind, [x, y], m * 0.85),
         }
-        lines.push(words.into());
     }
-    lines
+}
+
+#[derive(Default)]
+struct Key {
+    entries: Vec<(Symbol, &'static str, usize, f32)>,
+    widths: Vec<f32>,
+}
+
+impl Key {
+    fn next_line(&mut self) {
+        self.widths.push(0.0);
+    }
+
+    fn add(&mut self, p: &mut Writer, symbol: Symbol, label: &'static str) {
+        let gap = p.body() * 0.72;
+        let icon = if matches!(symbol, Symbol::Numbers) { 0.0 } else { p.body() * 1.22 };
+        let width = icon + p.measure(label);
+        if self.widths.last().is_none_or(|last| last + gap + width > p.width()) {
+            self.next_line();
+        }
+        let row = self.widths.len() - 1;
+        let x = if self.widths[row] > 0.0 { self.widths[row] + gap } else { 0.0 };
+        self.entries.push((symbol, label, row, x + icon));
+        self.widths[row] = x + width;
+    }
+
+    fn height(&self, p: &Writer) -> f32 {
+        self.widths.len() as f32 * p.line()
+    }
+
+    fn draw(&self, p: &mut Writer, top: f32) {
+        let body = p.body();
+        for &(symbol, label, row, offset) in &self.entries {
+            let x = (p.width() - self.widths[row]) / 2.0 + offset;
+            let y = top + row as f32 * p.line();
+            symbol.draw(p.pen, [x - body * 0.72, y + body * 0.55], body * 0.31);
+            p.text(label, x, y, None);
+        }
+    }
+}
+
+// A tap changes the choice immediately, before a fresh reading of the room.
+fn show_mark(guide: super::Guide, kind: MarkKind) -> bool {
+    if kind == MarkKind::Life { guide.life } else { guide.marks }
+}
+
+fn area_key(p: &mut Writer, v: &AreaView, guide: super::Guide, roomy: bool) -> Key {
+    let mut key = Key::default();
+    key.add(p, Symbol::Nigel, "Nigel");
+    if guide.how && !v.path.is_empty() {
+        key.add(p, Symbol::Way, "Route");
+    }
+    if v.ways.iter().any(|w| w.fresh) {
+        key.add(p, Symbol::Fresh, "Untried door");
+    }
+    if roomy && v.ways.iter().any(|w| !w.fresh) {
+        key.add(p, Symbol::Exit, "Exit");
+    }
+    if roomy && !v.links.is_empty() {
+        key.add(p, Symbol::Numbers, "Same number, same door");
+    }
+    for (kind, _, label) in MARKS {
+        if show_mark(guide, kind) && v.marks.iter().any(|m| m.kind == kind) {
+            key.add(p, Symbol::Mark(kind), label);
+        }
+    }
+    key
 }
 
 /// How the area's map lies on the page. It is kept from one drawing to the next, for the fingers.
@@ -331,19 +564,21 @@ pub fn area<'a>(p: &mut P<'a>, s: Sight<'a>, v: &'a AreaView) {
 fn draw_area(pen: &mut Pen, letters: Letters, s: Sight, v: &AreaView) {
     let p = &mut Writer::new(pen, letters);
     let look = s.pages.look;
+    let guide = s.views.guide.unwrap_or_default();
+    let path = if guide.how { &v.path[..] } else { &[] };
     let top = (p.head() * 1.35).round();
     let body = p.body();
     let lay = |p: &mut Writer, roomy: bool| {
-        let key = key(p, v, roomy);
-        let high = (p.height() - top - key.len() as f32 * p.line() - body * 0.3).max(40.0);
+        let key = area_key(p, v, guide, roomy);
+        let high = (p.height() - top - key.height(p) - body * 0.3).max(40.0);
         (Lie::new(v, look, [0.0, top], [p.width(), high]), key)
     };
     let first = lay(p, true);
     let zoom = s.pages.zoom.unwrap_or_else(|| first.0.near());
-    s.pages.show_lie(first.0, zoom.is_some());
     // Numbers and the doors out of the place only where they have room to stand apart.
     let roomy = first.0.land.plan(zoom).cell * if look == Look::Top { 8.0 } else { 16.0 } >= body * 1.4;
     let (lie, key) = if roomy { first } else { lay(p, false) };
+    s.pages.show_lie(lie, zoom.is_some());
     let plan = lie.land.plan(zoom);
     let [wide, high] = lie.land.room;
     let k = plan.cell;
@@ -373,17 +608,17 @@ fn draw_area(pen: &mut Pen, letters: Letters, s: Sight, v: &AreaView) {
             }
         }
         let thick = (m * 0.5).max(4.0);
-        for hop in &v.path {
+        for hop in path {
             let end = |[x, y]: [f64; 2]| at(x as f32 + 0.5, y as f32 + 0.5);
             p.pen.line(end(hop.from), end(hop.to), thick, GAIN);
         }
-        if let Some(next) = v.path.first().map(|hop| at(hop.to[0] as f32 + 0.5, hop.to[1] as f32 + 0.5)).filter(|&c| inside(c, m * 2.0)) {
+        if let Some(next) = path.first().map(|hop| at(hop.to[0] as f32 + 0.5, hop.to[1] as f32 + 0.5)).filter(|&c| inside(c, m * 2.0)) {
             ring(p.pen, next, m * 1.8, thick, GAIN);
         }
-        for t in &v.marks {
+        for t in v.marks.iter().filter(|t| show_mark(guide, t.kind)) {
             let c = at(t.x as f32 + 0.5, t.y as f32 + 0.5);
             if inside(c, m) {
-                draw_mark(p.pen, t, c, m);
+                draw_mark(p.pen, t.kind, c, m);
             }
         }
         for l in v.links.iter().filter(|_| roomy) {
@@ -408,10 +643,7 @@ fn draw_area(pen: &mut Pen, letters: Letters, s: Sight, v: &AreaView) {
         let y = beside(p);
         p.right(&told, wide, y, Some(GOLD));
     }
-    for (i, line) in key.iter().enumerate() {
-        let y = top + high + body * 0.3 + i as f32 * p.line();
-        p.text(line, 0.0, y, None);
-    }
+    key.draw(p, top + high + body * 0.3);
 }
 
 /// The floors of the rooms seen: Nigel's last, over a neighbour that shares a wall with it. `sides` are the right end, the
@@ -441,10 +673,10 @@ fn draw_floors(pen: &mut Pen, v: &AreaView, look: Look, scale: f32, at: &dyn Fn(
     }
 }
 
-fn draw_mark(pen: &mut Pen, t: &Mark, [x, y]: Point, m: f32) {
-    let colour = MARKS.iter().find(|k| k.0 == t.kind).map_or(WHITE, |k| k.1);
+fn draw_mark(pen: &mut Pen, kind: MarkKind, [x, y]: Point, m: f32) {
+    let colour = MARKS.iter().find(|k| k.0 == kind).map_or(WHITE, |k| k.1);
     let mut block = |half: f32, colour| pen.fill((x - half).round(), (y - half).round(), (half * 2.0).round(), (half * 2.0).round(), colour);
-    match t.kind {
+    match kind {
         MarkKind::Lock => {
             for (thick, colour) in [(m * 0.9, DARK), (m * 0.5, colour)] {
                 pen.line([x - m, y - m], [x + m, y + m], thick, colour);
@@ -454,6 +686,20 @@ fn draw_mark(pen: &mut Pen, t: &Mark, [x, y]: Point, m: f32) {
         MarkKind::Switch => {
             pen.circle(x, y, m + 2.0, 0.0, DARK);
             pen.circle(x, y, m, 0.0, colour);
+        }
+        MarkKind::Key => {
+            // A key has a bow and a tooth even when its colour can't be distinguished from a chest.
+            for (thick, ink) in [(m * 0.42 + 3.0, DARK), (m * 0.42, colour)] {
+                ring(pen, [x - m * 0.6, y], m * 0.5, thick, ink);
+                pen.line([x - m * 0.1, y], [x + m, y], thick, ink);
+                pen.line([x + m * 0.85, y], [x + m * 0.85, y + m * 0.65], thick, ink);
+            }
+        }
+        MarkKind::Save => {
+            for (thick, ink) in [(m * 0.6 + 3.0, DARK), (m * 0.6, colour)] {
+                pen.line([x, y - m], [x, y + m], thick, ink);
+                pen.line([x - m * 0.8, y - m * 0.25], [x + m * 0.8, y - m * 0.25], thick, ink);
+            }
         }
         // Round its chest.
         MarkKind::Life => block(m * 1.6, colour),

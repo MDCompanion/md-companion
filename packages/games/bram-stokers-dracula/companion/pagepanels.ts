@@ -102,7 +102,7 @@ const map: PagePanel<Views> = {
       s.map = null;
       if (box.textContent !== text) box.replaceChildren(el("div", "wait", text));
     };
-    if (!at) return wait("The map shows once a stage is under way.");
+    if (!at) return wait("Enter a stage.");
     const take = (bytes: Uint8Array): void => {
       s.picture = artMapCanvas(bytes);
       s.key = art;
@@ -175,7 +175,7 @@ const weapons: PagePanel<Views> = {
       root.replaceChildren(box);
     }
     if (!arms || !pictures) {
-      if (!box.querySelector(".wait")) box.replaceChildren(el("div", "wait", "Your weapons show here once a stage is under way."));
+      if (!box.querySelector(".wait")) box.replaceChildren(el("div", "wait", "Enter a stage."));
       return;
     }
     let canvas = box.querySelector("canvas");

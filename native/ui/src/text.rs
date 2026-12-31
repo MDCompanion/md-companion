@@ -3,6 +3,7 @@
 
 use crate::letters::{GlyphCache, PictureId};
 use crate::style::{Computed, LineHeight};
+use std::borrow::Cow;
 use std::ops::Range;
 use taffy::{AvailableSpace, Size};
 
@@ -99,15 +100,66 @@ impl Paragraph {
             self.word(whole, run, set, cache, 0.0, blank, space, !space);
             return text.ends_with(' ');
         }
+        let limit = style.fit_word.filter(|_| style.game_letters);
         for word in text.split_inclusive([' ', '\n']) {
             let trimmed = word.trim_end_matches([' ', '\n']);
-            for part in trimmed.split_inclusive('-') {
-                self.word(part, run, set, cache, 0.0, blank, space, !space && part.as_ptr() == trimmed.as_ptr());
+            // A minus sign belongs to the amount. Do not leave it on a line by itself.
+            let signed = limit.is_some() && trimmed.starts_with('-');
+            for part in trimmed.split_inclusive(|c| c == '-' && !signed) {
+                let glued = !space && part.as_ptr() == trimmed.as_ptr();
+                let (part, at) = match limit {
+                    Some(width) => self.fit_word(part, run, style, cache, width),
+                    None => (Cow::Borrowed(part), run),
+                };
+                self.word(&part, at, self.runs[at as usize].set, cache, 0.0, blank, space, glued);
                 space = false;
             }
             space |= trimmed.len() < word.len();
         }
         space
+    }
+
+    /// Only the overlong word gets smaller. Keep its baseline and line height, so fitting a name
+    /// or a cash figure does not push the last row off the bottom of the strip.
+    fn fit_word<'a>(&mut self, text: &'a str, run: u16, style: &Computed, cache: &mut GlyphCache, limit: f32) -> (Cow<'a, str>, u16) {
+        let original = self.runs[run as usize];
+        let mut set = original.set;
+        let em = cache.look.as_ref().map_or(10.0, |look| look.em());
+        let mut scale = (style.size / em).floor();
+        let word = loop {
+            let mut x = 0.0;
+            let mut prefix = 0;
+            let dot = cache.find(set, '.');
+            let dots = 3.0 * cache.glyph(set, dot).advance;
+            let fits = text.char_indices().all(|(i, c)| {
+                let index = cache.find(set, c);
+                let glyph = cache.glyph(set, index);
+                let right = x + glyph.at[0] + glyph.size[0];
+                x += glyph.advance;
+                if right.max(x) + dots <= limit {
+                    prefix = i + c.len_utf8();
+                }
+                right.max(x) <= limit
+            });
+            if fits {
+                break Cow::Borrowed(text);
+            }
+            if scale <= 2.0 {
+                // Never show part of an amount as though it were the whole value.
+                if text.contains(|c: char| c.is_ascii_digit()) {
+                    break Cow::Borrowed("...");
+                }
+                break Cow::Owned(format!("{}...", &text[..prefix]));
+            }
+            scale -= 1.0;
+            set = cache.set(true, style.bold, scale * em);
+        };
+        let mut at = run;
+        if set != original.set {
+            at = self.runs.len() as u16;
+            self.runs.push(Run { set, ..original });
+        }
+        (word, at)
     }
 
     /// Adds an inline-block piece. `pad` is its padding: left, right, above and below.

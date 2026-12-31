@@ -12,7 +12,7 @@ use shared::ecco::{Ecco, BLOCK};
 use shared::Bytes;
 use widescreen::{Machine, Round};
 
-const MAP: blocks::Level = blocks::Level { planes: [0xed12, 0xed3c], table: 0xed66, pictures: 0xa566 };
+const MAP: blocks::Level = blocks::Level { base: shared::ecco::WORK, planes: [0xed12, 0xed3c], table: 0xed66, pictures: 0xa566 };
 /// Two longs.
 const DOLPHIN: i32 = 0xb21a;
 /// A long, the first object's record. In a record: the flags, 0 when it is free, and the kind.

@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Cannon Fodder (Virgin, 1994). Addresses are those of the Europe release.
 
+pub mod added;
 pub mod game;
 pub mod ground;
 pub mod hand;
+mod look;
 pub mod pages;
 pub mod phase;
 
@@ -24,9 +26,12 @@ pub static MODULE: Module = Module {
 };
 
 static PAGES: Pages = Pages {
-    rows: &[],
+    rows: &[shared::pages::THEME],
     squares: Squares { left: false, top: false },
-    open: |with| with.show(pages::PhasePages::new()),
+    open: |with| {
+        let pages = pages::PhasePages::new().with_rom(with.rom);
+        with.show(pages)
+    },
     earlier: None,
 };
 

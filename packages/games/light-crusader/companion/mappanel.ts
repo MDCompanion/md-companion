@@ -232,7 +232,7 @@ export const mapPanel: PagePanel<LcViews> = {
     let box = root.querySelector<HTMLElement>(".lc.floormap");
     if (!box) {
       box = el("div", "lc floormap");
-      box.append(el("div", "off note", "Not in play: the map starts once David enters the castle."));
+      box.append(el("div", "off note", "The map opens when David enters the castle."));
       box.append(el("div", "place"), el("canvas"), el("div", "mapkey"));
       const row = el("div", "bar2");
       row.append(guideButton("marks", "Show chests and switches", "Hide chests and switches"));

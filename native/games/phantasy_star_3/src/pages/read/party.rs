@@ -1,14 +1,24 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! The party and the enemies of a battle.
 
-use crate::japanese::name;
+use crate::japanese::{name, shown};
+use crate::pages::tables::HEROES;
 use crate::ram::*;
+use mdpages::ui::Look;
 use shared::starpages::{Enemy, Member};
 use shared::Bytes;
 
+/// The name in the record at `at`. The first record is the generation's hero; who the others are is not said.
+pub fn called(ram: &[u8], at: i32, japanese: bool, look: Option<&Look>, empty: i32) -> String {
+    let record = (at - LEADER) / RECORD_BYTES;
+    let hero = HEROES.get(ram.u16(GENERATION) as usize).filter(|_| record == 0);
+    let ours = || hero.map_or_else(|| format!("Member {}", record + 1), |hero| hero.to_string());
+    shown(name(ram, at + NAME, 8, japanese), look, ours, || empty.to_string())
+}
+
 /// The party in the game's order; empty when the records do not look like one. The game keeps no other condition of a
 /// member than the hit points.
-pub fn party(ram: &[u8], japanese: bool) -> Vec<Member> {
+pub fn party(ram: &[u8], japanese: bool, look: Option<&Look>) -> Vec<Member> {
     let member = |i: i32| {
         let record = ram.u16(PARTY + i * 2);
         let at = LEADER - RECORD_BYTES + record;
@@ -19,9 +29,8 @@ pub fn party(ram: &[u8], japanese: bool) -> Vec<Member> {
         }
         let casts = ram.u8(at + WHO) & CASTERS != 0;
         let points = |at: i32| if casts { ram.u16(at) } else { 0 };
-        let own = Some(name(ram, at + NAME, 8, japanese)).filter(|n| !n.is_empty());
         Some(Member {
-            name: own.unwrap_or_else(|| (i + 1).to_string()),
+            name: called(ram, at, japanese, look, i + 1),
             level,
             hp,
             hp_max,
@@ -42,14 +51,14 @@ pub fn foes(ram: &[u8]) -> impl Iterator<Item = (i32, i32)> + '_ {
 
 /// To be asked only in a battle. Attacks have objects in the same table; an enemy's two addresses lie in the cartridge,
 /// behind its header.
-pub fn enemies(rom: &[u8], ram: &[u8], japanese: bool) -> Vec<Enemy> {
+pub fn enemies(rom: &[u8], ram: &[u8], japanese: bool, look: Option<&Look>) -> Vec<Enemy> {
     let mut out: Vec<Enemy> = Vec::new();
     for (at, hp) in foes(ram) {
         let [named, data] = [ENEMY_NAME, ENEMY_DATA].map(|of| ram.address(at + of));
         let inside = |at: i32| (0x200..rom.len() as i32 - 0x0c).contains(&at);
         if inside(named) && inside(data) {
-            let own = Some(name(rom, named, 12, japanese)).filter(|n| !n.is_empty());
-            let name = own.unwrap_or_else(|| format!("Enemy {}", out.len() + 1));
+            let ours = || format!("Enemy {}", out.len() + 1);
+            let name = shown(name(rom, named, 12, japanese), look, ours, ours);
             out.push(Enemy { name, hp, hp_max: rom.u16(data + 0x0a) });
         }
     }

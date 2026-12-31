@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Ghouls 'n Ghosts (Capcom, Sega 1989).
 
+pub mod added;
 pub mod buttons;
 pub mod code;
 pub mod game;
@@ -32,7 +33,8 @@ static PAGES: Pages = Pages {
     rows: &[THEME],
     squares: Squares { left: false, top: false },
     open: |with| {
-        let game = pages::Pages::new(&with.kept);
+        let mut game = pages::Pages::new(&with.kept);
+        game.prepare_look(with.rom);
         with.show(game)
     },
     earlier: Some(pages::earlier),

@@ -184,10 +184,12 @@ pub fn spells(p: &mut Caps, v: &CasterView, others: bool) -> bool {
     p.text(&facts, end + p.body(), (p.head() - p.body()) * 0.7, None);
     p.down((p.head() * 1.05).round());
     let rows: Vec<&SpellRow> = v.spells.iter().filter(|s| s.harms != others).collect();
-    let left = |s: &SpellRow| match s.casts {
-        None => s.when.clone(),
-        Some(1) => "1 cast".into(),
-        Some(casts) => format!("{casts} casts"),
+    let status = |s: &SpellRow| match s.casts {
+        None => (s.when.clone(), Some(SKY)),
+        Some(_) if !v.joined => ("Known".into(), None),
+        Some(0) => ("0 casts".into(), Some(LOSS)),
+        Some(1) => ("1 cast".into(), Some(GAIN)),
+        Some(casts) => (format!("{casts} casts"), Some(GAIN)),
     };
     let title = |s: &SpellRow| format!("{} {}", s.name, s.level);
     let gap = p.body() * 0.5;
@@ -198,9 +200,8 @@ pub fn spells(p: &mut Caps, v: &CasterView, others: bool) -> bool {
     p.text("Spell", 0.0, y, Some(GOLD));
     p.text(if others { "What it does" } else { "Harm" }, what, y, Some(GOLD));
     p.right("MP", mp, y, Some(GOLD));
-    p.text("Casts", when, y, Some(GOLD));
+    let mut right = p.text("Status", when, y, Some(GOLD));
     p.down((p.line() * 1.1).round());
-    let fits = when + p.widest(rows.iter().map(|s| left(s))) <= p.width() + 1.0;
     for (i, s) in rows.iter().enumerate() {
         if i > 0 && rows[i - 1].name != s.name {
             p.gap(0.12);
@@ -209,13 +210,18 @@ pub fn spells(p: &mut Caps, v: &CasterView, others: bool) -> bool {
         p.text(&title(s), 0.0, y, colour);
         p.text(&s.what, what, y, colour);
         p.right(&s.mp.to_string(), mp, y, colour);
-        let last = if s.casts == Some(0) { LOSS } else if s.learnt { GAIN } else { SKY };
-        p.text(&left(s), when, y, Some(last));
+        let (label, ink) = status(s);
+        right = right.max(p.text(&label, when, y, ink));
         p.down(p.line());
     }
-    let whole = fits && p.is_inside();
-    p.gap(0.3);
-    p.say("Blue: still to learn, and for levels 2 to 4 of a spell, which come with IQ, about when", None);
+    let whole = right <= p.width() + 1.0 && p.is_inside();
+    if rows.iter().any(|s| !s.learnt) {
+        p.gap(0.3);
+        p.say("Blue shows when you learn each spell", None);
+        if rows.iter().any(|s| !s.learnt && s.level > 1) {
+            p.say("Higher spell levels depend on IQ", None);
+        }
+    }
     whole
 }
 
@@ -248,7 +254,9 @@ pub fn goals(p: &mut Caps, v: &StoryView, guide: Guide, less: i32) -> bool {
     if guide.missed {
         p.gap(0.3);
         whole &= p.para("Easily missed on the floors you know", Para { colour: Some(GOLD), ..usual });
-        if v.missed.is_empty() {
+        if v.unread {
+            whole &= p.para("Cannot tell for this copy what rare pieces are left in chests.", inner);
+        } else if v.missed.is_empty() {
             whole &= p.para("Nothing rare is left behind.", inner);
         }
         // The map tells where each one is: the squares go first, then the oldest floors.

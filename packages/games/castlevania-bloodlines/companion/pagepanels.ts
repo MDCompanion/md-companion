@@ -274,10 +274,7 @@ const mapPanel: PagePanel<PanelView> = {
     const { at, art, status } = view;
     if (!at) {
       maps.delete(root);
-      say(
-        root,
-        status.on ? "This part turns and moves on its own: it has no map." : "The map of the whole part shows as you play a stage.",
-      );
+      say(root, status.on ? "No map for this moving section." : "Enter a stage to see the current section.");
       return;
     }
     const s: MapState = maps.get(root) ?? { key: "", loading: "", picture: null, sheet: null, whole: false, map: null };
@@ -358,7 +355,7 @@ const weaponsPanel: PagePanel<PanelView> = {
   id: "weapons",
   title: "Weapons",
   draw(root, view, size, tools) {
-    if (!view.status.on) return say(root, "Your weapon and the special items show as you play a stage.");
+    if (!view.status.on) return say(root, "Enter a stage to see weapons and special items.");
     const { arms, shown } = view;
     weapons.draw(root, { compare: weaponTable(arms, shown.hidden) }, { ...size, height: size.height - 13 * size.mm }, tools);
     let words = root.querySelector<HTMLElement>(".cv-words");

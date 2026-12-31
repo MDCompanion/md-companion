@@ -10,7 +10,10 @@ use shared::Bytes;
 /// The level's colours as they are when it is light ($752E); some caves go dark.
 const COLOURS: i32 = 0x81a2;
 
-pub struct Art;
+#[derive(Default)]
+pub struct Art {
+    pub playing: bool,
+}
 
 impl Facts for Art {
     fn key(&mut self, c: &Console) -> String {
@@ -24,7 +27,8 @@ impl Facts for Art {
     fn in_play(&mut self, c: &Console) -> bool {
         // The ground has its own colours: no fade, and not one of the caves' dark stretches.
         let own = (1..16).filter(|&n| i32::from(c.vdp.cram[n]) == c.ram.u16(COLOURS + n as i32 * 2)).count();
-        same_code(c.rom) && room(c.ram).is_some() && c.ram.u8(LEVEL) < LEVELS && chip_ready(c.vdp) && own >= 12
+        self.playing = same_code(c.rom) && room(c.ram).is_some() && c.ram.u8(LEVEL) < LEVELS && chip_ready(c.vdp) && own >= 12;
+        self.playing
     }
 
     /// One entry for both layers.

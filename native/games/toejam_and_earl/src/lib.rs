@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! ToeJam & Earl (Johnson Voorsanger, 1991). Addresses are those of the US release, revision 00.
 
+pub mod added;
 mod far;
 pub mod game;
 mod level;

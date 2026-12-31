@@ -340,6 +340,10 @@ impl MapView {
             let is_open = ram.u8(atlas::CAVE_OPEN + room) != 0;
             let cells = seen.map(cave_map(room));
             let is_seen = |n: i32| is_open || cells.is_some_and(|c| c.has(n % SECTOR, n / SECTOR));
+            // The cave flag alone does not establish a live first-person position.
+            let [x, y] = [ram.u16(SPOT[0]), ram.u16(SPOT[1])];
+            let exploring = state == 0x16 && ram.u8(FIRST_PERSON) == 0xff
+                && x < SECTOR && y < SECTOR && matches!(ram.u16(FACING), 0 | 2 | 4 | 6);
             return MapView {
                 on: true,
                 place: "cave",
@@ -347,7 +351,7 @@ impl MapView {
                 width: SECTOR,
                 height: SECTOR,
                 rows: Squares::new(SECTOR, squares.iter().zip(0..).map(|(&s, n)| if is_seen(n) { letter(s) } else { b' ' })),
-                hero: Some(Hero { x: ram.u16(SPOT[0]), y: ram.u16(SPOT[1]), facing: facing(ram) }),
+                hero: exploring.then(|| Hero { x, y, facing: facing(ram) }),
                 seen: seen_on(seen, cave_map(room)),
                 revealed: is_open.into(),
                 signs: guide.signs.then(|| atlas.cave_signs(ram, squares, room)),

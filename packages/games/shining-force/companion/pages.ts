@@ -50,7 +50,7 @@ export const PAGE_STYLE = `
 
 const SHORT: Record<Stat, string> = { attack: "AT", defence: "DF", agility: "AG", move: "MV" };
 const STATS = ["attack", "defence", "agility", "move"] as const;
-const WAITING = "Start or continue a game to see this.";
+const WAITING = "Start or continue a game.";
 const signed = (n: number) => (n > 0 ? `+${n}` : String(n));
 export const span = ([lo, hi]: readonly [number, number]) => (lo === hi ? String(lo) : `${lo}-${hi}`);
 const p = (text: string, className = "") => el("p", className, text);
@@ -185,7 +185,7 @@ export function drawShop(root: HTMLElement, v: SfViews, size: PanelSize, tools?:
   const stock = shop.stock.map((n) => v.items![n]).filter((i) => i !== undefined);
   const told = el("div", "told");
   const item = chosen === null ? undefined : v.items![chosen];
-  told.append(...(item ? itemPage(v, item) : [p("This shop has nothing to sell now.")]));
+  told.append(...(item ? itemPage(v, item) : [p("Nothing for sale.")]));
   const left = choices(
     stock,
     (i) => i.index === chosen,

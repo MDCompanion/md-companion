@@ -345,7 +345,7 @@ export async function tellProblem(problem: Problem, leave: string, stay: string,
 <p>${esc(REASONS[problem.reason])}</p>
 <p>Error code:<br><b style="user-select:text;-webkit-user-select:text;overflow-wrap:anywhere">${esc(problem.code)}</b></p>
 ${problem.detail ? `<p style="user-select:text;-webkit-user-select:text;overflow-wrap:anywhere">${esc(problem.detail)}</p>` : ""}
-<p>Please send a photo of this screen, or the code, to ${REPORT_AT}. Your saves are kept. The code is also under About.</p></div>
+<p>Your saves are kept. To report the problem, send this code to ${REPORT_AT}. Find it again under About.</p></div>
 <ul>${leave ? row("leave", leave) : ""}${row("", stay)}</ul></form>`),
     0,
   );

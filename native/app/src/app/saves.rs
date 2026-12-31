@@ -2,9 +2,8 @@
 //! The saves folder, and all saves exported to a file, imported from it, or put back: what `App` starts, asks and tells
 //! the player. The work is done by `roms` on background threads.
 
-use super::{App, ASK_INCOMPLETE, ASK_NEWER, ASK_NO_IMPORT, ROM_FOLDER, SAVES_FOLDER};
+use super::{App, ASK_INCOMPLETE, ASK_NEWER, ASK_NO_IMPORT, SAVES_FOLDER};
 use crate::carrying::{self, Taken, Waiting};
-use mdhost::Ask;
 use mdmenus::Answer;
 use mdprogram::carry;
 use mdprogram::settings::TIME_PLAYED;
@@ -35,29 +34,33 @@ impl App {
     /// Sets the folder that saves are also kept in, or none.
     pub(super) fn share(&mut self, folder: Option<&str>) {
         let old = self.desk.settings.raw(SAVES_FOLDER).map(String::from);
-        // The access is kept if the ROM folder is the same one.
-        if let Some(old) = old.filter(|old| folder != Some(old) && self.desk.settings.raw(ROM_FOLDER) != Some(old)) {
-            self.shell.ask(Ask::Forget { folder: old });
-        }
         self.desk.settings.set_raw(SAVES_FOLDER, folder);
         self.keep_settings();
+        old.iter().for_each(|old| self.forget(old));
         self.saves.apart = None;
         (self.saves.carried, self.saves.exported) = (false, false);
         self.roms.share(folder.map(String::from), true);
         self.name_folder();
-        self.desk.facts.carry.said = if folder.is_some() { "Looking at the folder" } else { "Your saves are kept on this device only." }.into();
+        self.desk.facts.carry.said = if folder.is_some() { "Syncing saves..." } else { "Sync off. Saves stay on this device." }.into();
         self.sync_folder();
     }
 
     pub(super) fn synced(&mut self, done: Result<Synced, String>) {
         let said = match &done {
             Err(why) => why.clone(),
-            Ok(done) if done.failed > 0 => {
-                format!("{} in your saves folder could not be read or written. The others are the same on both sides.", carrying::saves(done.failed))
+            Ok(done) if done.failed + done.differ > 0 => {
+                let failed = (done.failed > 0).then(|| format!("Couldn't sync {}. Check folder access and free space.", carrying::saves(done.failed)));
+                let differ = (done.differ > 0).then(|| {
+                    let (held, games) = if done.differ == 1 { ("a different save", "that game") } else { ("different saves", "those games") };
+                    format!("{} not copied to the folder: it holds {held} for {games}. Nothing was replaced.", carrying::saves(done.differ))
+                });
+                failed.into_iter().chain(differ).collect::<Vec<_>>().join(" ")
             }
-            Ok(Synced { taken: 0, sent: 0, .. }) => "The folder and this device have the same saves.".into(),
-            Ok(done) => format!("The folder and this device have the same saves. Taken from the folder: {}. Put there: {}.", done.taken, done.sent),
+            Ok(Synced { taken: 0, sent: 0, .. }) => "Saves up to date.".into(),
+            Ok(done) => format!("Synced {} from the folder and {} to it.", done.taken, done.sent),
         };
+        let sizes = done.as_ref().is_ok_and(|done| done.sizes);
+        let said = if sizes { format!("{said} In-game saves of different sizes are kept side by side.") } else { said };
         let carry = &mut self.desk.facts.carry;
         match std::mem::take(&mut self.saves.carried) {
             // An export or import is running, or the player has not seen yet what became of the export.
@@ -65,14 +68,14 @@ impl App {
             true => carry.said = format!("{} {said}", carry.said),
             false => carry.said.clone_from(&said),
         }
-        let wrong = done.as_ref().map_or(true, |done| done.failed > 0);
-        if wrong && self.saves.apart.as_ref() != Some(&said) {
+        let wrong = done.as_ref().map_or(true, |done| done.failed + done.differ > 0);
+        if (wrong || sizes) && self.saves.apart.as_ref() != Some(&said) {
             self.say(said.clone());
         }
         self.saves.apart = wrong.then_some(said);
         let Ok(done) = done else { return };
         if done.waiting && self.play.is_some() {
-            self.say("Your saves folder has a newer save of this game, from another device. It comes when you leave the game and start it again.");
+            self.say("Newer save in the sync folder. Exit and reopen the game to use it.");
         }
         if let Some(played) = done.played {
             self.desk.settings.take_in(&BTreeMap::from([(TIME_PLAYED.into(), played)]));
@@ -88,21 +91,21 @@ impl App {
     }
 
     pub(super) fn export(&mut self, place: String) {
-        self.carry("Exporting", false);
+        self.carry("Exporting saves...", false);
         self.roms.export(place, &self.desk.settings, false);
     }
 
     pub(super) fn import(&mut self, place: String) {
         if self.play.is_some() {
-            self.desk.facts.carry.said = "Nothing was imported: leave the game first.".into();
+            self.desk.facts.carry.said = "Exit the game before importing saves.".into();
             return;
         }
-        self.carry("Importing", true);
+        self.carry("Importing saves...", true);
         self.roms.import(place);
     }
 
     pub(super) fn undo_import(&mut self) {
-        self.carry("Putting the saves back", true);
+        self.carry("Restoring saves...", true);
         self.roms.undo_import();
         self.refresh_menus();
     }
@@ -129,9 +132,9 @@ impl App {
 
     pub(super) fn ask_newer(&mut self, waiting: Waiting, games: &str) {
         self.saves.import = Some(waiting);
-        let body = format!("Saves here are newer than those in the file, or may be: {games}. The rest of the file is taken in with both of the first two answers.");
+        let body = format!("Replacing local saves for {games} may lose progress. Both import options apply the remaining saves and settings.");
         let answer = |number, yes, words: &str| Answer { number, yes, words: words.into(), detail: String::new() };
-        let answers = vec![answer(ASK_NEWER, true, "Replace them"), answer(ASK_NEWER, false, "Keep the newer ones"), answer(ASK_NO_IMPORT, false, "Import nothing")];
+        let answers = vec![answer(ASK_NEWER, true, "Replace newer saves"), answer(ASK_NEWER, false, "Keep newer saves"), answer(ASK_NO_IMPORT, false, "Cancel import")];
         if let Some(menus) = &mut self.menus {
             menus.ask_for_one("Replace newer saves?", &body, answers, &self.desk);
         }
@@ -144,14 +147,14 @@ impl App {
         }
         self.saves.importing = false;
         let carry = &mut self.desk.facts.carry;
-        (carry.working, carry.said) = (false, "Nothing was imported.".into());
+        (carry.working, carry.said) = (false, "Import cancelled.".into());
         self.refresh_menus();
     }
 
     pub(super) fn ask_incomplete(&mut self, place: String, missing: &str) {
         self.saves.export = Some(place);
-        let body = format!("{missing} There is a file in that place already, and it may be a whole backup.");
-        self.ask("Backup incomplete. Replace the file?", &body, "Replace it", "Keep the file there", ASK_INCOMPLETE);
+        let body = format!("{missing} The existing file may be a complete backup.");
+        self.ask("Backup incomplete. Replace the file?", &body, "Replace file", "Keep existing file", ASK_INCOMPLETE);
     }
 
     pub(super) fn import_answered(&mut self, yes: bool) {
@@ -166,7 +169,7 @@ impl App {
             return self.roms.export(place, &self.desk.settings, true);
         }
         let carry = &mut self.desk.facts.carry;
-        (carry.working, carry.said) = (false, "Nothing was exported. The file in that place is as it was.".into());
+        (carry.working, carry.said) = (false, "Export cancelled. Existing file unchanged.".into());
         self.refresh_menus();
     }
 }

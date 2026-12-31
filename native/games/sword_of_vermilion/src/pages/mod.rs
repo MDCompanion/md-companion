@@ -11,14 +11,16 @@ mod style;
 
 use crate::atlas::cave_name;
 use crate::automap::{Guide, MapView as Seen, Squares};
-use crate::look::FACTS;
+use crate::kit::Tables;
+use crate::look::{from_rom, FACTS};
 use crate::offer::Kind;
 use crate::views::{Reader, Views};
+use crate::world::World;
 use mdpages::beside::Helper;
 use mdpages::gamestyle::StyleWatch;
 use mdpages::map::MapView;
 use mdpages::ui::{when, Colour, Gesture, Land, Look, Page};
-use mdpages::{Act, Console, Entry, Game, Kept, Room, Style, Wanted};
+use mdpages::{Act, Console, Entry, Game, Kept, Now, Room, Style, Wanted};
 use shared::follow::Follow;
 use shared::watched::Watched;
 use std::cell::Cell;
@@ -62,6 +64,8 @@ impl Laid {
 
 pub struct Pages {
     watched: Watched<Reader>,
+    /// Whether the cartridge has the tables that all the pages are read from.
+    tables: bool,
     last: Option<Views>,
     differs: bool,
     style: StyleWatch,
@@ -104,6 +108,7 @@ impl Pages {
     pub fn new(kept: &Kept, ratio: f32) -> Pages {
         Pages {
             watched: Watched::new(Reader::default()),
+            tables: false,
             last: None,
             differs: true,
             style: StyleWatch::default(),
@@ -117,6 +122,16 @@ impl Pages {
             track: kept.is_on(TRACK, true),
             window: Cell::new([0.0; 4]),
         }
+    }
+
+    /// The game's look from its cartridge, so that already the first words wear it.
+    pub fn with_rom(mut self, rom: &[u8]) -> Pages {
+        self.tables = World::read(rom).is_some_and(|world| Tables::read(rom, &world).is_some());
+        if let Some(look) = from_rom(rom) {
+            self.look = Some(on_black(&look));
+            self.style.start_with(look);
+        }
+        self
     }
 
     pub fn watched(&self) -> &Watched<Reader> {
@@ -196,6 +211,20 @@ impl Game for Pages {
         self.look.as_ref()
     }
 
+    fn added_now(&self, key: &str) -> Now {
+        let chosen = |on: bool| Now::Chosen(if on { "On" } else { "Off" }.into());
+        let guide = self.watched.view.guide;
+        match key {
+            _ if !self.tables => Now::Absent,
+            "how" => chosen(guide.how),
+            "signs" => chosen(guide.signs),
+            "towns" => chosen(guide.towns),
+            "track" => chosen(self.track),
+            "whole" => Now::Chosen(if self.whole { "Whole map" } else { "Close by" }.into()),
+            _ => Now::Unknown,
+        }
+    }
+
     fn entries(&self) -> Vec<Entry> {
         let v = self.watched.seen();
         let name = v.and_then(|v| map_name(&v.map));
@@ -230,7 +259,8 @@ impl Game for Pages {
             _ if v.compare.is_some() => "compare",
             _ if v.fight.as_ref().is_some_and(|fight| fight.now) => "fight",
             _ if v.map.on && !v.travel.place.is_empty() => "map",
-            _ => return None,
+            // On the way from one to the next.
+            _ => return Some(Wanted::STAY),
         };
         Some(Wanted { page, scene: "" })
     }
@@ -250,7 +280,7 @@ impl Game for Pages {
             ("goals", _, Some(story), ..) => goals::goals(p, s, story),
             ("fight", _, _, Some(fight), _) => fight::fight(p, s, fight),
             ("towns", .., Some(land)) => map::towns(p, s, land),
-            _ => p.el("div", &["sov"], |p| p.say("div", &[], "Start a game to see this.")),
+            _ => p.el("div", &["sov"], |p| p.say("div", &[], "Start a game.")),
         }
     }
 

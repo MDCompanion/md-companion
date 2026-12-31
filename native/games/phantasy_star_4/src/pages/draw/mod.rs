@@ -3,6 +3,7 @@
 
 pub mod bag;
 pub mod battle;
+pub mod japanese;
 pub mod look;
 pub mod map;
 pub mod party;

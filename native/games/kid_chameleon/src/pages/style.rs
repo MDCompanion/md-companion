@@ -49,7 +49,16 @@ pub const STYLE: &str = "
 pub const LOOK: &str = "
 .look .kid, .look .kid-map { line-height: 1.3; }
 .look .kid strong { font-size: var(--gs-head); }
-.look .badge { font-weight: bold; }
-.look .badge.arrive { color: #ffe25b; }
+.look .kid-map .room, .look .badge { font-family: game; font-size: var(--gs-body); }
+.look .badge:not(.hidden) { padding: 0 .1em 0 .2em; }
+.look .badge.arrive { color: #ffe25b; border: .075em solid #ffe25b; }
+.look .kid strong, .look .kid .clue, .look .kid .cost, .look .kid .way.head, .look .kid .way.head .left { color: var(--gs-text); }
+.look .kid .way.head { border-bottom: 2px solid var(--gs-text); }
+.look .kid .key, .look .kid-tap, .look .kid .cell { background: var(--gs-back); color: var(--gs-text); border: 2px solid var(--gs-text); border-radius: 0; }
+.look .kid-tap.on, .look .kid .cell.picked { background: var(--gs-text); color: var(--gs-back); border-color: var(--gs-text); }
+.look .kid .cell.ahead { border-color: #5dff8a; color: #5dff8a; }
+.look .kid .cell.ahead.picked { background: #5dff8a; color: #000000; border: calc(var(--mm) * 0.8) solid var(--gs-text); }
+.look .kid .cell.here { background: #ffe25b; color: #000000; border-color: #ffe25b; }
+.look .kid .cell.here.picked { background: #ffe25b; color: #000000; border: calc(var(--mm) * 0.8) solid var(--gs-text); }
 .themed .pp-nav .pp-name, .themed .pp-list button, .themed .pp-list button.on { font-size: var(--gs-body); border: 2px solid var(--gs-light); frame: none; }
 ";

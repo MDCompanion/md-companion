@@ -4,7 +4,7 @@
 mod look;
 mod style;
 
-use crate::level::{Kind, Level, Status, ENERGY_FULL, KINDS, WEAPONS};
+use crate::level::{Kind, Level, Sightings, Status, ENERGY_FULL, KINDS, WEAPONS};
 use crate::status::{Ground, Reader, Seen};
 use crate::wideview::{matches, playing};
 use look::LookWatch;
@@ -12,12 +12,12 @@ use mdpages::artmap::{brightness, Builder, Facts, Pace, Picture};
 use mdpages::explored::Explored;
 use mdpages::map::{Follow, Map, MapView, Open};
 use mdpages::ui::{when, Colour, Gesture, Land, Look, Page, Unseen};
-use mdpages::{Act, Console, Entry, Game, Kept, Room, Style};
+use mdpages::{Act, Console, Entry, Game, Kept, Now, Room, Style};
 use shared::marks::{self, mark, Shape};
 use shared::pages::PictureShown;
 use shared::serde_json::{self, Value};
 use shared::watched::Watched;
-use shared::{Bytes, View};
+use shared::Bytes;
 use std::sync::Arc;
 use widescreen::Machine;
 
@@ -133,6 +133,7 @@ fn lay(atlas: &Land, ground: &Ground) -> Option<Land> {
 
 pub struct Pages {
     pub watched: Watched<Reader>,
+    sightings: Sightings,
     look: LookWatch,
     atlas: Builder<Atlas>,
     drawn: Option<Drawn>,
@@ -162,7 +163,7 @@ const LARGEST: f32 = 1.4;
 fn status(p: &mut P, seen: &Seen, room: &Room) {
     let two = when(room.width >= ONE_COLUMN * room.unit, "two");
     p.el("div", &["a3 status", two], |p| {
-        let Some(s) = &seen.status else { return p.say("h3", &[], "Start a game to see this.") };
+        let Some(s) = &seen.status else { return p.say("h3", &[], "Start a game.") };
         p.say("h3", &[], &format!("Level {}", s.level));
         let Status { left, lives, energy, .. } = *s;
         let mut row = |name: &str, value: &str, class: &str| {
@@ -196,12 +197,19 @@ impl Pages {
         };
         Pages {
             watched: Watched::new(reader),
+            sightings: Sightings::default(),
             look: LookWatch::default(),
             atlas: Builder::new(Atlas::default(), Pace { rows: 32, ..Pace::default() }, run),
             drawn: None,
             view: MapView::new(ratio),
             key: true,
         }
+    }
+
+    /// The game's look from its cartridge, so that already the first words wear it.
+    pub fn with_rom(mut self, rom: &[u8]) -> Pages {
+        self.look.start_with(rom);
+        self
     }
 
     /// Makes the map anew where the blocks or the ground seen have changed.
@@ -228,7 +236,7 @@ impl Pages {
     }
 
     fn map<'a>(&'a self, p: &mut P<'a>, seen: &'a Seen, room: Room<'a>) {
-        let Some(s) = &seen.status else { return p.say("div", &["a3"], "Start a game to see this.") };
+        let Some(s) = &seen.status else { return p.say("div", &["a3"], "Start a game.") };
         p.el("div", &["a3"], |p| {
             p.el("div", &["head"], |p| {
                 p.say("span", &["level"], &format!("Level {}", s.level));
@@ -238,10 +246,25 @@ impl Pages {
                     p.button(&[], Act::Do(Ask::Unexplored), |p| p.text(&format!("Unexplored: {state}")));
                 });
             });
+            let level = s.level.to_string();
+            let drawn = self.drawn.as_ref().filter(|d| d.key.split('#').next() == Some(&level));
+            if drawn.is_some() && (s.left > 0 || seen.exit) {
+                // The game counts every prisoner. The Key counts only those on uncovered ground,
+                // even when the player has switched their squares off.
+                p.el("div", &["rescue"], |p| {
+                    p.say("span", &[], "Prisoners");
+                    p.say("span", &[], &format!("{} left", s.left));
+                    if seen.off.contains(&Kind::Prisoner) {
+                        p.say("span", &[], "Marks off");
+                    } else {
+                        let marked = seen.counts.0[Kind::Prisoner as usize];
+                        p.say("span", &[], &format!("{marked} marked"));
+                    }
+                });
+            }
             let under = when(self.key && room.width < NARROW * room.unit, "under");
             p.el("div", &["body", under], |p| {
-                let level = s.level.to_string();
-                match self.drawn.as_ref().filter(|d| d.key.split('#').next() == Some(&level)) {
+                match drawn {
                     Some(drawn) => self.board(p, seen, s, drawn, room),
                     None => p.say("div", &["map"], "Drawing the map\u{2026}"),
                 }
@@ -263,6 +286,23 @@ impl Pages {
                     let across = (look.size * 1.6 * room.unit).round().max(6.0);
                     mark(pen, look, at.to([m.x as f32, m.y as f32]).map(f32::round), across, false);
                 }
+                // Showing unexplored ground can add squares, but never grants a sighting.
+                let reader = &self.watched.view;
+                let arrows = !reader.off.contains(&Kind::Prisoner) && reader.hidden == seen.hidden;
+                for m in seen.marks.iter().filter(|m| arrows && self.sightings.knows(m)) {
+                    let look = about(m.kind).1;
+                    let across = (look.size * 1.6 * room.unit).round().max(6.0);
+                    let edge = (across / 7.0).round().max(1.0);
+                    let place = at.to([m.x as f32, m.y as f32]);
+                    let Some(([x, y], [dx, dy])) = beyond([pen.width, pen.height], place, across, edge) else { continue };
+                    let half = across / 2.0;
+                    let [bx, by] = [x - dx * across, y - dy * across];
+                    let corners = [[x, y], [bx - dy * half, by + dx * half], [bx + dy * half, by - dx * half]];
+                    pen.polygon(&corners, look.colour);
+                    for (i, &from) in corners.iter().enumerate() {
+                        pen.line(from, corners[(i + 1) % corners.len()], edge, EDGE);
+                    }
+                }
                 let [x, y] = at.to(at.target.unwrap_or(ripley));
                 pen.circle(x, y, 7.0 * room.ratio, 0.0, EDGE);
                 pen.circle(x, y, 5.0 * room.ratio, 0.0, RIPLEY);
@@ -271,7 +311,25 @@ impl Pages {
     }
 }
 
-/// A row for each kind the level has, with how many are left. A tap turns its marks off or on.
+/// For a mark `across` pixels wide that lies wholly outside the page: where the tip of its arrow goes and which way it
+/// points, on the line from the page's middle to the mark. The whole arrow and its edge stay on the page.
+fn beyond([w, h]: [f32; 2], [x, y]: [f32; 2], across: f32, edge: f32) -> Option<([f32; 2], [f32; 2])> {
+    let half = across / 2.0;
+    if x + half >= 0.0 && x - half <= w && y + half >= 0.0 && y - half <= h {
+        return None;
+    }
+    let [cx, cy] = [w / 2.0, h / 2.0];
+    let [dx, dy] = [x - cx, y - cy];
+    // How much of the way to the mark there is room for, across or down.
+    let reach = |way: f32, room: f32| if way == 0.0 { f32::INFINITY } else { (room - half - edge).max(0.0) / way.abs() };
+    let part = reach(dx, cx).min(reach(dy, cy));
+    let far = dx.hypot(dy);
+    let [ux, uy] = [dx / far, dy / far];
+    // The arrow's middle is held that far in, and its tip lies half its length further on.
+    Some(([cx + dx * part + ux * half, cy + dy * part + uy * half], [ux, uy]))
+}
+
+/// Counts on uncovered ground. A tap turns the marks off or on without changing these counts.
 fn key(p: &mut P, seen: &Seen) {
     p.el("div", &["key"], |p| {
         for (kind, left) in KINDS.into_iter().zip(seen.counts.0).filter(|k| k.1 > 0) {
@@ -298,7 +356,11 @@ impl Game for Pages {
     fn after_frame(&mut self, c: &Console, kept: &mut Kept) {
         self.look.after_frame(c);
         self.atlas.after_frame(c);
-        View::after_frame(&mut self.watched.view, &machine(c));
+        if let Some(level) = self.watched.view.observe(&machine(c)) {
+            self.sightings.update(&level, c.ram, c.frame);
+        } else {
+            self.sightings = Sightings::default();
+        }
         self.watched.view.picture = PictureShown::of(kept);
         if self.watched.after_frame(c) {
             self.draw();
@@ -311,6 +373,18 @@ impl Game for Pages {
 
     fn look(&self) -> Option<&Look> {
         self.look.look()
+    }
+
+    fn added_now(&self, key: &str) -> Now {
+        let reader = &self.watched.view;
+        let chosen = |value: &str| Now::Chosen(value.into());
+        match key {
+            "unexplored" => chosen(if reader.hidden { "Hidden" } else { "Shown" }),
+            "key" => chosen(if self.key { "Open" } else { "Shut" }),
+            "marks" if reader.off.is_empty() => chosen("All shown"),
+            "marks" => Now::Chosen(format!("{} hidden", reader.off.len())),
+            _ => Now::Unknown,
+        }
     }
 
     fn entries(&self) -> Vec<Entry> {
@@ -352,6 +426,7 @@ impl Game for Pages {
 
     fn set_state(&mut self, _state: &str, _frame: u64) {
         self.atlas.reset();
+        self.sightings = Sightings::default();
     }
 
     fn moving(&self, now: f64) -> bool {
@@ -370,6 +445,14 @@ mod tests {
         let ground = Ground { columns: 4, rows: 2, blocks: vec![0x21, 0x21, 3, 3, 0x21, 0x21, 3, 3], seen: None };
         let land = lay(&atlas, &ground).unwrap();
         assert_eq!([land.pixel(0, 0), land.pixel(8, 8), land.pixel(31, 0)], [[2, 4, 0, 255], [3, 5, 0, 255], [7, 0, 0, 255]]);
+    }
+
+    #[test]
+    fn only_a_mark_off_the_page_has_an_arrow() {
+        assert_eq!(beyond([100.0, 80.0], [50.0, 40.0], 10.0, 1.0), None);
+        assert_eq!(beyond([100.0, 80.0], [-4.0, 40.0], 10.0, 1.0), None);
+        assert_eq!(beyond([100.0, 80.0], [250.0, 40.0], 10.0, 1.0), Some(([99.0, 40.0], [1.0, 0.0])));
+        assert_eq!(beyond([100.0, 80.0], [50.0, -60.0], 10.0, 1.0), Some(([50.0, 1.0], [0.0, -1.0])));
     }
 
     #[test]

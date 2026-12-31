@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Wonder Boy III: Monster Lair (Westone, 1991).
 
+pub mod added;
 mod buttons;
 pub mod game;
+mod look;
 mod map;
 pub mod pages;
 mod things;
 pub mod wideview;
 
-use shared::pages::{Follows, Pages, Squares};
+use shared::pages::{Follows, Pages, Squares, THEME};
 use shared::Module;
 
 pub static MODULE: Module = Module {
@@ -24,7 +26,7 @@ pub static MODULE: Module = Module {
 };
 
 static PAGES: Pages = Pages {
-    rows: &[],
+    rows: &[THEME],
     squares: Squares { left: false, top: false },
     open: |with| with.show(pages::Pages::default()),
     earlier: None,

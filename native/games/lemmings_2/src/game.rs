@@ -28,7 +28,7 @@ pub static GAME: Game = Game {
     right_stick: Table(&[]),
     title_buttons: &[],
     buttons_help: None,
-    pad: Table(&[("X", &["4"]), ("Y", &["5"]), ("Z", &["11"]), ("fast", &["3"]), ("rewind", &["10"])]),
+    pad: Table(&[("X", &["6"]), ("Y", &["3"]), ("Z", &["7"]), ("panelPrev", &[""]), ("panelNext", &[""])]),
     keys: Table(&[]),
     settings: Table(&[]),
     save: None,

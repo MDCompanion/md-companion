@@ -154,6 +154,8 @@ static GUARDIANS: Table<i32, (&'static str, i32, i32, &'static str)> = Table(&[
 ]);
 
 pub struct Guardian {
+    record: i32,
+    kind: i32,
     pub name: &'static str,
     pub left: i32,
     pub all: i32,
@@ -471,15 +473,27 @@ pub fn special_stage(ram: &[u8]) -> Option<Stage> {
 }
 
 pub fn guardian(ram: &[u8]) -> Option<Guardian> {
+    if !is_act(ram) {
+        return None;
+    }
     // The first 16 records are the players' and their own.
-    let records = (16..128).map(|n| OBJECTS.first + n * OBJECTS.size).filter(|_| is_act(ram));
-    records.filter_map(|record| {
-        let &(name, at, all, how) = GUARDIANS.get(ram.u8(record))?;
+    (16..128).find_map(|n| Guardian::read(ram, OBJECTS.first + n * OBJECTS.size))
+}
+
+impl Guardian {
+    fn read(ram: &[u8], record: i32) -> Option<Self> {
+        let kind = ram.u8(record);
+        let &(name, at, all, how) = GUARDIANS.get(kind)?;
         let left = ram.u8(record + at);
         // What a touch does: 0 nothing, and bits 7 and 6 clear for a foe that can be hit.
         let touch = ram.u8(record + 0x20);
-        (1..=all).contains(&left).then_some(Guardian { name, left, all, open: touch != 0 && touch & 0xc0 == 0, how })
-    }).next()
+        (1..=all).contains(&left).then_some(Self { record, kind, name, left, all, open: touch != 0 && touch & 0xc0 == 0, how })
+    }
+
+    /// Between full reads only follow the object already on the page.
+    pub(crate) fn refreshed(&self, ram: &[u8]) -> Option<Self> {
+        Self::read(ram, self.record).filter(|g| g.kind == self.kind)
+    }
 }
 
 #[cfg(test)]

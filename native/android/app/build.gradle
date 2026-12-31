@@ -13,8 +13,8 @@ android {
     defaultConfig {
         minSdk 30
         targetSdk 35
-        versionCode 71
-        versionName '0.71'
+        versionCode 72
+        versionName '0.72'
         ndk {
             abiFilters 'arm64-v8a'
         }
@@ -69,6 +69,7 @@ abstract class Cargo extends DefaultTask {
     @Internal abstract DirectoryProperty getCrate()
     @Internal abstract DirectoryProperty getSources()
     @Internal abstract DirectoryProperty getBuilds()
+    @Input abstract Property<Boolean> getWithout32x()
     @OutputDirectory abstract DirectoryProperty getLibraries()
     @Inject abstract ExecOperations getExec()
 
@@ -92,6 +93,7 @@ abstract class Cargo extends DefaultTask {
             workingDir crate.get().asFile
             commandLine 'cargo', 'build', '--release', '--locked', '--config', 'profile.release.strip=true',
                 '--target', target, '--target-dir', out.path
+            if (without32x.get()) args '--no-default-features'
             environment 'CARGO_ENCODED_RUSTFLAGS', flags.join('\u001f')
         }
         def made = new File(out, "$target/release").listFiles().findAll { it.name ==~ /lib.*\.so/ }
@@ -108,6 +110,8 @@ androidComponents {
             crate = file(programs[variant.flavorName])
             sources = file('../..')
             builds = layout.buildDirectory.dir("cargo/${variant.flavorName}")
+            // The published app has no 32X. A test build leaves it out with -Pwithout32x.
+            without32x = variant.flavorName == 'player' || project.hasProperty('without32x')
             // Cargo decides what is out of date.
             outputs.upToDateWhen { false }
         }

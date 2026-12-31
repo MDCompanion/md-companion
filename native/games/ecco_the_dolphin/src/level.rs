@@ -38,6 +38,20 @@ fn pixels(ram: &[u8], at: i32) -> i32 {
 }
 
 impl Ecco for Dolphin {
+    const FRAME_TILES: bool = true;
+    const DIALOGUE: Option<u32> = Some(0x66f7a);
+
+    fn speech_key(ram: &[u8]) -> Option<(i32, i32, i32)> {
+        use crate::status::{level, SPEECH};
+        let number = ram.u8(SPEECH.number);
+        // Message $2B sets a timer without showing words.
+        if !(1..SPEECH.messages).contains(&number) || number == 0x2b {
+            return None;
+        }
+        let speaker = (SPEECH.record)(ram.u32(SPEECH.speaker))?;
+        Some((level(ram), number, speaker))
+    }
+
     const FACTS: Facts = Facts {
         loop_start: 0x53114,
         loop_end: 0x537ea,

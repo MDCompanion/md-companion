@@ -1,0 +1,136 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! What the pages and the wider picture do by themselves.
+
+use shared::added::{Added, Needs, Reviewed};
+
+pub static ADDED: Reviewed = Reviewed {
+    all: true,
+    list: &[
+        Added {
+            key: "panel-status",
+            label: "Status",
+            what: "See the stage and each player's vitality in large figures, Player 1's score and weapons, and a boss's number while the game shows it.",
+            when: "In stages",
+            needs: Needs::Panel("status"),
+        },
+        Added {
+            key: "panel-map",
+            label: "Map",
+            what: "The part of the stage you are in, in the game's own art, with you ringed and the game screen framed. A long part can fold into rows.",
+            when: "Stages 1, 4 and 5",
+            needs: Needs::Panel("map"),
+        },
+        Added {
+            key: "panel-goals",
+            label: "Goals",
+            what: "The boss that ends each of the seven stages, by name, with your current stage marked.",
+            when: "Any time",
+            needs: Needs::Panel("goals"),
+        },
+        Added {
+            key: "panel-weapons",
+            label: "Weapons",
+            what: "Every shot, single or joined: harm per hit, hits and harm a second, reach, seeking and walls, with the one you use marked.",
+            when: "In stages",
+            needs: Needs::Panel("weapons"),
+        },
+        Added {
+            key: "panel-guardian",
+            label: "Guardian",
+            what: "The guardian's strength left in large figures, with its name where known. A bar joins it if the app saw the fight start, green near the end.",
+            when: "Guardian fights",
+            needs: Needs::Panel("guardian"),
+        },
+        Added {
+            key: "absent-half",
+            label: "No empty blue block",
+            what: "Playing alone in widescreen, the stage shows where the other player's display would be, behind the flashing words that ask them to join.",
+            when: "Status at the edges",
+            needs: Needs::Picture,
+        },
+        Added {
+            key: "how",
+            label: "Show how to beat it",
+            what: "The Guardian panel can say in a sentence or two how to beat the one you are fighting, where the app knows a way.",
+            when: "Guardian fights",
+            needs: Needs::Pages,
+        },
+        Added {
+            key: "squares",
+            label: "What waits",
+            what: "On the palace board, name the fight or reward on every square and say how to win it, with more on a square you choose.",
+            when: "Dice palace",
+            needs: Needs::Pages,
+        },
+        Added {
+            key: "shot-preview",
+            label: "Read about a shot",
+            what: "Choose a shot in the table to read what it does, and its harm from far away where that differs.",
+            when: "Weapons panel",
+            needs: Needs::Pages,
+        },
+        Added {
+            key: "switch",
+            label: "Switch weapons",
+            what: "With two weapons held, choose one or both on the Weapons panel; the app works the game's own switch for you.",
+            when: "Two weapons held",
+            needs: Needs::Pages,
+        },
+        Added {
+            key: "pickup",
+            label: "Weapon on the ground",
+            what: "See your shot and harm a second now and after taking it, better in green and worse in orange, and what you would leave.",
+            when: "Weapon on the ground",
+            needs: Needs::Pages,
+        },
+        Added {
+            key: "time",
+            label: "Time to beat",
+            what: "The Guardian panel estimates how many seconds of hits with your current shot the guardian has left.",
+            when: "Guardian fights",
+            needs: Needs::Pages,
+        },
+        Added {
+            key: "palace",
+            label: "Palace board",
+            what: "In the dice palace the map is the board: where you are, what is done and, framed yellow, the squares your next throw can reach.",
+            when: "Dice palace",
+            needs: Needs::Pages,
+        },
+        Added {
+            key: "forward",
+            label: "Panels come forward",
+            what: "Guardian can come forward in a fight, Map in the dice palace, and Weapons before the first stage or with a weapon on the ground.",
+            when: "Fights, palace, weapons",
+            needs: Needs::Pages,
+        },
+        Added {
+            key: "forms",
+            label: "Seven Force forms",
+            what: "Against Seven Force, the Guardian panel names each form and counts which one it is, of how many.",
+            when: "Seven Force",
+            needs: Needs::Pages,
+        },
+        Added {
+            key: "ways",
+            label: "Free or fixed shot",
+            what: "Before the first stage, the Weapons panel explains both ways of shooting and lights the one the game has set.",
+            when: "Weapon choice",
+            needs: Needs::Pages,
+        },
+        Added {
+            key: "partner",
+            label: "Player 2's weapons",
+            what: "The Weapons panel adds what Player 2 holds and, when Player 2 touches a weapon on the ground, what taking it would give.",
+            when: "Two players",
+            needs: Needs::Pages,
+        },
+        Added {
+            key: "map-return",
+            label: "Map follows you",
+            what: "Four seconds after you stop looking around, the map follows you again and keeps your zoom until the next part.",
+            when: "Stage map",
+            needs: Needs::Pages,
+        },
+    ],
+};

@@ -11,7 +11,7 @@ use crate::look;
 use crate::status::{Reader, Views};
 use mdpages::map::MapView;
 use mdpages::ui::{Gesture, Look, Page};
-use mdpages::{Act, Console, Entry, Game, Kept, Room, Shelf, Style, Wanted};
+use mdpages::{Act, Console, Entry, Game, Kept, Now, Room, Shelf, Style, Wanted};
 use shared::pages::button_names;
 use shared::serde_json;
 use shared::watched::Watched;
@@ -44,7 +44,8 @@ pub fn earlier(record: &mut dyn FnMut(&str) -> Option<Vec<u8>>, kept: &mut Kept)
 pub struct Pages {
     pub watched: Watched<Reader>,
     lands: Lands,
-    look: Option<Look>,
+    /// Some(None) when the cartridge has no matching font.
+    look: Option<Option<Look>>,
     view: MapView,
     /// The player's own choice for an act of this many chunks across and down.
     whole: Option<([i32; 2], bool)>,
@@ -57,7 +58,7 @@ pub struct Pages {
 fn jump_words(kept: &Kept) -> String {
     let [names @ .., _] = button_names(kept);
     if names == ["A", "B", "C"] {
-        return "A. B or C".into();
+        return "Mega Drive A or B or C".into();
     }
     let each: Vec<&str> = (0..3).filter(|n| !names[..*n].contains(&names[*n])).map(|n| names[n].as_str()).collect();
     each.join(" or ")
@@ -74,6 +75,11 @@ struct Sight<'a> {
 }
 
 impl Pages {
+    /// Read once on opening, or on the first frame for callers without a cartridge at construction.
+    pub(crate) fn read_look(&mut self, rom: &[u8]) {
+        self.look.get_or_insert_with(|| look::read(rom));
+    }
+
     /// `ratio` is that of the screen; `run` any number, another one each time the program runs.
     pub fn new(kept: &Kept, ratio: f32, run: u32) -> Pages {
         Pages {
@@ -99,9 +105,7 @@ impl Game for Pages {
     const FIRST: &'static str = "map";
 
     fn after_frame(&mut self, c: &Console, kept: &mut Kept) {
-        if self.look.is_none() {
-            self.look = look::read(c.rom);
-        }
+        self.read_look(c.rom);
         self.lands.after_frame(c);
         if self.watched.after_frame(c) {
             self.jump = jump_words(kept);
@@ -109,7 +113,16 @@ impl Game for Pages {
     }
 
     fn look(&self) -> Option<&Look> {
-        self.look.as_ref()
+        self.look.as_ref()?.as_ref()
+    }
+
+    fn added_now(&self, key: &str) -> Now {
+        let chosen = |on: bool| Now::Chosen(if on { "On" } else { "Off" }.into());
+        match key {
+            "secrets" => chosen(self.secrets()),
+            "timing" => chosen(self.timing),
+            _ => Now::Unknown,
+        }
     }
 
     fn entries(&self) -> Vec<Entry> {

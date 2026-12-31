@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Three pages that come by themselves: the shop's table of now and after, the race on the whole track, and the season,
-//! in the white capitals of the game's garage and shops, read from the console.
+//! Three pages that can come by themselves: the shop's table of now and after, the race on the whole track, and the season,
+//! in the white capitals of the game's garage and shops, first from the cartridge and then from the console.
 
+use crate::figures::car_table;
 use crate::memory::{known_layout, PLANETS};
 use crate::race::{in_race, outlook, track_key, Race, Racer, Reader, Season, Seen};
 use crate::shop::{dollars, ordinal};
 use crate::track::{ground_at, TILES_ACROSS, TILES_DOWN};
 use mdpages::artmap::{Builder, Facts, Pace};
 use mdpages::compare::{draw, Scales};
-use mdpages::gamestyle::{StyleFacts, StyleWatch};
+use mdpages::gamestyle::{self, StyleFacts, StyleWatch};
 use mdpages::nav::Wanted;
 use mdpages::ui::{contrast, Colour, Look, Page, Pen};
-use mdpages::{Act, Console, Entry, Game, Kept, Room, Style};
+use mdpages::{Act, Console, Entry, Game, Kept, Now, Room, Style};
 use shared::watched::Watched;
 
 const STYLE: &str = "
@@ -37,6 +38,50 @@ const LOOK: StyleFacts = StyleFacts {
     accept: |look| look.back[..3] == [0; 3] && contrast(look.text, look.back) >= 15.0,
     ..StyleFacts::new(FONT, 0x5a, letter)
 };
+
+/// The garage loader at $F88 reads a little-endian length followed by groups of eight
+/// tokens. Both the alphabet and palette fit within the first turn of its zeroed 4 KiB
+/// history, so the output itself can serve as the history.
+fn unpack(block: &[u8], out: &mut [u8]) -> Option<()> {
+    let mut bytes = block.iter().copied();
+    if usize::from(u16::from_le_bytes([bytes.next()?, bytes.next()?])) != out.len() {
+        return None;
+    }
+    let mut written = 0;
+    while written < out.len() {
+        let flags = bytes.next()?;
+        for bit in 0..8 {
+            let low = bytes.next()?;
+            if flags & (1 << bit) != 0 {
+                out[written] = low;
+                written += 1;
+            } else {
+                let high = bytes.next()?;
+                let start = usize::from(u16::from_le_bytes([low, high]) & 0xfff);
+                for offset in 0..usize::from(high >> 4) + 3 {
+                    let src = (start + offset) & 0xfff;
+                    let value = if src < written { out[src] } else { 0 };
+                    *out.get_mut(written)? = value;
+                    written += 1;
+                }
+            }
+            if written == out.len() {
+                return Some(());
+            }
+        }
+    }
+    None
+}
+
+fn garage_look(rom: &[u8]) -> Option<Look> {
+    // Assets 0 and 2 in the directory at $6B000, excluding alignment padding.
+    // The first tile is space, while the shared reader indexes by character code.
+    const LINE: usize = (0x20 + 64) * 32;
+    let mut data = vec![0; LINE + 32];
+    unpack(rom.get(0x6b37c..0x6b687)?, &mut data[0x20 * 32..LINE])?;
+    unpack(rom.get(0x6bb2a..0x6bb50)?, &mut data[LINE..])?;
+    gamestyle::from_rom(&LOOK, &data, 0, LINE)
+}
 
 fn letter(code: usize) -> Option<char> {
     match code {
@@ -393,15 +438,28 @@ pub struct RacePages {
     look: StyleWatch,
     track: Builder<Track>,
     known: bool,
+    /// Keep the table location because fitted_upgrades recognises only one layout.
+    shop: Option<i32>,
+    /// The player's choice for `COME_FORWARD`.
+    forward: bool,
 }
 
 impl RacePages {
     pub fn new(rom: &[u8], run: u32) -> Self {
+        let known = known_layout(rom);
+        let mut look = StyleWatch::default();
+        if known {
+            if let Some(initial) = garage_look(rom) {
+                look.start_with(initial);
+            }
+        }
         RacePages {
             watched: Watched::new(Reader::default()),
-            look: StyleWatch::default(),
+            look,
             track: Builder::new(Track, Pace::default(), run),
-            known: known_layout(rom),
+            known,
+            shop: known.then(|| car_table(rom)).filter(|&at| at >= 0),
+            forward: true,
         }
     }
 
@@ -416,7 +474,8 @@ impl Game for RacePages {
 
     const STYLE: Style = Style { sheets: &[STYLE], letters: [5.2, 6.4], look: &[] };
 
-    fn after_frame(&mut self, c: &Console, _kept: &mut Kept) {
+    fn after_frame(&mut self, c: &Console, kept: &mut Kept) {
+        self.forward = kept.is_on(crate::COME_FORWARD.name, true);
         if self.known {
             self.look.after_frame(&LOOK, c);
             self.track.after_frame(c);
@@ -428,6 +487,15 @@ impl Game for RacePages {
         self.look.look()
     }
 
+    fn added_now(&self, key: &str) -> Now {
+        match key {
+            _ if !self.known => Now::Absent,
+            "shop-fitted" if self.shop != Some(0xe150) => Now::Absent,
+            _ if self.shop.is_none() && (key.starts_with("shop-") || key == "lost-upgrades") => Now::Absent,
+            _ => Now::Unknown,
+        }
+    }
+
     fn entries(&self) -> Vec<Entry> {
         let mut all = vec![Entry::new("race", "Race"), Entry::new("season", "Season")];
         if self.seen().is_some_and(|s| s.compare.is_some()) {
@@ -437,7 +505,7 @@ impl Game for RacePages {
     }
 
     fn wanted(&self) -> Option<Wanted> {
-        let seen = self.seen()?;
+        let seen = self.seen().filter(|_| self.forward)?;
         let page = if seen.compare.is_some() {
             "shop"
         } else if seen.race.is_some() {
@@ -463,7 +531,7 @@ impl Game for RacePages {
             }
             "season" => {
                 let Some(view) = seen.and_then(|s| s.season.as_ref()) else {
-                    return note(p, "The points show here between races.");
+                    return note(p, "Points appear between races.");
                 };
                 p.drawing(&["racer"], move |pen| {
                     let (width, height) = (pen.width, pen.height);
@@ -480,7 +548,7 @@ impl Game for RacePages {
             }
             _ => {
                 let Some(race) = seen.and_then(|s| s.race.as_ref()) else {
-                    return note(p, "The track shows here during a race.");
+                    return note(p, "Start a race to see the track.");
                 };
                 let own = format!("{}#", race.key);
                 let land = self.track.picture().filter(|t| t.key.starts_with(&own)).map(|t| t.land.clone());

@@ -83,12 +83,7 @@ impl Stage {
             }
             x &= 63;
         }
-        match map.entry(m, layer, x, y) {
-            None => 0x6400,
-            // The bridge in the pillars' colours, its tiles from the bank.
-            Some(entry) if self.repaint && layer == 0 && x < BRIDGE_END && entry & 0x6000 == 0x4000 => 0x10000 | entry | 0x6000,
-            Some(entry) => entry,
-        }
+        map.entry(m, layer, x, y).unwrap_or(0x6400)
     }
 
     /// Counts the compared cells of a plane that are not the map's, up to `limit`. Up to the first line under the bar the
@@ -237,7 +232,13 @@ impl Scene for Stage {
 
     fn cells(&mut self, m: &Machine, _round: &Round, layer: usize, x: i32, y: i32, row: &mut [i32]) {
         for (x, cell) in (x..).zip(row) {
-            *cell = self.tile(m, layer, x, y);
+            let entry = self.tile(m, layer, x, y);
+            // Keep the previous frame's bridge colours out of the plane comparison after a load.
+            *cell = if self.repaint && layer == 0 && x < BRIDGE_END && entry & 0x6000 == 0x4000 {
+                0x10000 | entry | 0x6000
+            } else {
+                entry
+            };
         }
     }
 

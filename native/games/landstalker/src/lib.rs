@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Landstalker (Climax, 1992). Work RAM is the same in the US and the French release, and most of the cartridge's tables.
 
+pub mod added;
 pub mod area;
 pub mod game;
 pub mod look;
@@ -36,13 +37,13 @@ static PAGES: Pages = Pages {
             label: "Map heights",
             choices: &[("room", "The room's"), ("nigel", "From Nigel")],
             normal: "room",
-            hint: "The room's: lighter ground is higher. From Nigel: teal is level with where he is, green is ground or a thing no more than one jump higher, dark is too high, blue is lower. It compares heights only, not how far away a ledge is.",
+            hint: "In the room view, lighter ground is higher. From Nigel uses teal for level, green for up to one jump higher, dark for too high and blue for lower. Check the distance too.",
         },
         THEME,
     ],
     squares: Squares { left: false, top: false },
     open: |with| {
-        let game = pages::Pages::new(&with.kept);
+        let game = pages::Pages::new(&with.kept).with_rom(with.rom);
         with.show(game)
     },
     earlier: Some(<view::Guide as shared::opened::Opened>::earlier),

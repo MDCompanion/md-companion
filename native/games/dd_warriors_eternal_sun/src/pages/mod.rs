@@ -15,7 +15,7 @@ use mdpages::crawl::CrawlView;
 use mdpages::gamestyle::StyleWatch;
 use mdpages::map::MapView;
 use mdpages::ui::{Gesture, Look, Page, Tap};
-use mdpages::{Act, Console, Entry, Game, Kept, Question, Room, Style, Wanted};
+use mdpages::{Act, Console, Entry, Game, Kept, Now, Question, Room, Style, Wanted};
 use shared::pages::Row;
 
 /// A page of the book of maps.
@@ -55,14 +55,14 @@ pub const MAP: Row = Row {
     label: "Map",
     choices: &[("explored", "Explored"), ("full", "Full")],
     normal: "explored",
-    hint: "Explored fills in as the party walks. Full shows the whole castle or cellar you are in, where it has been checked. It never counts as walked.",
+    hint: "Explored tracks your steps. Full reveals the current castle or cellar where available, without marking it visited.",
 };
 pub const NOTES: Row = Row {
     name: "notes",
     label: "Guide notes",
     choices: &[("off", "Off"), ("seen", "Seen"), ("hints", "Hints"), ("full", "Full")],
     normal: "off",
-    hint: "Seen: places you have walked to. Hints adds a nudge. Full tells what is where, hidden ways too (spoilers).",
+    hint: "Seen covers places you visited. Choose Hints for clues or Full for locations and hidden paths (spoilers).",
 };
 
 /// Names in `Kept`: what the player chose on the pages.
@@ -110,6 +110,14 @@ impl Pages {
             question: None,
             pin: None,
         }
+    }
+
+    /// The game's look from its cartridge, so that already the first words wear it.
+    pub fn with_rom(mut self, rom: &[u8]) -> Pages {
+        if let Some(look) = style::from_rom(rom) {
+            self.look.start_with(look);
+        }
+        self
     }
 
     pub fn views(&self) -> Option<&Views> {
@@ -163,6 +171,14 @@ impl Game for Pages {
         self.look.look()
     }
 
+    fn added_now(&self, key: &str) -> Now {
+        match key {
+            "track" => Now::Chosen(if self.track { "On" } else { "Off" }.into()),
+            "heading" => Now::Chosen(if self.facing { "The way you face" } else { "North up" }.into()),
+            _ => Now::Unknown,
+        }
+    }
+
     fn entries(&self) -> Vec<Entry> {
         let second = match self.views.as_ref().and_then(|v| v.compare.as_ref()) {
             Some(shop) => Entry::new("shop", "Shop").label(Some(if shop.kind == "sell" { "Sell" } else { "Shop" }.into())),
@@ -185,7 +201,11 @@ impl Game for Pages {
     }
 
     fn page<'a>(&'a self, id: &str, room: Room<'a>, p: &mut P<'a>) {
-        let Some(v) = &self.views else { return };
+        let Some(v) = &self.views else {
+            // The words of the first moments of the game, already before its first frame.
+            let words = if id == "party" { party::NOBODY } else { map::NOWHERE };
+            return p.el("div", &["wotes"], |p| p.say("div", &[], words));
+        };
         match (id, &v.compare, &self.leaf) {
             ("party", ..) => party::party(p, v, room),
             ("shop", Some(shop), _) => party::shop(p, shop, room),

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! The right stick and one shoulder. On foot the stick looks up and down, as Up and Down do while Bubsy stands, but it
+//! The right stick and a fourth button. On foot the stick looks up and down, as Up and Down do while Bubsy stands, but it
 //! never goes through a door or throws a switch, which Up does too. Pushed to a side with the ballzooka in hand it turns
 //! him there and fires one shot. In a plane it fires ahead, and drops a pie when pushed down. X, which the game's
 //! three-button pad does not have, picks the next item, on the console a chord of Down and C. All of this only presses the

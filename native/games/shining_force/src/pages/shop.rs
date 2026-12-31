@@ -114,8 +114,9 @@ fn item_page(p: &mut P, s: Sight, item: &Item) {
 }
 
 /// The open shop's shelf with the item its list marks, or the one tapped until the mark moves.
-fn shelf(p: &mut P, s: Sight, stock: &[i32], marked: Option<i32>) {
-    let tapped = s.pages.tapped.filter(|t| t.1 == marked).map(|t| t.0);
+fn shelf(p: &mut P, s: Sight, stock: &[i32], marked: Option<i32>, buyer: Option<i32>) {
+    let buyer = buyer.and_then(|id| s.v.members.iter().find(|m| m.id == id));
+    let tapped = s.pages.tapped.as_ref().map(|t| t.0);
     let chosen = tapped.or(marked).or(stock.first().copied());
     let gold = s.v.gold;
     p.el("div", &["sf1 page two"], |p| {
@@ -124,9 +125,17 @@ fn shelf(p: &mut P, s: Sight, stock: &[i32], marked: Option<i32>) {
             (Ask::Shelf(item.index), Some(item.index) == chosen, item.name.clone(), item.price.to_string(), dear)
         };
         choices(p, stock.iter().filter_map(|&n| s.tables.item(n)).map(choice));
-        p.el("div", &["told"], |p| match chosen.and_then(|n| s.tables.item(n)) {
-            Some(item) => item_page(p, s, item),
-            None => p.say("p", &[], "This shop has nothing to sell now."),
+        p.el("div", &["told"], |p| {
+            if let Some(m) = buyer {
+                let held = m.items.len();
+                let full = held >= 4;
+                let words = if full { "no room, carries four things".into() } else { format!("room, carries {held} of four") };
+                p.say("p", &[if full { "bad" } else { "" }], &format!("{} gets it: {words}.", m.name));
+            }
+            match chosen.and_then(|n| s.tables.item(n)) {
+                Some(item) => item_page(p, s, item),
+                None => p.say("p", &[], "Nothing for sale."),
+            }
         });
     });
 }
@@ -143,7 +152,7 @@ fn change_line(item: &Item, s: Sight) -> String {
 
 pub fn shop(p: &mut P, s: Sight) {
     if let Some(open) = s.v.shop.as_ref().filter(|shop| !shop.stock.is_empty()) {
-        return shelf(p, s, &open.stock, open.marked);
+        return shelf(p, s, &open.stock, open.marked, open.buyer);
     }
     if let Some(item) = s.pages.item.and_then(|n| s.tables.item(n)) {
         return p.el("div", &["sf1 page"], |p| {
@@ -157,7 +166,7 @@ pub fn shop(p: &mut P, s: Sight) {
     let mut all: Vec<(&Item, String)> = sold.filter(|(_, changes)| !changes.is_empty()).collect();
     all.sort_by_key(|(i, _)| i.price);
     p.el("div", &["sf1 page"], |p| {
-        p.say("div", &[], &format!("{} coins. What each item would change. Tap one to see it before and after.", s.v.gold));
+        p.say("div", &[], &format!("{} coins. Tap an item to compare stats.", s.v.gold));
         p.el("div", &["pick"], |p| {
             button(p, if rings { "" } else { "on" }, Ask::Rings(false), "Weapons");
             button(p, if rings { "on" } else { "" }, Ask::Rings(true), "Rings");
@@ -170,7 +179,7 @@ pub fn shop(p: &mut P, s: Sight) {
             });
         }
         if all.is_empty() {
-            p.say("div", &[], "No member can use one.");
+            p.say("div", &[], "Nobody can use these items.");
         }
     });
 }

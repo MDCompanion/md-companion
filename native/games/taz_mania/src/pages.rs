@@ -3,11 +3,13 @@
 
 use crate::status::{Reader, Status, MOST_HEALTH};
 use crate::trail::{HEIGHT, WIDTH};
-use mdpages::gamestyle::{StyleFacts, StyleWatch};
+use crate::wideview::level;
+use mdpages::gamestyle::{self, StyleFacts, StyleWatch};
 use mdpages::map::UNSEEN;
 use mdpages::ui::{contrast, when, Colour, Look, Own, Page, Pen};
 use mdpages::{Act, Console, Entry, Game, Kept, Room, Style};
 use shared::watched::Watched;
+use shared::{Bytes, View};
 use widescreen::Machine;
 
 const STYLE: &str = "
@@ -49,6 +51,68 @@ const FACTS: StyleFacts = StyleFacts {
     ..StyleFacts::new(0x760, b'Z' as usize, |code| Some(code as u8 as char).filter(|&c| c > ' ' && c != '&' && c != '@'))
 };
 
+/// The menu at $3D1B2 asks the loader at $56CBE for 512 rows starting at the space tile.
+/// Other screens use the same block with different inks.
+fn from_rom(rom: &[u8]) -> Option<Look> {
+    const SPACE: usize = 0x20 * 32;
+    const LINE: usize = SPACE + 512 * 4;
+    if rom.len() != 0x80000 || rom.u32(0x694) != 0x7fc2c || rom.u32(0x664) != 0x6d0d2 || rom.u32(0x7fc2c) != 0x0004_0200 {
+        return None;
+    }
+    let mut own = vec![0; LINE + 32];
+    unpack(&rom[0x7fc30..], &mut own[SPACE..LINE])?;
+    own[LINE..].copy_from_slice(&rom[0x6d0d6..0x6d0f6]);
+    gamestyle::from_rom(&FACTS, &own, 0, LINE)
+}
+
+/// Each prefix names a run (length less one, colour). Six set bits introduce a literal run.
+fn unpack(data: &[u8], tiles: &mut [u8]) -> Option<()> {
+    let mut input = data.iter();
+    let mut codes = Vec::with_capacity(0xfc);
+    loop {
+        let width = *input.next()?;
+        if width == 0xff {
+            break;
+        }
+        if !(1..=8).contains(&width) {
+            return None;
+        }
+        let end = codes.len() + (1 << (8 - width));
+        if end > 0xfc {
+            return None;
+        }
+        let run = *input.next()?;
+        let ink = match run & 15 {
+            14 => 13,
+            15 => FACTS.text,
+            other => other,
+        };
+        codes.resize(end, (usize::from(width), (run & 0xf0) | ink));
+    }
+    let stream = input.as_slice();
+    let peek = |bit: usize| {
+        let word = u16::from_be_bytes(*stream.get(bit / 8..)?.first_chunk()?);
+        Some((word >> (8 - bit % 8)) as u8)
+    };
+    let mut bit = 0;
+    let mut pixel = 0;
+    while pixel < tiles.len() * 2 {
+        let prefix = peek(bit)?;
+        let (width, run) = if prefix >= 0xfc { (14, peek(bit + 6)?) } else { *codes.get(usize::from(prefix))? };
+        bit += width;
+        let end = (pixel + usize::from(run >> 4) + 1).min(tiles.len() * 2);
+        for p in pixel..end {
+            if p % 2 == 0 {
+                tiles[p / 2] = run << 4;
+            } else {
+                tiles[p / 2] |= run & 15;
+            }
+        }
+        pixel = end;
+    }
+    Some(())
+}
+
 /// Empty, partly filled and full cells.
 const LAND: [Colour; 3] = [[0x2c, 0x3c, 0x4b, 255], [0x8d, 0x83, 0x78, 255], [0xf6, 0xc8, 0x86, 255]];
 const VIEW: Colour = [0x6e, 0xff, 0xe0, 255];
@@ -58,17 +122,27 @@ type P<'a> = Page<'a, Act<()>>;
 pub struct Pages {
     pub watched: Watched<Reader>,
     look: StyleWatch,
+    last_frame: u64,
 }
 
 impl Default for Pages {
     fn default() -> Self {
-        Pages { watched: Watched::new(Reader::default()), look: StyleWatch::default() }
+        Pages { watched: Watched::new(Reader::default()), look: StyleWatch::default(), last_frame: 0 }
+    }
+}
+
+impl Pages {
+    pub(crate) fn with_letters(mut self, rom: &[u8]) -> Self {
+        if let Some(look) = from_rom(rom) {
+            self.look.start_with(look);
+        }
+        self
     }
 }
 
 fn status_page(p: &mut P, status: Option<&Status>) {
     p.el("div", &["taz"], |p| {
-        let Some(s) = status else { return p.text("Start a level to see this.") };
+        let Some(s) = status else { return p.text("Waiting for a level") };
         let line = |p: &mut P, label: &str, value: &str| {
             p.el("div", &["line"], |p| {
                 p.say("span", &[], label);
@@ -114,7 +188,21 @@ impl Game for Pages {
     fn after_frame(&mut self, c: &Console, _kept: &mut Kept) {
         self.look.after_frame(&FACTS, c);
         self.watched.view.trail.after_frame(&Machine { rom: c.rom, ram: c.ram, vdp: c.vdp }, c.frame);
-        self.watched.after_frame(c);
+        let rewound = c.frame <= self.last_frame;
+        self.last_frame = c.frame;
+        if self.watched.after_frame(c) {
+            return;
+        }
+        // Between regular reads a rewind or a level change can leave the previous figures on the strip.
+        // Losing the trail alone need not invalidate health, lives or the camera.
+        let Some(Some(last)) = self.watched.seen() else { return };
+        let lost_trail = last.terrain.is_some() && self.watched.view.trail.cells().is_none();
+        if rewound || Some(last.level) != level(c.ram) || lost_trail {
+            let current = self.watched.view.read(c.rom, c.ram, c.frame);
+            if let Some(seen) = self.watched.seen_mut() {
+                *seen = current;
+            }
+        }
     }
 
     fn look(&self) -> Option<&Look> {
@@ -126,11 +214,11 @@ impl Game for Pages {
     }
 
     fn page<'a>(&'a self, id: &str, room: Room<'a>, p: &mut P<'a>) {
-        let Some(status) = self.watched.seen() else { return };
+        let status = self.watched.seen().and_then(Option::as_ref);
         if id != "map" {
-            return status_page(p, status.as_ref());
+            return status_page(p, status);
         }
-        let Some(terrain) = status.as_ref().and_then(|s| s.terrain.as_ref()) else {
+        let Some(terrain) = status.and_then(|s| s.terrain.as_ref()) else {
             return p.say("div", &["taz"], "Waiting for terrain");
         };
         p.drawing(&["taz-map"], move |pen| map(pen, terrain, room.ratio));
@@ -142,5 +230,24 @@ impl Game for Pages {
 
     fn set_state(&mut self, _state: &str, _frame: u64) {
         self.watched.view.trail = Default::default();
+        if let Some(seen) = self.watched.seen_mut() {
+            *seen = None;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn menu_inks_apply_to_prefixes_but_not_literal_runs() {
+        // 00 draws two edge pixels, 010 draws one face pixel, 111111 introduces a raw colour.
+        let packed = [2, 0x1e, 3, 0x0f, 0xff, 0b00010111, 0b11100001, 0b11000000];
+        let mut tiles = [0; 2];
+        assert_eq!(unpack(&packed, &mut tiles), Some(()));
+        assert_eq!(tiles, [0xdd, 0xce]);
+        assert_eq!(unpack(&packed[..7], &mut tiles), None);
+        assert!(from_rom(&[]).is_none());
     }
 }

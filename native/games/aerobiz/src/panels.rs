@@ -326,11 +326,19 @@ pub fn forecast(c: &Company, t: &Tables, wanted: Flown, instead: Option<&Route>)
     rules::quarter(t, &c.world, &routes)
 }
 
-/// The most flights a week `planes` planes and the slots free at both ends allow; `own`: the slots the route has already.
-pub fn flights_possible(c: &Company, t: &Tables, route: &Flown, planes: i32, own: i32) -> i32 {
+/// Unused slots at each end plus the ones already assigned to this route.
+pub fn route_slots(c: &Company, route: &Flown, own: i32) -> [i32; 2] {
     let me = c.me as usize;
-    let free = |city: usize| c.cities[city].held[me] - c.cities[city].flown[me] + own;
-    most_flights(route.model, t.distance[route.from][route.to], planes).min(free(route.from)).min(free(route.to)).max(0)
+    [route.from, route.to].map(|at| {
+        let city = &c.cities[at];
+        (city.held[me] - (city.flown[me] - own).max(0)).max(0)
+    })
+}
+
+/// The most flights a week the planes and the slots at both ends allow.
+pub fn flights_possible(c: &Company, t: &Tables, route: &Flown, planes: i32, own: i32) -> i32 {
+    let [a, b] = route_slots(c, route, own);
+    most_flights(route.model, t.distance[route.from][route.to], planes).min(a).min(b)
 }
 
 /// A whole number with a comma before each three figures.

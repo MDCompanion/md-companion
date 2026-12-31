@@ -9,7 +9,7 @@ use mdpages::ui::{when, Land, Own, Page, Pen};
 use mdpages::Room;
 use std::sync::Arc;
 
-pub const NO_MAP: &str = "No map here: it shows while Ecco swims in a level.";
+pub const NO_MAP: &str = "Swim into a level to see the map.";
 
 /// A meter with less than this part of what is full is red.
 pub const LOW: f64 = 0.25;
@@ -104,9 +104,14 @@ pub fn level_name(s: &Status) -> String {
 }
 
 pub fn status<A: Clone + PartialEq>(p: &mut Page<A>, views: Option<&Views>) {
+    status_and(p, views, |_| {});
+}
+
+/// With what a game adds below the meters.
+pub fn status_and<A: Clone + PartialEq>(p: &mut Page<A>, views: Option<&Views>, more: impl FnOnce(&mut Page<A>)) {
     p.el("div", &["eccos"], |p| {
         let Some(s) = views.and_then(|v| v.status.as_ref()) else {
-            return p.say("div", &["note"], "No status here: it shows while Ecco swims in a level.");
+            return p.say("div", &["note"], "Status appears as Ecco swims through a level.");
         };
         p.say("div", &["level"], &level_name(s));
         for (name, kind, part) in [("Air", "air", s.air), ("Health", "health", s.health)] {
@@ -116,6 +121,7 @@ pub fn status<A: Clone + PartialEq>(p: &mut Page<A>, views: Option<&Views>) {
                 p.say("div", &["pc"], &percent(part));
             });
         }
+        more(p);
     });
 }
 

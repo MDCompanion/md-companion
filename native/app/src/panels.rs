@@ -18,7 +18,7 @@ use mdprogram::keys::Nav;
 use mdprogram::saves::Place;
 use std::cell::{Cell, RefCell};
 
-const NO_GAME: &str = "No game is running. Choose one on the main screen.";
+const NO_GAME: &str = "Choose a game on the main screen.";
 /// The number of a press on the cross, which closes pages over the game.
 const CLOSE: u32 = u32::MAX;
 const IDLE: &str = "
@@ -36,11 +36,11 @@ struct Shelf {
 }
 
 /// The shelf with the data it shows.
-struct Filled<'a>(&'a mut Shelf, &'a Desk);
+struct Filled<'a>(&'a mut Shelf, &'a Desk, bool);
 
 impl Extra for Filled<'_> {
     fn pictures(&mut self, page: &str, album: &mut dyn Album, anew: bool) {
-        let Filled(shelf, desk) = self;
+        let Filled(shelf, desk, _) = self;
         if anew {
             shelf.pictures = Pictures::new(34.0 * shelf.unit, 24.0 * shelf.unit);
         }
@@ -53,7 +53,7 @@ impl Extra for Filled<'_> {
     }
 
     fn page<'a>(&'a self, id: &str, room: Room<'a>, p: &mut Page<'a, u32>) {
-        let Filled(shelf, desk) = self;
+        let Filled(shelf, desk, shared_only) = self;
         let ask = |press: Press| {
             let mut all = shelf.presses.borrow_mut();
             let at = all.iter().position(|p| *p == press);
@@ -62,9 +62,10 @@ impl Extra for Filled<'_> {
                 all.len() - 1
             }) as u32
         };
+        let shared_look = *shared_only && room.look.is_some();
         let room = shelf::Room { width: room.width, height: room.height, unit: room.unit };
         if id == SAVES {
-            return shelf::saves(p, *desk, room, &|n| shelf.pictures.of(Place::Slot(n)), ask);
+            return shelf::saves_with_layout(p, *desk, room, shared_look, &|n| shelf.pictures.of(Place::Slot(n)), ask);
         }
         let mut turn = shelf.turn.get();
         shelf::tweaks(p, *desk, room, &mut turn, ask);
@@ -91,6 +92,26 @@ pub struct Panels {
     last_read: u64,
     /// Seconds since flung lists were last advanced.
     glided: f32,
+    status: Status,
+}
+
+/// Which parts of the game's status display (`mdpages::Game::status_shown`) are on the page last laid out, and which
+/// of them that screen has shown since: a page is drawn only some frames after it changed.
+#[derive(Default)]
+struct Status {
+    laid_out: u8,
+    drawn: u8,
+}
+
+impl Status {
+    fn lay_out(&mut self, parts: u8) {
+        self.laid_out = parts;
+        self.drawn &= parts;
+    }
+
+    fn draw(&mut self) {
+        self.drawn = self.laid_out;
+    }
 }
 
 /// A layout unit in millimetres, for text as large as that of the menu on the main screen.
@@ -114,7 +135,12 @@ impl Panels {
     pub fn new(room: Size, over: Option<Area>) -> Panels {
         let screen = screen(room);
         let shelf = Shelf { pictures: Pictures::new(1.0, 1.0), turn: Cell::new(0), presses: RefCell::default(), unit: screen.unit };
-        Panels { screen, shelf, brush: Brush::default(), idle: None, over, before: Default::default(), write: true, differs: false, draw: true, last_read: 0, glided: 0.0 }
+        Panels { screen, shelf, brush: Brush::default(), idle: None, over, before: Default::default(), write: true, differs: false, draw: true, last_read: 0, glided: 0.0, status: Status::default() }
+    }
+
+    /// The parts of the game's status display that stand on a second screen; 0 for pages over or beside the game.
+    pub fn status_drawn(&self) -> u8 {
+        if self.over.is_none() { self.status.drawn } else { 0 }
     }
 
     pub fn is_for(&self, room: Size, over: Option<Area>) -> bool {
@@ -130,6 +156,7 @@ impl Panels {
     pub fn begin(&mut self, play: Option<&mut Play>, closes: bool) {
         self.shelf.turn.set(0);
         self.before.1.clear();
+        self.status = Status::default();
         self.invalidate();
         if let Some(play) = play {
             play.pages().resize(self.screen);
@@ -174,9 +201,11 @@ impl Panels {
     /// Lays the page out. True when it looks different now.
     fn lay_out(&mut self, play: &mut Play, desk: &Desk, now: f64) -> bool {
         self.write = false;
+        let shared_only = !play.has_pages();
         let pages = play.pages();
         shelf::included(desk).clone_into(&mut pages.nav().included);
-        pages.show(now, &mut Filled(&mut self.shelf, desk));
+        pages.show(now, &mut Filled(&mut self.shelf, desk, shared_only));
+        self.status.lay_out(pages.status_shown());
         let (list, _) = pages.drawn();
         let same = list.ground == self.before.0 && list.shapes == self.before.1;
         if !same {
@@ -284,9 +313,43 @@ impl Panels {
                 Some(at) => brush.inside(play.pages().drawn(), at, canvas),
                 None => brush.page(play.pages().drawn(), canvas),
             }
+            self.status.draw();
         } else {
             brush.page(self.drawn(None), canvas);
         }
         self.brush = brush;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_status_counts_only_once_its_page_was_drawn() {
+        let mut panels = Panels::new(Size { width: 1280, height: 960, per_mm: 14.02 }, None);
+        panels.status.lay_out(1);
+        assert_eq!(panels.status_drawn(), 0);
+        panels.status.draw();
+        assert_eq!(panels.status_drawn(), 1);
+        // A part more is there from the next drawing on, and one that goes ends at once.
+        panels.status.lay_out(3);
+        assert_eq!(panels.status_drawn(), 1);
+        panels.status.draw();
+        assert_eq!(panels.status_drawn(), 3);
+        panels.status.lay_out(2);
+        assert_eq!(panels.status_drawn(), 2);
+        // Another page and back again before it was drawn.
+        panels.status.lay_out(0);
+        panels.status.lay_out(2);
+        assert_eq!(panels.status_drawn(), 0);
+        panels.status.draw();
+        assert_eq!(panels.status_drawn(), 2);
+        // The same page over the game or beside it.
+        panels.over = Some(Area { x: 0, y: 0, width: 640, height: 480 });
+        assert_eq!(panels.status_drawn(), 0);
+        panels.over = None;
+        panels.begin(None, false);
+        assert_eq!(panels.status_drawn(), 0);
     }
 }

@@ -138,9 +138,12 @@ export function menuControl(parts: MenuParts) {
     let right = "";
     if (item.kind === "choice") {
       const at = (item.choices ?? []).findIndex((c) => c.value === item.value);
-      right = `<span class="sfp-choice"><span class="sfp-arrow${at <= 0 ? " sfp-end" : ""}" data-step="-1">‹</span><span class="sfp-val">${esc(choiceLabel(item))}</span><span class="sfp-arrow${at >= (item.choices ?? []).length - 1 ? " sfp-end" : ""}" data-step="1">›</span></span>`;
+      const prev = `<span class="sfp-arrow${at <= 0 ? " sfp-end" : ""}" data-step="-1">‹</span>`;
+      const next = `<span class="sfp-arrow${at >= (item.choices ?? []).length - 1 ? " sfp-end" : ""}" data-step="1">›</span>`;
+      right = `<span class="sfp-choice">${prev}<span class="sfp-val">${esc(choiceLabel(item))}</span>${next}</span>`;
     } else {
-      right = `${item.detail ? `<span class="sfp-detail">${esc(item.detail)}</span>` : ""}${item.kind === "page" ? `<span class="sfp-detail">›</span>` : ""}`;
+      if (item.detail) right = `<span class="sfp-detail">${esc(item.detail)}</span>`;
+      if (item.kind === "page") right += `<span class="sfp-more" aria-hidden="true">›</span>`;
     }
     const thumb =
       item.thumb === undefined
@@ -166,10 +169,21 @@ export function menuControl(parts: MenuParts) {
         .join("");
       right = `<span class="sfp-cells">${keys ? `<span class="sfp-keycells">${keys}</span>` : ""}<span class="sfp-padcells">${pads}</span></span>`;
     }
-    const group = item.group
-      ? `<div class="sfp-group${item.kind === "bind" ? " sfp-bindgroup" : ""}"><span>${esc(item.group)}</span>${item.kind === "bind" ? `<span class="sfp-cells">${item.cells?.some((c) => c.column === "keys") ? `<span class="sfp-keycells">Keyboard</span>` : ""}<span class="sfp-padcells">Controller</span></span>` : ""}</div>`
-      : "";
-    return `${group}<div class="sfp-item${item.kind === "bind" ? " sfp-bind" : ""}${item.disabled ? " sfp-disabled" : ""}${item.warn ? " sfp-warn" : ""}" data-index="${index}" role="menuitem">${check}${thumb}<span class="sfp-label">${esc(item.label)}${tag}</span>${right}</div>${item.figure ? `<div class="sfp-figure" data-for="${index}">${item.figure}</div>` : ""}`;
+    // Keep column names and the game a binding or Tweak applies to. Other groups only need a break.
+    let group = "";
+    if (item.group) {
+      if (item.kind === "bind") {
+        const keys = item.cells?.some((c) => c.column === "keys") ? `<span class="sfp-keycells">Keyboard</span>` : "";
+        group = `<div class="sfp-group sfp-bindgroup"><span>${esc(item.group)}</span><span class="sfp-cells">${keys}<span class="sfp-padcells">Controller</span></span></div>`;
+      } else if (shown?.id === "house" || shown?.id === "controls") {
+        group = `<div class="sfp-context">${esc(item.group)}</div>`;
+      } else if (index > 0) group = `<div class="sfp-divider" role="separator"></div>`;
+    }
+    const kind = item.kind === "bind" ? " sfp-bind" : item.kind === "choice" ? " sfp-setting" : "";
+    const classes = `sfp-item${kind}${item.disabled ? " sfp-disabled" : ""}${item.warn ? " sfp-warn" : ""}`;
+    const label = `<span class="sfp-label">${esc(item.label)}${tag}</span>`;
+    const figure = item.figure ? `<div class="sfp-figure" data-for="${index}">${item.figure}</div>` : "";
+    return `${group}<div class="${classes}" data-index="${index}" role="menuitem" aria-disabled="${!!item.disabled}">${check}${thumb}${label}${right}</div>${figure}`;
   };
   /** The Tweaks row focus arrived on, and the value it held then. Leaving asks about that row. */
   let tweakArrived: { key: string; value: string } | null = null;
@@ -299,7 +313,9 @@ export function menuControl(parts: MenuParts) {
     const leave = page.leave ?? [];
     const bar = `<div class="sfp-leave">${leave.map((b) => `<div class="sfp-leavebtn" data-leave="${esc(b.id)}" role="button">${esc(b.label)}</div>`).join("")}<div class="sfp-legend" data-id="legend"></div></div>`;
     const hints = sectioned || leave.length > 0 || page.items.some((item) => item.hint);
-    card.innerHTML = `<div class="sfp-head">${back}${title}${close}</div>${scroll}${hints ? `<div class="sfp-hintline" data-id="hintline"></div>` : ""}${bar}`;
+    const compact = page.id === "game" || page.id === "display" || page.id === "info";
+    const help = hints ? `<div class="sfp-hintline${compact ? " sfp-compact" : ""}" data-id="hintline"></div>` : "";
+    card.innerHTML = `<div class="sfp-head">${back}${title}${close}</div>${scroll}${help}${bar}`;
     loadPictures();
     // A page with long text opens at its top, with the focus on the text.
     const s = scroller();

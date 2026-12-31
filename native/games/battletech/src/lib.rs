@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! BattleTech: A Game of Armored Combat (Malibu, 1994). Addresses are those of the US release.
 
+pub mod added;
 pub mod game;
 pub mod missions;
 pub mod objects;
+pub mod opening;
 pub mod pages;
 pub mod panels;
 pub mod wideview;
@@ -15,7 +17,7 @@ pub static MODULE: Module = Module {
     game: &game::GAME,
     cartridges: game::CARTRIDGES,
     tweaks: game::TWEAKS,
-    picture: || Box::new(widescreen::Wide::<wideview::Field>::default()),
+    picture: || Box::new(opening::Shown::default()),
     view: || Box::new(Reader),
     pages: Some(&PAGES),
     hands: None,
@@ -28,14 +30,15 @@ const RADAR: Row = Row {
     label: "Whole-map radar",
     choices: &[("off", "Off"), ("on", "On")],
     normal: "off",
-    hint: "Off: circular radar with a turning sweep. On: turns the sweep off and shows the whole mission map in radar style with every mark lit all the time.",
+    hint: "With Radar selected, On shows the whole map with all marks lit. Off shows the circular sweep.",
 };
 
 static PAGES: Pages = Pages {
     rows: &[RADAR, THEME],
     squares: Squares { left: false, top: false },
     open: |with| {
-        let game = pages::Pages::new(&with.kept, with.screen.ratio);
+        let mut game = pages::Pages::new(&with.kept, with.screen.ratio);
+        game.prepare_look(with.rom);
         with.show(game)
     },
     earlier: None,

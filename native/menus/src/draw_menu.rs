@@ -11,6 +11,7 @@ use mdui::{when, Own, PictureId};
 pub struct Shown<'a> {
     pub menu: &'a Menu,
     pub page: &'a Page,
+    pub row_gap: Option<f32>,
     /// The buttons that change the tab on the input device in use.
     pub tab_keys: Option<[&'static str; 2]>,
     pub controls: Vec<(Vec<String>, String)>,
@@ -45,8 +46,15 @@ impl Shown<'_> {
                     }
                     self.below(p);
                 });
+                if self.row_gap.is_some() {
+                    p.sized("div", &["rowspace"], Own { height: self.row_gap, ..Own::default() }, |_| {});
+                }
                 if !question {
-                    p.el("div", &["hint"], |p| p.text(&self.menu.help(self.page)));
+                    let hint = self.menu.help(self.page);
+                    if !hint.is_empty() {
+                        let compact = matches!(id, PageId::Game | PageId::Display | PageId::Advanced);
+                        p.el("div", &["hint", when(compact, "compact")], |p| p.text(&hint));
+                    }
                 }
                 self.leave(p);
             });
@@ -88,27 +96,34 @@ impl Shown<'_> {
     }
 
     fn row(&self, p: &mut Out, n: usize, row: &Row, on: bool) {
-        let binding = matches!(row.kind, Kind::Bind(_));
         if let Some(group) = &row.group {
-            let whose = [when(!binding, "plain"), "group"];
-            p.el("div", &whose, |p| {
-                p.say("div", &["words"], &group.to_uppercase());
-                if let Kind::Bind(cells) = &row.kind {
+            if let Kind::Bind(cells) = &row.kind {
+                p.el("div", &["group"], |p| {
+                    p.say("div", &["words"], &group.to_uppercase());
                     p.el("div", &["cells"], |p| {
                         if cells.iter().any(|c| !c.pad) {
                             p.say("div", &["keycells"], "KEYBOARD");
                         }
                         p.say("div", &["padcells"], "CONTROLLER");
                     });
-                }
-            });
+                });
+            } else if matches!(self.menu.id(), PageId::Tweaks | PageId::Controls) {
+                p.say("div", &["context"], group);
+            } else if n > 0 {
+                p.el("div", &["divider"], |_| {});
+            }
         }
-        let names = ["item", when(on, "on"), when(row.greyed, "grey"), when(binding, "binding")];
+        let kind = match row.kind {
+            Kind::Choice(..) => "setting",
+            Kind::Bind(_) => "binding",
+            _ => "",
+        };
+        let names = ["item", when(on, "on"), when(row.greyed, "grey"), kind];
         p.press("div", &names, Act::Row(n), |p| {
             if let Some(place) = row.picture {
                 self.shot(p, place);
             }
-            p.el("div", &["label"], |p| {
+            p.el("div", &["label", when(!row.tag.is_empty(), "tagged")], |p| {
                 p.say("div", &[], &row.label);
                 if !row.tag.is_empty() {
                     p.say("div", &["tag"], &row.tag);

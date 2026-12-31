@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Decompresses Nemesis and Kosinski, two formats many cartridges use for tiles and maps.
+//! Decompresses Nemesis and Kosinski, two formats many cartridges use for tiles and maps, and the tile pages of Westone's games.
 
 use crate::console::Bytes;
 use std::collections::HashMap;
@@ -143,4 +143,66 @@ fn kosinski_to(rom: &[u8], at: usize) -> Option<(Vec<u8>, usize)> {
             out.push(out[i]);
         }
     }
+}
+
+/// The binary tree a page of Westone's games begins with. A leaf gives a byte, a copy length or an escape for a new value.
+enum Code {
+    Leaf(usize),
+    Fork(Box<[Code; 2]>),
+}
+
+fn number(bits: &mut impl Iterator<Item = usize>) -> Option<usize> {
+    let high = bits.next()?;
+    let width = if high == 0 { 8 } else { 5 };
+    let mut value = 0;
+    for _ in 0..width {
+        value = value * 2 + bits.next()?;
+    }
+    Some(high * 256 + value)
+}
+
+impl Code {
+    fn read(bits: &mut impl Iterator<Item = usize>, depth: usize) -> Option<Self> {
+        if bits.next()? == 0 {
+            return Some(Self::Leaf(number(bits)?));
+        }
+        let left = depth.checked_sub(1)?;
+        Some(Self::Fork(Box::new([Self::read(bits, left)?, Self::read(bits, left)?])))
+    }
+
+    fn value(&self, bits: &mut impl Iterator<Item = usize>) -> Option<usize> {
+        match self {
+            Self::Leaf(0x11f) => number(bits),
+            Self::Leaf(value) => Some(*value),
+            Self::Fork(children) => children[bits.next()?].value(bits),
+        }
+    }
+}
+
+/// Fills a page of tiles from the packing that Westone's directories mark as type 2: in Wonder Boy in Monster World ($6D9C in
+/// the US and European game, $69EE in the Japanese one) and in Monster World IV.
+pub fn westone_page(packed: &[u8], page: &mut [u8]) -> Option<()> {
+    let mut bits = packed.iter().flat_map(|&byte| (0..8).rev().map(move |n| usize::from(byte >> n & 1)));
+    // The longest code in the pages read so far is seven bits.
+    let tree = Code::read(&mut bits, 7)?;
+    let mut at = 0;
+    while at < page.len() {
+        let value = tree.value(&mut bits)?;
+        if value < 256 {
+            page[at] = value as u8;
+            at += 1;
+        } else {
+            let distance = tree.value(&mut bits)? + 1;
+            let end = at + value - 0xfd;
+            if distance > at || end > page.len() {
+                return None;
+            }
+            // The copy can overlap itself.
+            while at < end {
+                page[at] = page[at - distance];
+                at += 1;
+            }
+        }
+    }
+    Some(())
 }

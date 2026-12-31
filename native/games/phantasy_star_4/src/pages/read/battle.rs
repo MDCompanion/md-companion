@@ -26,7 +26,7 @@ const FIRST_STRIKE: usize = 0xee45;
 const VEHICLE: usize = 0xf43c;
 /// The order of turns: the fighters' numbers from 1, four bytes each.
 const ORDER: usize = 0xefb0;
-const PLACE_X: usize = 0x0c;
+pub(super) const PLACE_X: usize = 0x0c;
 /// How much each element does to an enemy, a word each.
 const ELEMENTS: usize = 0x30;
 const EXPERIENCE: usize = 0x60;

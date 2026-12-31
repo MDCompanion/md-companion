@@ -3,10 +3,12 @@
 
 use super::{Ask, List, Sight, P};
 use crate::guide::{Gear, Stock};
-use crate::status::{Stats, KINDS};
+use crate::status::{plain, Stats, KINDS};
 use crate::view::Views;
-use mdpages::ui::{when, Colour};
+use mdpages::ui::{when, Colour, Look};
 use mdpages::Act;
+use shared::pages::writable;
+use std::borrow::Cow;
 
 const LABELS: [&str; 3] = ["Attack", "Defence", "Speed"];
 const TABS: [&str; 4] = ["Weapon", "Armour", "Shield", "Boots"];
@@ -27,6 +29,18 @@ const HEART_FULL: Colour = [0xdb, 0x4c, 0x4c, 255];
 const HEART_EMPTY: Colour = [0x59, 0x30, 0x39, 255];
 const GAUGE: Colour = [0xed, 0x69, 0x59, 255];
 const GAUGE_BACK: Colour = [0x44, 0x2f, 0x35, 255];
+
+/// The name of a thing as the worn font can write it; else the thing by its kind and number.
+fn word<'n>(name: &'n str, look: Option<&Look>, all: &[String]) -> Cow<'n, str> {
+    match all.iter().position(|n| n == name) {
+        Some(thing) if !writable(name, look) => plain(thing).into(),
+        _ => name.into(),
+    }
+}
+
+fn said<'n>(s: Sight, name: &'n str) -> Cow<'n, str> {
+    word(name, s.room.look, s.pages.watched.view.names().map_or(&[][..], |names| &names[..]))
+}
 
 fn narrow(s: Sight) -> bool {
     s.room.units() < NARROW
@@ -168,8 +182,17 @@ pub fn status<'a>(p: &mut P<'a>, s: Sight<'a>, v: &'a Views) {
                         p.say("b", &["prominent"], &format!("{}%", (100 * health + fight.full - 1) / fight.full));
                     });
                     let part = health as f32 / fight.full as f32;
+                    // In the game's style the empty part is the window's ground with a line round it.
+                    let worn = s.room.look.map(|look| (look.text, look.back));
                     p.ornament(&["gauge"], move |pen| {
-                        pen.fill(0.0, 0.0, pen.width, pen.height, GAUGE_BACK);
+                        match worn {
+                            Some((line, ground)) => {
+                                let edge = (pen.height / 10.0).max(1.0);
+                                pen.fill(0.0, 0.0, pen.width, pen.height, line);
+                                pen.fill(edge, edge, pen.width - 2.0 * edge, pen.height - 2.0 * edge, ground);
+                            }
+                            None => pen.fill(0.0, 0.0, pen.width, pen.height, GAUGE_BACK),
+                        }
                         pen.fill(0.0, 0.0, pen.width * part.clamp(0.0, 1.0), pen.height, GAUGE);
                     });
                 });
@@ -189,7 +212,7 @@ pub fn status<'a>(p: &mut P<'a>, s: Sight<'a>, v: &'a Views) {
                     let words = if full {
                         "Both hands full".into()
                     } else {
-                        worn.map_or_else(|| format!("No {}", slot.kind.to_lowercase()), str::to_string)
+                        worn.map_or_else(|| format!("No {}", slot.kind.to_lowercase()), |name| said(s, name).into_owned())
                     };
                     p.say("span", &[], &words);
                 });
@@ -201,7 +224,7 @@ pub fn status<'a>(p: &mut P<'a>, s: Sight<'a>, v: &'a Views) {
         p.el("div", &["line"], |p| {
             for (i, name) in status.quick.iter().enumerate() {
                 if let Some(name) = name {
-                    p.say("span", &["quiet"], &format!("A + {}   {name}", ["Left", "Right"][i.min(1)]));
+                    p.say("span", &["quiet"], &format!("A + {}   {}", ["Left", "Right"][i.min(1)], said(s, name)));
                 }
             }
         });
@@ -258,7 +281,7 @@ pub fn gear<'a>(p: &mut P<'a>, s: Sight<'a>, v: &'a Views) {
     p.el("div", &["selected"], |p| {
         icon(p, s, &name, HERO);
         p.el("div", &["caption"], |p| {
-            heading(p, &name);
+            heading(p, &said(s, &name));
             p.say("span", &["quiet"], verdict(pick, kind, guide.small, guide.two_hands));
         });
     });
@@ -270,7 +293,7 @@ pub fn gear<'a>(p: &mut P<'a>, s: Sight<'a>, v: &'a Views) {
             p.button(&["item", when(i == chosen, "on")], Act::Do(Ask::Choose(kind, i)), |p| {
                 icon(p, s, &item.name, ICON);
                 if !many || s.pages.icon_of(&item.name, &s.room).is_none() {
-                    p.say("span", &[], &item.name);
+                    p.say("span", &[], &said(s, &item.name));
                 }
             });
         }
@@ -304,7 +327,7 @@ pub fn pack<'a>(p: &mut P<'a>, s: Sight<'a>, v: &'a Views) {
                     Some(name) => {
                         icon(p, s, name, ICON);
                         let uses = status.magic.iter().find(|m| &m.name == name).map(|m| format!("   {}/{}", m.left, m.full));
-                        p.say("span", &[], &format!("{name}{}", uses.unwrap_or_default()));
+                        p.say("span", &[], &format!("{}{}", said(s, name), uses.unwrap_or_default()));
                     }
                     None => p.say("span", &[], "Empty"),
                 });
@@ -329,7 +352,7 @@ pub fn pack<'a>(p: &mut P<'a>, s: Sight<'a>, v: &'a Views) {
                 p.el("div", &["item"], |p| {
                     icon(p, s, name, ICON);
                     p.el("div", &["caption"], |p| {
-                        p.say("span", &[], name);
+                        p.say("span", &[], &said(s, name));
                         p.say("span", &["gold"], value);
                     });
                 });
@@ -355,7 +378,7 @@ fn offer_card(p: &mut P, s: Sight, v: &Views, item: &Stock) {
     p.el("div", &["selected"], |p| {
         icon(p, s, &item.name, HERO);
         p.el("div", &["caption"], |p| {
-            heading(p, &item.name);
+            heading(p, &said(s, &item.name));
             p.say("span", &["gold"], &format!("{} gold", money(item.price)));
         });
     });
@@ -404,7 +427,7 @@ pub fn shop<'a>(p: &mut P<'a>, s: Sight<'a>, v: &'a Views) {
                     p.el("div", &["item"], |p| {
                         icon(p, s, &item.name, ICON);
                         p.el("div", &["caption"], |p| {
-                            p.say("span", &[], &item.name);
+                            p.say("span", &[], &said(s, &item.name));
                             p.say("span", &["gold"], &format!("{} gold", money(item.price)));
                         });
                     });
@@ -433,7 +456,7 @@ pub fn shop<'a>(p: &mut P<'a>, s: Sight<'a>, v: &'a Views) {
                 p.button(&[], Act::Do(Ask::Pick(item.house, item.name.clone())), |p| {
                     icon(p, s, &item.name, ICON);
                     p.el("div", &["caption grow"], |p| {
-                        p.say("span", &[], &item.name);
+                        p.say("span", &[], &said(s, &item.name));
                         if !live {
                             p.say("span", &["quiet"], &house_name(item.house));
                         }
@@ -454,4 +477,17 @@ pub fn shop<'a>(p: &mut P<'a>, s: Sight<'a>, v: &'a Views) {
             }
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_the_font_cannot_write_gives_way_to_the_things_kind() {
+        let all = ["つるぎ".to_string(), "Sword".to_string()];
+        let said = |name| word(name, None, &all).into_owned();
+        assert_eq!([said("Sword"), said("つるぎ"), said("なぞ")], ["Sword", "Sword 8", "なぞ"]);
+        assert_eq!(plain(0x3a), "Item 3A");
+    }
 }

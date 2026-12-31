@@ -5,6 +5,8 @@ use crate::follow::Follow;
 use mdpages::ui::Screen;
 use mdpages::{Extras, Game, Kept, Shown, Surface};
 
+pub use mdpages::{gamestyle, ui::{contrast, Look}};
+
 pub struct Pages {
     /// The game's rows in the menu under Display > Second screen. The pages find what was chosen in `Kept`, by the row's
     /// name.
@@ -49,7 +51,7 @@ pub const THEME: Row = Row {
     label: "Theme",
     choices: &[("game", "Game"), ("standard", "Standard")],
     normal: "game",
-    hint: "Game: the panels in the game's own window colours, frame and font, read from the game as it runs (Standard until the game has shown its first window). Standard: the companion's own look.",
+    hint: "Use the game's colours, frame and font or the app's Standard style.",
 };
 
 /// For a game with a small box beside its own lists (`mdpages::Game::helper`).
@@ -58,14 +60,28 @@ pub const HELPER: Row = Row {
     label: "Shop helper",
     choices: &[("on", "On"), ("off", "Off")],
     normal: "on",
-    hint: "On a device with one screen: what the selected piece changes, beside the game's own list where there is room.",
+    hint: "On one screen, show item changes beside the shop list when space allows.",
 };
 
-/// What the program calls the console's buttons A, B, C and Start on the controller or the keys in use: `buttons` in `Kept`,
-/// with `|` between them. Without it they have the console's names.
+/// The console's buttons, in the order in which the program tells the player's names for them.
+pub const BUTTONS: [&str; 8] = ["A", "B", "C", "Start", "X", "Y", "Z", "Mode"];
+/// The name of one that nothing presses.
+pub const UNASSIGNED: &str = "Unassigned";
+
+/// What the program calls the `BUTTONS` on the controller or the keys in use: `buttons` in `Kept`, with `|` between them.
+/// Without it they have the console's names.
+pub fn all_button_names(kept: &Kept) -> [String; 8] {
+    let mut names = BUTTONS.map(String::from);
+    for (name, told) in names.iter_mut().zip(kept.get("buttons").into_iter().flat_map(|told| told.split('|'))) {
+        *name = told.into();
+    }
+    names
+}
+
+/// The same for A, B, C and Start alone.
 pub fn button_names(kept: &Kept) -> [String; 4] {
-    let names: Vec<&str> = kept.get("buttons").map_or(Vec::new(), |names| names.split('|').collect());
-    <[&str; 4]>::try_from(names).unwrap_or(["A", "B", "C", "Start"]).map(String::from)
+    let [a, b, c, start, ..] = all_button_names(kept);
+    [a, b, c, start]
 }
 
 /// The size of the game's picture on the main screen, which widescreen changes: `picture` in `Kept`, five numbers with `|`
@@ -104,9 +120,15 @@ impl PictureShown {
     }
 }
 
+/// Reads the disc in the drive as the pages open: from which sector on, and how many. Gives their data, 2048 bytes each. The
+/// program allows only a few sectors, so a game reads what it knows the place of.
+pub type Sectors<'a> = dyn Fn(i32, usize) -> Option<Vec<u8>> + 'a;
+
 /// What `Pages::open` is given.
 pub struct With<'a> {
+    /// The cartridge. For a disc, the console's BIOS.
     pub rom: &'a [u8],
+    pub disc: Option<&'a Sectors<'a>>,
     pub kept: Kept,
     pub screen: Screen,
     /// A different number each time the program runs.
@@ -142,4 +164,11 @@ impl<G: Game + Follows> Second for Surface<G> {
     fn follow(&mut self) -> Option<&mut dyn Follow> {
         self.game.follow()
     }
+}
+
+/// Whether the worn font writes every letter of a name: the game's own letters, or else the plain font's, which has
+/// nothing from the Japanese signs on (U+3000).
+pub fn writable(name: &str, look: Option<&mdpages::ui::Look>) -> bool {
+    let own = |c: char| look.is_some_and(|l| l.letters.iter().any(|(ch, rows)| *ch == c && *rows != [0; 16]));
+    name.chars().all(|c| c < '\u{3000}' || own(c))
 }

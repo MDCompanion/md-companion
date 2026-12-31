@@ -51,7 +51,7 @@ export function controlsPage(id: string, v: PageView): MenuPage {
               "touch",
               "Touch buttons",
               TOUCH,
-              "Auto: always hidden on Retroid Pocket Flip 2 and Duo. Elsewhere, hidden while a controller is in use, and a tap on the screen shows them. All games.",
+              "For all games. Auto hides buttons on Retroid Pocket Flip 2 and Duo. Elsewhere, using a controller hides them and a tap brings them back.",
             ),
           ]
         : []),
@@ -62,8 +62,8 @@ export function controlsPage(id: string, v: PageView): MenuPage {
               menuSession.typed ? "Type with the on-screen keyboard" : "Type a name",
               OFF_ON,
               menuSession.typed
-                ? "On: where the game asks for a name or an amount, tap the box at the top to type it with the device's keyboard. Done enters it; Cancel sends nothing. Touch screens and the app only."
-                : "On the naming screen, choose the box to type a name. Done enters it with the game's buttons.",
+                ? "In the app, tap the top box to type a name or amount. Done enters it. Cancel sends nothing. Requires a touch screen."
+                : "Type in the name box. Done enters the name with the game's buttons.",
             ),
           ]
         : []),
@@ -71,7 +71,7 @@ export function controlsPage(id: string, v: PageView): MenuPage {
         id: "controls-game",
         label: "Game buttons",
         kind: "page",
-        hint: "Choose what each button does.",
+        hint: "Assign buttons to game actions.",
       },
       {
         id: "controls-player",
@@ -84,9 +84,9 @@ export function controlsPage(id: string, v: PageView): MenuPage {
         label: "Reset to defaults",
         kind: "action",
         disabled: !changed,
-        hint: changed ? "Put every key and button back to its default." : "Every key and button is at its default.",
+        hint: changed ? "Restore all keys and controller buttons." : "Already using default controls.",
       },
-      { id: "controls-list", label: "All controls", kind: "page", hint: "Every control at a glance." },
+      { id: "controls-list", label: "All controls", kind: "page", hint: "View current assignments." },
       ...underGame(game.menuInput && menuSession ? [choice("menuinput", game.menuInput.label, OFF_ON, game.menuInput.hint)] : []),
     ],
   };
@@ -152,7 +152,7 @@ export function controlsListPage(id: string, v: PageView): MenuPage {
     id,
     title: "All controls",
     wide: true,
-    body: `${controlsHtml()}<p class="sfp-small">Fast forward: ${fastForwardHow(settings.fastButton === "steps", keyOf("fast"), controllerFirst() ? padFor("fast", v.padMap) : undefined)}. Its mode (Hold or Steps) and speed are under Game &gt; Speed and rewind, where Rewind is turned on. ${controllerFirst() ? "" : "Full screen: also Alt+Enter, or a double click on the game. "}In menus a controller's A chooses and B goes back.</p>${game.menuInput && menuSession ? `<p class="sfp-small">${game.menuInput.controls}</p>` : ""}`,
+    body: `${controlsHtml()}<p class="sfp-small">Fast forward · ${fastForwardHow(settings.fastButton === "steps", keyOf("fast"), controllerFirst() ? padFor("fast", v.padMap) : undefined)}. Set the mode and speed or enable rewind under Game &gt; Speed and rewind. ${controllerFirst() ? "" : "Alt+Enter or a double-click also toggles full screen. "}In menus, A selects and B goes back.</p>${game.menuInput && menuSession ? `<p class="sfp-small">${game.menuInput.controls}</p>` : ""}`,
     items: [{ id: "back", label: "Back", kind: "action" }],
   };
 }
@@ -168,35 +168,37 @@ export function helpPage(id: string, v: PageView): MenuPage {
   const column = (place.layout?.screen().offered.length ?? 0) > 1;
   const panels = [
     oneScreen
-      ? `On one screen, both triggers together (L2 + R2)${pad ? "" : " or F9"} open them over the game; Display &gt; Single screen sets their shortcuts and whether the game pauses meanwhile.`
+      ? `Press L2 + R2${pad ? "" : " or F9"} to open panels over the game. Set shortcuts and pause behaviour under Display &gt; Single screen.`
       : "",
-    twoScreens ? "On a device with two screens they are on the second one." : "",
+    twoScreens ? "Panels use the second screen when available." : "",
     column
-      ? `Display &gt; Layout puts them in a column beside the game${pad ? "" : ` (${esc(keyOf("companion"))} shows or hides it)`}${canOpenWindow() ? "; Display &gt; Second screen &gt; Panels &gt; In its own window gives them a window" : ""}.`
+      ? `Use Display &gt; Layout for a side column${pad ? "" : ` (${esc(keyOf("companion"))} shows or hides it)`}${canOpenWindow() ? ". For a separate window, choose Display &gt; Second screen &gt; Panels &gt; In its own window" : ""}.`
       : "",
   ]
     .filter(Boolean)
     .join(" ");
   const fastPad = pad ? padFor("fast", v.padMap) : undefined;
   const body = [
-    `<p><b>The menu.</b> ${pad ? `${kbd(["Select", "Start"], " + ")} together open it and pause the game` : `${kbd(["Esc"])}, or ${kbd(["Select", "Start"], " + ")} together on a controller, opens it and pauses the game`}. It has four tabs: Game, Display, Controls and Advanced; ${pad ? "L1 and R1" : `${kbd(["PgUp"])} and ${kbd(["PgDn"])} (L1 and R1 on a controller)`} change the tab, and ${pad ? "B" : `${kbd(["Esc"])} (B)`} goes back. The bottom bar has Change game${inApp ? " and Quit app" : ""}. A game's own options are at the end of a page, under its name.</p>`,
-    `<p><b>Saving.</b> The game's own saves work as on the console. Save states are extra: Game &gt; Save state and Load state use the current slot (one of twelve), State slot changes it, and All states shows every slot. While playing, ${pad ? "" : `${kbd([keyOf("save")])} saves, ${kbd([keyOf("load")])} loads and ${kbd([keyLabel(SLOT_KEY)])} changes the slot (${kbd(["Shift", keyLabel(SLOT_KEY)], "+")} goes back); on a controller, `}hold ${kbd([padButtonLabel(PAD_BACK)])} with ${kbd([padButtonLabel(PAD_STATE_SAVE)])} to save, ${kbd([padButtonLabel(PAD_STATE_LOAD)])} to load, or left and right to change the slot. Saving and loading happen at once. Undo under Game reverses the last one. Autosave also makes a save state every few minutes (All states &gt; Autosave), and on the title screen the menu offers to continue from the latest.</p>`,
-    `<p><b>Speed.</b> Fast forward: ${fastForwardHow(v.settings.fastButton === "steps", keyOf("fast"), fastPad)}. Game &gt; Speed and rewind sets the mode (Hold or Steps), how fast it goes and the normal game speed${game.titleReady ? ", and can skip the opening" : ""}.</p>`,
+    `<p><b>Menu.</b> Press ${pad ? `${kbd(["Select", "Start"], " + ")}` : `${kbd(["Esc"])} or ${kbd(["Select", "Start"], " + ")} on a controller`} to pause and open the menu. Switch tabs with ${pad ? "L1 and R1" : `${kbd(["PgUp"])} and ${kbd(["PgDn"])} or L1 and R1`}. Go back with ${pad ? "B" : `${kbd(["Esc"])} or B`}. Find Change game${inApp ? " and Quit app" : ""} at the bottom. Look under the game's name for its own options.</p>`,
+    `<p><b>Save states.</b> These are separate from the game's own saves. Game &gt; State slot selects one of 12 slots. Save state replaces that slot immediately. Load state returns to it. Look under Game for Undo when available.</p>`,
+    `<p>${pad ? "" : `${kbd([keyOf("save")])} saves and ${kbd([keyOf("load")])} loads. Switch slots with ${kbd([keyLabel(SLOT_KEY)])} or ${kbd(["Shift", keyLabel(SLOT_KEY)], "+")}. `}Hold ${kbd([padButtonLabel(PAD_BACK)])} with ${kbd([padButtonLabel(PAD_STATE_SAVE)])} to save, ${kbd([padButtonLabel(PAD_STATE_LOAD)])} to load, or a direction (left or right) to change slots.</p>`,
+    `<p>Browse slots under All states. Choose Autosave there to set the interval or load a recent state. On the title screen, open the menu to continue from the latest autosave.</p>`,
+    `<p><b>Speed.</b> To fast forward, ${fastForwardHow(v.settings.fastButton === "steps", keyOf("fast"), fastPad)}. Use Game &gt; Speed and rewind to set both speeds, and choose Hold or Steps${game.titleReady ? " or skip the opening" : ""}.</p>`,
     `<p><b>Rewind.</b> ${
       pad && !padFor("rewind", padMap)
-        ? "Turned on under Game &gt; Speed and rewind. No button is set for it: pick one in Controls &gt; Shortcuts."
-        : `Turned on under Game &gt; Speed and rewind, ${
+        ? "Enable rewind under Game &gt; Speed and rewind. Assign a button in Controls &gt; Shortcuts."
+        : `Enable it under Game &gt; Speed and rewind. Hold ${
             pad
-              ? `${padFor("rewind", padMap)} held`
-              : `${kbd([keyOf("rewind")])} held${padFor("rewind", padMap) ? ` (on a controller, ${padFor("rewind", padMap)})` : ""}`
-          } runs the game backwards; let go to play on from that moment.`
+              ? `${padFor("rewind", padMap)}`
+              : `${kbd([keyOf("rewind")])}${padFor("rewind", padMap) ? ` (or ${padFor("rewind", padMap)} on a controller)` : ""}`
+          } to rewind. Release to play from that point.`
     }</p>`,
     wideAvailable
-      ? `<p><b>Picture.</b> Display &gt; View: Fill shows more of the map around you, and Original is the console's own image. Zoom sets how big each game pixel is, so a lower Zoom shows more. Display also has the pixel shape, filters and screen effects such as scanlines${pad ? "" : `, and full screen (${kbd(["F11"])})`}.</p>`
-      : `<p><b>Picture.</b> The game is shown as the console drew it, as big as the window allows. Display has the scaling, the pixel shape, filters and screen effects such as scanlines${pad ? "" : `, and full screen (${kbd(["F11"])})`}.</p>`,
-    state.companion ? `<p><b>Panels.</b> Maps, status and more, filled in as you play from what you have seen. ${panels}</p>` : "",
+      ? `<p><b>Picture.</b> In Display &gt; View, choose Fill for a wider view or Original for the console picture. Lower the zoom to see more. Display also has pixel shape, filters and effects${pad ? "" : ` and full screen (${kbd(["F11"])})`}.</p>`
+      : `<p><b>Picture.</b> Use Display to change scaling, pixel shape, filters and effects${pad ? "" : ` or switch to full screen (${kbd(["F11"])})`}.</p>`,
+    state.companion ? `<p><b>Panels.</b> Choose where to show panels under Display &gt; Second screen. ${panels}</p>` : "",
     touchOffered()
-      ? "<p><b>Touch.</b> Controls &gt; Touch buttons shows or hides the on-screen pad and menu button. Auto keeps them hidden on Retroid Pocket Flip 2 and Duo; panels and name boxes still take taps.</p>"
+      ? "<p><b>Touch.</b> Controls &gt; Touch buttons sets the on-screen pad and menu button. Auto hides both on Retroid Pocket Flip 2 and Duo. You can still tap panels and name boxes.</p>"
       : "",
     inApp ? "" : `<p><b>Sound</b> starts with your first key press, button press or tap.</p>`,
   ].join("");
@@ -225,7 +227,7 @@ export function welcomePage(id: string, v: PageView): MenuPage {
   const opens = pad
     ? `${kbd(["Select", "Start"], " + ")} together open`
     : `${kbd(["Esc"])} (on a controller, ${kbd(["Select", "Start"], " + ")} together) opens`;
-  const body = `<p>The game's buttons:</p>${table}<p>${game.buttonsHelp ? `${game.buttonsHelp} ` : ""}${opens} the menu at any time: save states, display, sound, controls, and this page again under Advanced &gt; Help.${wideAvailable ? " Display &gt; View sets how much of the map you see." : ""}</p>`;
+  const body = `<p>Game buttons</p>${table}<p>${game.buttonsHelp ? `${game.buttonsHelp} ` : ""}${opens} the menu. Find this page again under Advanced &gt; Help &gt; The game's buttons.${wideAvailable ? " Adjust the view under Display &gt; View." : ""}</p>`;
   return {
     id,
     title: `${place.title ?? game.title}: buttons`,

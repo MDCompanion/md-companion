@@ -11,7 +11,7 @@ const JOINED: i32 = 0x9c8a;
 pub const FORCE: i32 = 0x9c92;
 pub const FOES: i32 = 0xc628;
 pub const RECORD: i32 = 40;
-const MEMBERS: i32 = 31;
+pub const MEMBERS: i32 = 31;
 /// Bit 7 of a combatant's number: a foe.
 pub const FOE: i32 = 0x80;
 

@@ -2,14 +2,16 @@
 //! Risky Woods (Electronic Arts, 1992): widescreen with the things that stand beside the console's picture, and a map of the
 //! whole stage.
 
+pub mod added;
 pub mod game;
 pub mod level;
+mod look;
 pub mod objects;
 pub mod pages;
 pub mod view;
 pub mod wideview;
 
-use shared::pages::{Follows, Pages, Squares};
+use shared::pages::{Follows, Pages, Row, Squares, THEME};
 use shared::Module;
 use widescreen::Wide;
 
@@ -26,7 +28,10 @@ pub static MODULE: Module = Module {
 };
 
 static PAGES: Pages = Pages {
-    rows: &[],
+    rows: &[Row {
+        hint: "The letters of the title menu appear once that menu or the options have shown. Choose Standard for the app's lettering.",
+        ..THEME
+    }],
     squares: Squares { left: false, top: false },
     open: |with| {
         let game = pages::Pages::new(with.screen.ratio, with.run);

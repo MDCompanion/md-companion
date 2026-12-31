@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Shadowrun (BlueSky, 1994). Addresses are those of the US release.
 
+pub mod added;
 pub mod areamap;
 pub mod display;
 pub mod game;
@@ -40,7 +41,7 @@ static PAGES: Pages = Pages {
     // The party's panel is at the right edge.
     squares: Squares { left: true, top: false },
     open: |with| {
-        let game = pages::Pages::new(&with.kept, with.screen.ratio);
+        let game = pages::Pages::new(&with.kept, with.screen.ratio).with_rom(with.rom);
         with.show(game)
     },
     earlier: None,

@@ -22,7 +22,7 @@ const STYLE = `
 /** The line under the map, in layout units. */
 const NOTE_MM = 7;
 export const MAP_NOTE = "Arrow: Ecco; white box: the screen";
-export const NO_MAP = "No map here: it shows while Ecco swims in a level.";
+export const NO_MAP = "Swim into a level to see the map.";
 
 /**
  * Device pixels per level pixel for a level of `width` by `height` pixels in a room of that many

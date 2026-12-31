@@ -4,13 +4,13 @@
 
 mod deck;
 mod goals;
-mod hidden;
 mod map;
 mod matrix;
 mod people;
 mod runs;
 mod shops;
 mod style;
+mod worn;
 
 use crate::areamap::{Art, DOTS};
 use crate::display::Display;
@@ -18,12 +18,11 @@ use crate::guide::{Counter, Screen};
 use crate::offer::Offer;
 use crate::party::Picture;
 use crate::views::{Action, Reader, Views, HOUSE, RENT};
-use hidden::Hidden;
 use mdpages::console::colour;
 use mdpages::explored::Cells;
 use mdpages::map::MapView;
 use mdpages::ui::{Gesture, Land, Look, Page, Unseen};
-use mdpages::{Act, Console, Entry, Game, Kept, Room, Shelf, Style, Wanted};
+use mdpages::{Act, Console, Entry, Game, Kept, Now, Room, Shelf, Style, Wanted};
 use shared::follow::Follow;
 use shared::goals::Group;
 use shared::watched::Watched;
@@ -33,6 +32,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::sync::Arc;
 use widescreen::Machine;
+use worn::Worn;
 
 /// What can be pressed.
 #[derive(Clone, Debug, PartialEq)]
@@ -108,7 +108,7 @@ pub struct Pages {
     watched: Watched<Reader>,
     /// The views as they were when they last changed.
     last: Option<Views>,
-    hidden: Hidden,
+    worn: Worn,
     frame: u64,
     /// The time of the last page written, in seconds.
     now: Cell<f64>,
@@ -170,12 +170,18 @@ impl Sight<'_> {
 }
 
 impl Pages {
+    /// The game's look from its cartridge, so that already the first words wear it.
+    pub fn with_rom(mut self, rom: &[u8]) -> Pages {
+        self.worn = Worn::from_rom(rom);
+        self
+    }
+
     /// `ratio` is that of the screen.
     pub fn new(kept: &Kept, ratio: f32) -> Pages {
         Pages {
             watched: Watched::new(Reader::default()),
             last: None,
-            hidden: Hidden::default(),
+            worn: Worn::default(),
             frame: 0,
             now: Cell::new(0.0),
             differs: true,
@@ -302,10 +308,10 @@ impl Game for Pages {
         self.watched.seen()?.map.seen.as_ref()
     }
 
-    fn after_frame(&mut self, c: &Console, kept: &mut Kept) {
+    fn after_frame(&mut self, c: &Console, _kept: &mut Kept) {
         let jumped = c.frame != self.frame + 1;
         self.frame = c.frame;
-        self.hidden.after_frame(c, jumped, kept.get("look").is_some());
+        self.worn.after_frame(c, jumped);
         if c.frame % 4 == 3 {
             View::after_frame(&mut self.watched.view, &Machine { rom: c.rom, ram: c.ram, vdp: c.vdp });
         }
@@ -320,7 +326,21 @@ impl Game for Pages {
     }
 
     fn look(&self) -> Option<&Look> {
-        self.hidden.look()
+        self.worn.look()
+    }
+
+    fn added_now(&self, key: &str) -> Now {
+        let chosen = |words: &str| Now::Chosen(words.into());
+        let on = |on: bool| chosen(if on { "On" } else { "Off" });
+        match key {
+            "track" => on(self.track),
+            "goals-switch" => on(self.goals_on),
+            // Only with something at the counter is there a comparison to turn from.
+            "all-stock" if self.counter.is_some() && self.offer.is_some() => {
+                chosen(if self.choice.all { "All stock" } else { "Comparison" })
+            }
+            _ => Now::Unknown,
+        }
     }
 
     fn entries(&self) -> Vec<Entry> {
@@ -463,14 +483,6 @@ impl Game for Pages {
 
     fn moving(&self, now: f64) -> bool {
         self.view.moving(now)
-    }
-
-    fn wants_copy(&self) -> bool {
-        self.hidden.wants_copy()
-    }
-
-    fn take_copy(&mut self, rom: &[u8], state: &[u8]) {
-        self.hidden.begin(rom, state);
     }
 }
 

@@ -7,6 +7,8 @@ use super::Ask;
 use crate::art::Art;
 use crate::model::Map;
 use crate::ram::BLOCK_PIXELS;
+use crate::scene::rules_fit;
+use crate::unread;
 use mdpages::map::{Follow, Map as Shown, Open};
 use mdpages::ui::{when, Colour, Pen};
 use mdpages::Act;
@@ -51,7 +53,7 @@ fn list(p: &mut P, s: &Sight, shown: i32) {
 pub fn map<'a>(p: &mut P<'a>, s: Sight<'a>) {
     let pages = s.pages;
     let Some((n, m)) = pages.place.shown.and_then(|n| Some((n, s.model().maps.get(&n)?))) else {
-        return p.say("p", &[], "The map fills in as you walk.");
+        return p.say("p", &[], unread::map(rules_fit(s.rom())));
     };
     if pages.place.listing {
         return list(p, &s, n);

@@ -82,7 +82,7 @@ function panel(
   title: string,
   of: (v: SpeedballViews) => unknown,
   fill: (b: HTMLElement, v: SpeedballViews, redraw: () => void) => HTMLElement[],
-  empty = "Start a league or a cup to see this.",
+  empty = "Start a league or cup.",
 ): PagePanel<SpeedballViews> {
   const self: PagePanel<SpeedballViews> = {
     id,
@@ -96,9 +96,7 @@ function panel(
         if (tools) tools.redraw();
         else self.draw(root, views, size);
       };
-      b.replaceChildren(
-        ...(shown ? fill(b, views, redraw) : [el("p", "", views.known ? empty : "These pages know the US cartridge only.")]),
-      );
+      b.replaceChildren(...(shown ? fill(b, views, redraw) : [el("p", "", views.known ? empty : "These panels need the US version.")]));
     },
   };
   return self;
@@ -177,7 +175,7 @@ const nextPanel = panel(
       table(["The nine on the pitch", "You", "They"], rows, ["", "me", "them"]),
     ];
   },
-  "Your next match shows here once the fixture is up.",
+  "Waiting for the next fixture.",
 );
 
 const MATCHES = 14;
@@ -206,7 +204,7 @@ const seasonPanel = panel(
       ),
     ];
   },
-  "The table shows here in a league season.",
+  "Start a league season to see the table.",
 );
 
 const figuresPanel = panel(
@@ -350,7 +348,7 @@ const matchPanel: PagePanel<SpeedballViews> = {
     const m = views.known ? views.match : null;
     if (drewAlready(b, m ? [m, views.pitch, art.key, views.money] : [views.known], size)) return;
     if (!m) {
-      b.replaceChildren(el("p", "", views.known ? "The pitch shows here while you play." : "These pages know the US cartridge only."));
+      b.replaceChildren(el("p", "", views.known ? "Start a match to see the pitch." : "These panels need the US version."));
       return;
     }
     let canvas = b.querySelector<HTMLCanvasElement>("canvas");

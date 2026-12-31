@@ -38,7 +38,13 @@ pub const STYLE: &str = "
 pub const LOOK: &str = "
 .look .ps3 .big { font-size: var(--gs-head); }
 .look .ps3 button { background: var(--gs-back); color: var(--gs-text); border-color: transparent; border-radius: 0; frame: var(--gs-button-fw); }
-.look .ps3 button.on { color: #8be9a0; }
+.look .ps3 button.on { background: var(--gs-text); color: var(--gs-back); frame: 0px; }
+.look .ps3 .lit { background: transparent; border-bottom: 2px solid var(--gs-text); }
+.look .ps3-family .hero { border-color: var(--gs-light); }
+.look .ps3-family .hero.lit { background: var(--gs-text); color: var(--gs-back); }
+.look .ps3-fight .kind { border-color: var(--gs-light); }
+.look .ps3 .bar { height: calc(var(--mm) * 5.4 + 4px); background: var(--gs-back); border: 2px solid var(--gs-light); }
+.look .ps3 .bar em { color: var(--gs-text); }
 ";
 
 /// Units across that a page needs to be laid out in full; else it is a column beside the game.

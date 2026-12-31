@@ -10,19 +10,19 @@ use shared::chunked::{blank, is_set_for_an_act, move_sonic_display, Level};
 use shared::Bytes;
 use widescreen::{Machine, Round};
 
-const GAME_MODE: i32 = 0xf600;
+pub const GAME_MODE: i32 = 0xf600;
 const ACT: i32 = 0x0c;
 pub const CAMERA: [i32; 2] = [0xf700, 0xf704];
 /// The lowest y of the camera now.
 const LOWEST: i32 = 0xf72e;
 pub const LAYOUT: i32 = 0xa400;
-const BLOCKS: i32 = 0xb000;
+pub const BLOCKS: i32 = 0xb000;
 pub const ZONE: i32 = 0xfe10;
 pub const RINGS: i32 = 0xfe20;
 /// The giant ring is kept as an object but shown only to a player with 50 rings.
 const GIANT_RING: i32 = 0x4b;
 
-const OBJECTS: Objects = Objects {
+pub const OBJECTS: Objects = Objects {
     first: 0xd000,
     count: 128,
     size: 0x40,

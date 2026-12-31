@@ -134,7 +134,7 @@ pub fn item_name(rom: &[u8], id: i32) -> String {
 }
 
 /// The cartridge has the tables where this file reads them.
-fn reads(rom: &[u8]) -> bool {
+pub fn reads(rom: &[u8]) -> bool {
     rom.len() == 0xc0000 && rom.address(0xf962) == ITEMS && rom.address(0x105c8) == STOCK && rom.address(0xad7e) == FOOTWEAR
 }
 
@@ -167,15 +167,15 @@ fn adds(rom: &[u8], worn: [i32; 5]) -> [i32; 3] {
 /// The figures as the game would draw them with `id` in the slots `to`.
 fn way(rom: &[u8], ram: &[u8], at: i32, worn: [i32; 5], id: i32, to: &[usize]) -> Way {
     let mut next = worn;
-    let mut gone: Vec<usize> = Vec::new();
+    let mut replaces = Vec::new();
     for &slot in to {
-        let both = matches!(slot, 1 | 2) && rom.u8(ITEMS + next[slot] * 16 + KIND) & 7 == TWO_HANDED;
-        // A two-handed weapon leaves both hands.
-        let leaves: &[usize] = if both { &[1, 2] } else if next[slot] != 0 { &[slot] } else { &[] };
-        for &slot in leaves {
-            next[slot] = 0;
-            if !gone.contains(&slot) {
-                gone.push(slot);
+        let old = next[slot];
+        if old != 0 {
+            replaces.push(item_name(rom, old));
+            // One two-handed weapon leaves both hands, even when replacing just one hand.
+            if matches!(slot, 1 | 2) && rom.u8(ITEMS + old * 16 + KIND) & 7 == TWO_HANDED {
+                next[1] = 0;
+                next[2] = 0;
             }
         }
         next[slot] = id;
@@ -188,7 +188,7 @@ fn way(rom: &[u8], ram: &[u8], at: i32, worn: [i32; 5], id: i32, to: &[usize]) -
     };
     Way {
         slot: if to.len() == 2 { "Both hands" } else { WORN_SLOTS[to[0]] },
-        replaces: if gone.is_empty() { vec!["Empty".into()] } else { gone.iter().map(|&slot| item_name(rom, worn[slot])).collect() },
+        replaces: if replaces.is_empty() { vec!["Empty".into()] } else { replaces },
         changes: (0..3).map(change).collect(),
     }
 }

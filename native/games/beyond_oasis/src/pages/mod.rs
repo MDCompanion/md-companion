@@ -10,7 +10,7 @@ mod sheets;
 use crate::guide::Guide;
 use crate::view::{Reader, Views};
 use mdpages::ui::{Gesture, Look, Page};
-use mdpages::{Act, Console, Entry, Game, Kept, Kind, Room, Style, Wanted};
+use mdpages::{Act, Console, Entry, Game, Kept, Kind, Now, Room, Style, Wanted};
 use shared::opened::Opened;
 use shared::pages::button_names;
 use shared::serde_json;
@@ -81,6 +81,11 @@ struct Sight<'a> {
 }
 
 impl Pages {
+    /// Read once on opening, or on the first frame for callers without a cartridge at construction.
+    pub(crate) fn read_look(&mut self, rom: &[u8]) {
+        self.look.get_or_insert_with(|| crate::look::read(rom));
+    }
+
     pub fn new(kept: &Kept) -> Pages {
         let visited = kept.get(VISITED).unwrap_or("").split(' ').filter_map(|room| room.parse().ok()).collect();
         Pages {
@@ -184,9 +189,7 @@ impl Game for Pages {
     const FIRST: &'static str = "area";
 
     fn after_frame(&mut self, c: &Console, kept: &mut Kept) {
-        if self.look.is_none() {
-            self.look = Some(crate::look::read(c.rom));
-        }
+        self.read_look(c.rom);
         let before = self.watched.view.visited.len();
         if self.watched.after_frame(c) {
             self.changed.set(true);
@@ -199,6 +202,26 @@ impl Game for Pages {
 
     fn look(&self) -> Option<&Look> {
         self.look.as_ref()?.as_ref()
+    }
+
+    fn added_now(&self, key: &str) -> Now {
+        let reader = &self.watched.view;
+        let chosen = |on: bool| Now::Chosen(if on { "On" } else { "Off" }.into());
+        match key {
+            "recovery" | "cannot-use" | "dytto" | "weapon-compare" | "forward" if !reader.knows_menus() => Now::Absent,
+            "panel-area" | "panel-foes" | "panel-weapons" | "panel-gems" | "signs" | "way" | "whole-map" | "how" | "where" | "lying"
+            | "moves" | "hearts" | "guardian" | "low-health" | "rooms-kept"
+                if !reader.knows_rooms() =>
+            {
+                Now::Absent
+            }
+            "signs" => chosen(reader.guide.signs),
+            "way" => chosen(reader.guide.way),
+            "how" => chosen(reader.guide.boss),
+            "where" => chosen(reader.guide.gems),
+            "whole-map" => chosen(!self.is_near.get()),
+            _ => Now::Unknown,
+        }
     }
 
     fn entries(&self) -> Vec<Entry> {
@@ -223,12 +246,13 @@ impl Game for Pages {
         match (id, &**views) {
             ("map", _) => area::room(p, s),
             ("area", Views { area: Some(v), .. }) => area::area(p, s, v),
-            ("area", Views { on: true, .. }) => written(p, s, None, |w, _| w.say("This room is on no map.")),
+            // A cartridge copy without maps falls through to the line that says which copies are known.
+            ("area", Views { on: true, .. }) if self.watched.view.knows_rooms() => written(p, s, None, |w, _| w.say("This room is on no map.")),
             ("status", Views { status: Some(v), .. }) => cards::status(p, v),
             ("status", _) => p.el("div", &["oasis"], |p| p.say("div", &[], "Not in play: the card fills once Ali walks.")),
             ("items", Views { inventory: Some(v), .. }) => cards::inventory(p, s, v),
             ("items", Views { status: Some(v), .. }) => cards::items(p, v),
-            ("spirits", Views { status: Some(v), .. }) => cards::spirits(p, v),
+            ("spirits", Views { status: Some(v), .. }) => cards::spirits(p, v, &self.buttons),
             ("items" | "spirits", _) => p.el("div", &["oasis"], |p| p.say("div", &[], "Not in play.")),
             ("foes", Views { foes: Some(v), .. }) => {
                 let button = v.how.map(|_| (Ask::Boss, guide.boss, "Show how", "Hide how"));

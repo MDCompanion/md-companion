@@ -656,7 +656,11 @@ pub fn spells_view(ram: &[u8], cart: &Cart) -> Option<Vec<CasterView>> {
                     mp: cost,
                     learnt,
                     casts: learnt.then_some(mp / cost),
-                    when: when.filter(|_| !learnt).map_or(String::new(), |when| format!("Level {}", if l == 1 { when } else { about(when) })),
+                    when: match when {
+                        Some(at) if !learnt && l == 1 => format!("Level {at}"),
+                        Some(at) if !learnt => format!("Est Lv{}", about(at)),
+                        _ => String::new(),
+                    },
                 });
             }
         }

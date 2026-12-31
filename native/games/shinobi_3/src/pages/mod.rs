@@ -10,7 +10,7 @@ use crate::status::{Reader, Seen};
 use mdpages::artmap::{Builder, Facts, Pace};
 use mdpages::map::MapView;
 use mdpages::ui::{Gesture, Look, Page};
-use mdpages::{gamestyle, Act, Console, Entry, Game, Kept, Room, Style};
+use mdpages::{gamestyle, Act, Console, Entry, Game, Kept, Now, Room, Style};
 use shared::watched::Watched;
 
 /// What can be pressed.
@@ -77,6 +77,8 @@ pub struct Pages {
     view: MapView,
     theme: Theme,
     show: bool,
+    /// The cartridge has the code the map, the crates and the doors are read by.
+    known: bool,
 }
 
 type P<'a> = Page<'a, Act<Ask>>;
@@ -90,11 +92,15 @@ impl Pages {
             view: MapView::new(ratio),
             theme: Theme { look: kept.get(LOOK).and_then(Look::read), ..Theme::default() },
             show: kept.is_on(SHOWN, false),
+            known: false,
         }
     }
 
-    fn seen_now(&self) -> Option<&Seen> {
-        self.watched.seen()
+    /// A saved strip already includes the frame. On a first visit only the letters and colours are ready.
+    pub fn with_rom(mut self, rom: &[u8]) -> Self {
+        self.theme.look = self.theme.look.or_else(|| style::from_rom(rom));
+        self.known = level::same_code(rom);
+        self
     }
 }
 
@@ -123,13 +129,23 @@ impl Game for Pages {
         self.theme.look.as_ref()
     }
 
+    fn added_now(&self, key: &str) -> Now {
+        match key {
+            "crates" | "way-out" | "map-return" if !self.known => Now::Absent,
+            "crates" => Now::Chosen(if self.show { "On" } else { "Off" }.into()),
+            _ => Now::Unknown,
+        }
+    }
+
     fn entries(&self) -> Vec<Entry> {
         let all = [("status", "Status"), ("trail", "Trail"), ("weapons", "Weapons"), ("moves", "Moves")];
         all.map(|(id, title)| Entry::new(id, title)).into()
     }
 
     fn page<'a>(&'a self, id: &str, room: Room<'a>, p: &mut P<'a>) {
-        let Some(seen) = self.seen_now() else { return };
+        // Show the usual waiting text even before the first reading of the console.
+        static WAITING: Seen = Seen { arms: None, camera: None, ground: None, stats: None, trail: Vec::new() };
+        let seen = self.watched.seen().unwrap_or(&WAITING);
         match id {
             "status" => draw::status(p, seen.stats),
             "weapons" => draw::weapons(p, seen.arms),

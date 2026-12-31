@@ -57,9 +57,13 @@ impl Actors {
         Some(Actors { twin: Twin::new(widened(rom)?), drawn: Vec::new(), at: [0; 2] })
     }
 
+    pub fn discard(&mut self) {
+        self.drawn.clear();
+    }
+
     /// The game is about to run its pass.
     pub fn draw(&mut self, live: &M68k, ram: &[u8; 0x10000]) {
-        self.drawn.clear();
+        self.discard();
         self.at = place(&ram[..]);
         let stack = live.r[15] as usize & 0xffff;
         if stack > 0xfffc {
@@ -89,7 +93,7 @@ impl Actors {
     /// Those that lie outside the console's picture, wholly or in part; none is given twice.
     pub fn take(&mut self, ram: &[u8]) -> impl Iterator<Item = Sprite> + '_ {
         if self.at != place(ram) {
-            self.drawn.clear();
+            self.discard();
         }
         self.drawn.drain(..).filter(|s| s.x < 0 || s.x + s.width() > 320)
     }

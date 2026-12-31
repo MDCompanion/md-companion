@@ -21,8 +21,8 @@ const ACROSS = 1024;
 /** What the page says: a line, the hand to play in large letters, and a line or two under it. */
 export function words({ match, tell }: Pick<Views, "match" | "tell">): { before: string; hand: string; after: string[] } {
   if (match?.shown && match.other) return { before: "They show", hand: match.other, after: [cap(BEATS[match.other]) + " beats it."] };
-  if (!tell) return { before: "Rock, paper, scissors", hand: "", after: ["This page can tell you the winning hand while you choose."] };
-  if (!match?.other) return { before: "Rock, paper, scissors", hand: "", after: ["The winning hand shows here when the music starts."] };
+  if (!tell) return { before: "Rock, paper, scissors", hand: "", after: ["Winning hand hidden while you choose."] };
+  if (!match?.other) return { before: "Rock, paper, scissors", hand: "", after: ["Winning hand appears when the music starts."] };
   const after = ["They will show " + match.other + "."];
   if (match.house) after.push("Let the music end by itself. The jump button ends it early and can change their hand.");
   return { before: "Choose", hand: BEATS[match.other], after };
@@ -88,7 +88,7 @@ const map: PagePanel<Views> = {
       root.replaceChildren(box);
     }
     if (!at || !art) {
-      box.replaceChildren(el("div", "wait", at ? "Drawing the stage…" : "The map of the stage shows here while you play."));
+      box.replaceChildren(el("div", "wait", at ? "Drawing the stage…" : "Enter a stage."));
       return;
     }
     const s: Shown = states.get(root) ?? { key: "", loading: "", picture: null, map: null, width: 0 };

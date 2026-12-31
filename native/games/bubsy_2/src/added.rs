@@ -1,0 +1,143 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! The level map, gift shop and extras for the checked cartridge.
+
+use shared::added::{Added, Needs, Reviewed};
+
+pub static ADDED: Reviewed = Reviewed {
+    all: true,
+    list: &[
+        Added {
+            key: "panel-map",
+            label: "Map",
+            what: "Find Bubsy by the red ring on a map of the whole area in the game's own art. Long maps fold into rows or columns.",
+            when: "Hall or level",
+            needs: Needs::VerifiedPanel("map"),
+        },
+        Added {
+            key: "map-follow",
+            label: "Follow Bubsy",
+            what: "Pan and zoom to look around. After four seconds the map follows Bubsy again.",
+            when: "On the map",
+            needs: Needs::Verified,
+        },
+        Added {
+            key: "hall",
+            label: "Hall doors",
+            what: "Match the numbers to level names, see completed doors in green and check when the guardian's door opens.",
+            when: "Hall map",
+            needs: Needs::Verified,
+        },
+        Added {
+            key: "marbles",
+            label: "Marbles left",
+            what: "Yellow dots show where the remaining marbles are. The count appears beside the level name.",
+            when: "Level map",
+            needs: Needs::Verified,
+        },
+        Added {
+            key: "flags",
+            label: "Restart flags",
+            what: "White flags mark restart points and turn green once you reach them.",
+            when: "Level map",
+            needs: Needs::Verified,
+        },
+        Added {
+            key: "ways",
+            label: "Show ways",
+            what: "Show or hide extra markers on maps that have them. The map remembers your choice.",
+            when: "Level map",
+            needs: Needs::Verified,
+        },
+        Added {
+            key: "arrows",
+            label: "Doors and tubes",
+            what: "Blue arrows point from entrances to their destinations. The key distinguishes flying in from stopping at a door.",
+            when: "Show ways on",
+            needs: Needs::Verified,
+        },
+        Added {
+            key: "exit",
+            label: "Level exit",
+            what: "A green E marks the end of the level where one is listed.",
+            when: "Show ways on",
+            needs: Needs::Verified,
+        },
+        Added {
+            key: "games",
+            label: "Small games",
+            what: "A purple G marks an entrance to a small game on the level map.",
+            when: "Show ways on",
+            needs: Needs::Verified,
+        },
+        Added {
+            key: "lives",
+            label: "Lives and continues",
+            what: "Pink plus signs mark extra lives and continues on the level map.",
+            when: "Show ways on",
+            needs: Needs::Verified,
+        },
+        Added {
+            key: "panel-shop",
+            label: "Gift shop",
+            what: "See what each gift does, its price in cards and how many you have. The highlight follows the shop hand.",
+            when: "Shop hand on an item",
+            needs: Needs::VerifiedPanel("shop"),
+        },
+        Added {
+            key: "balance",
+            label: "Card balance",
+            what: "Compare every listed price with your cards to see how many would be left, how many you lack or whether you're full.",
+            when: "Gift shop",
+            needs: Needs::Verified,
+        },
+        Added {
+            key: "quantity",
+            label: "Gift quantities",
+            what: "If you can buy the gift, see how many you'd have after one purchase and how many you can buy if it's more than one.",
+            when: "Selected gift",
+            needs: Needs::Verified,
+        },
+        Added {
+            key: "wide",
+            label: "More of the level",
+            what: "See beyond the screen in the hall, five worlds, pipes and dive. The view shifts near level edges. Guardians and the pond keep the original view.",
+            when: "Widescreen",
+            needs: Needs::Verified,
+        },
+        Added {
+            key: "waiting",
+            label: "Waiting enemies and items",
+            what: "See moving objects beyond the original view and preview enemies and marbles at rest. Some enemies turn as they wake.",
+            when: "Widescreen",
+            needs: Needs::Verified,
+        },
+        Added {
+            key: "item",
+            label: "Next item",
+            what: "A single button cycles to the next item using the game's own button combination.",
+            when: "Worlds and guardians",
+            needs: Needs::Verified,
+        },
+        Added {
+            key: "look",
+            label: "Look up and down",
+            what: "While Bubsy stands still on foot, the right stick lets him look around and avoids pressing up at doors and switches.",
+            when: "Worlds and guardians",
+            needs: Needs::Verified,
+        },
+        Added {
+            key: "aim",
+            label: "Aim the ballzooka",
+            what: "When standing still with the ballzooka selected and shots left, use the right stick to turn and fire left or right.",
+            when: "Worlds and guardians",
+            needs: Needs::Verified,
+        },
+        Added {
+            key: "plane",
+            label: "Plane weapons",
+            what: "Use the right stick to fire ahead or drop a pie below the plane.",
+            when: "In the plane",
+            needs: Needs::Verified,
+        },
+    ],
+};

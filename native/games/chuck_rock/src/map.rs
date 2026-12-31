@@ -23,6 +23,16 @@ const SLOWER: i32 = 0x05fc;
 /// A stage is 36 blocks high; the camera's lowest place shows the last of them.
 pub const STAGE_HEIGHT: i32 = 0x160 + 224;
 
+/// The rows drawn on the stage map, without the scrolling border.
+pub(crate) fn ground_rows(ram: &[u8], width: usize) -> impl Iterator<Item = &[u8]> {
+    let stride = GROUND_ACROSS as usize * 2;
+    let start = GROUND as usize + EDGE as usize * (stride + 2);
+    (0..STAGE_HEIGHT as usize / 16).map(move |row| {
+        let pos = start + row * stride;
+        &ram[pos..pos + width / 16 * 2]
+    })
+}
+
 pub const CAMERA_X: i32 = 0x0600;
 pub const CAMERA_Y: i32 = 0x05fe;
 pub const FAR_X: i32 = 0x05f8;

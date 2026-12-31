@@ -119,7 +119,7 @@ export const pagePanels: PagePanels<View> = {
         const image = s && id === "map" ? picture(v, tools) : null;
         if (drewAlready(box, [s, v.key, !!image], size)) return;
         if (!s) {
-          box.textContent = "Waiting for one-player action";
+          box.textContent = "Start a one-player game";
           return;
         }
         box.replaceChildren(el("h2", "", "Act " + s.act + "   ·   " + s.time + "   ·   " + goal(s)));

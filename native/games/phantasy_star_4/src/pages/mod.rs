@@ -3,19 +3,20 @@
 //! the map. `read` reads what they show from memory, `draw` draws them.
 
 pub mod draw;
+mod font;
 pub mod read;
 pub mod tables;
 
 use draw::look::Sight;
 use mdpages::artmap::Builder;
 use mdpages::explored::Cells;
-use mdpages::gamestyle::{StyleFacts, StyleWatch};
+use mdpages::gamestyle::StyleWatch;
 use mdpages::map::MapView;
 use mdpages::ui::{Colour, Gesture, Land, Look, Page, Unseen};
-use mdpages::{Act, Bytes, Console, Entry, Game, Kept, Kind, Room, Shelf, Style, Wanted};
+use mdpages::{Act, Bytes, Console, Entry, Game, Kept, Kind, Now, Room, Shelf, Style, Wanted};
 use read::land::{self, PACE};
 use read::sheets::Group;
-use read::{rom, Help, Reader, Scene, Views};
+use read::{rom, CombosBy, Help, Reader, Scene, Views};
 use shared::seenland;
 use shared::serde_json::{self, Value};
 use std::collections::HashMap;
@@ -75,25 +76,14 @@ const BLINK: u64 = 18;
 const MAP_STYLE: &str = "map-style";
 const TRACK: &str = "snap-to-party";
 
-const FACTS: StyleFacts = StyleFacts::new(0x680, 85, |code| {
-    Some(match code {
-        37..=46 => (b'0' + code as u8 - 37) as char,
-        27..=36 => return None,
-        50 => '!',
-        51 => '?',
-        52 => ':',
-        85 => ',',
-        _ => rom::letter(code as u8),
-    })
-    .filter(|c| *c != ' ')
-});
-
 pub struct Pages {
     pub(crate) art: Builder<land::Land>,
     pub(crate) view: MapView,
     look: StyleWatch,
     reader: Reader,
     views: Option<Views>,
+    /// Whether a shop's list can be read with the cartridge; told at each look at the memory.
+    shop_fits: bool,
     frame: u64,
     pub(crate) help: Help,
     pub(crate) style: MapStyle,
@@ -112,6 +102,8 @@ pub struct Pages {
     known: HashMap<(String, &'static str), u64>,
     fighting: bool,
     found: Option<Found>,
+    /// A state was loaded and no frame has been read since: the views are of another moment than the console.
+    loaded: bool,
     faces: HashMap<i32, Vec<u8>>,
     colours: Option<[Colour; 16]>,
     /// Something the pages show has changed since the last call of `changed`.
@@ -119,6 +111,16 @@ pub struct Pages {
     /// The look, and the map in the game's own tiles, at the last call of `changed`.
     worn: Option<Look>,
     laid: Option<Arc<Land>>,
+}
+
+fn combinations(by: Option<CombosBy>) -> &'static str {
+    if by.is_some() { "On" } else { "Off" }
+}
+
+/// The choice "combinations" of `added_now` in a battle before the player chose anything, there or in the settings.
+pub fn combinations_at_first() -> &'static str {
+    let first = Pages::new(&Kept::default(), 1.0, 0);
+    combinations(CombosBy::of(first.help.abilities, first.combos))
 }
 
 /// Takes over what earlier versions kept: the choices on the map, the open fields with their entrances, and the
@@ -153,6 +155,7 @@ impl Pages {
             look: StyleWatch::default(),
             reader,
             views: None,
+            shop_fits: false,
             frame: 0,
             help: Help::of(kept),
             style: MapStyle::Art,
@@ -168,6 +171,7 @@ impl Pages {
             known: HashMap::new(),
             fighting: false,
             found: None,
+            loaded: false,
             faces: HashMap::new(),
             colours: None,
             changed: true,
@@ -176,6 +180,14 @@ impl Pages {
         };
         pages.settings(kept);
         pages
+    }
+
+    /// The game's look from its cartridge, so that already the first words wear it.
+    pub fn with_rom(mut self, rom: &[u8]) -> Pages {
+        if let Some(look) = font::from_rom(rom) {
+            self.look.start_with(look);
+        }
+        self
     }
 
     fn settings(&mut self, kept: &Kept) {
@@ -206,6 +218,21 @@ impl Pages {
 
     fn blinking(&self) -> bool {
         self.known.values().any(|&since| since > 0 && self.frame < since + NEW + EVERY)
+    }
+
+    fn forget_battle(&mut self) {
+        self.fighting = false;
+        self.combos = false;
+        // The last view can still be drawn until the next page refresh.
+        let Some(more) = self.views.as_mut().and_then(|v| v.more.as_mut()) else { return };
+        if more.combos_by == Some(CombosBy::Tap) {
+            more.combos_by = None;
+            more.combos.clear();
+            if let Some(battle) = &mut more.battle {
+                battle.combos.clear();
+            }
+        }
+        self.changed |= more.battle.is_some();
     }
 
     fn watch_facts(&mut self) {
@@ -242,13 +269,36 @@ impl Pages {
         let unseen = Unseen::new(width, digits.iter().map(|&d| d != b'0'));
         self.unseen = unseen.map(|unseen| (area.cells.0.clone(), Arc::new(unseen)));
     }
+
+    /// Makes the views from the console as it is, with the choices as they are. Counts no frame.
+    fn read_views(&mut self, c: &Console, kept: &mut Kept) {
+        self.settings(kept);
+        let picture = self.art.picture().and_then(|p| {
+            let map = p.key.split(':').nth(1)?.parse().ok()?;
+            Some((map, [p.land.width() as i32, p.land.height() as i32]))
+        });
+        let views = self.reader.views(c, kept, self.combos, rewards(c.rom), picture);
+        self.combos = views.more.as_ref().is_some_and(|m| m.combos_by == Some(CombosBy::Tap));
+        if let Some(more) = &views.more {
+            for m in &more.party {
+                self.faces.entry(m.id).or_insert_with(|| rom::portrait(c.rom, m.id).unwrap_or_default());
+            }
+            self.colours.get_or_insert_with(|| rom::window_colours(c.rom));
+        }
+        self.changed |= self.views.as_ref() != Some(&views);
+        self.views = Some(views);
+        self.shop_fits = read::gear::shop_fits(c.rom);
+        self.watch_facts();
+        self.changed |= self.blinking();
+        self.lay_out();
+    }
 }
 
 impl Game for Pages {
     type Ask = Ask;
 
     const STYLE: Style = Style {
-        sheets: &[shared::starpages::look::STYLE, draw::look::STYLE, draw::map::STYLE, draw::party::STYLE, draw::bag::STYLE, draw::battle::STYLE, draw::shop::STYLE],
+        sheets: &[shared::starpages::look::STYLE, draw::look::STYLE, draw::map::STYLE, draw::party::STYLE, draw::bag::STYLE, draw::battle::STYLE, draw::shop::STYLE, draw::japanese::STYLE],
         letters: [4.5, 5.0],
         look: &[draw::look::LOOK, draw::map::LOOK],
     };
@@ -261,39 +311,73 @@ impl Game for Pages {
             self.art.reset();
             // They hold frame numbers of the time before.
             self.known.clear();
-            self.fighting = false;
+            self.forget_battle();
         }
         self.frame = c.frame;
         self.art.after_frame(c);
-        self.look.after_frame(&FACTS, c);
+        self.look.after_frame(&font::FACTS, c);
         self.reader.after_frame(c, kept);
         if c.frame % EVERY != EVERY - 1 {
             return;
         }
-        self.settings(kept);
-        let picture = self.art.picture().and_then(|p| {
-            let map = p.key.split(':').nth(1)?.parse().ok()?;
-            Some((map, [p.land.width() as i32, p.land.height() as i32]))
-        });
-        let views = self.reader.views(c, kept, self.combos, rewards(c.rom), picture);
-        if views.scene != Scene::Battle {
-            self.combos = false;
+        self.loaded = false;
+        self.read_views(c, kept);
+    }
+
+    fn choices_changed(&mut self, c: &Console, kept: &mut Kept) -> bool {
+        // Before the first views there is nothing to make anew.
+        if self.views.is_none() || self.loaded {
+            return false;
         }
-        if let Some(more) = &views.more {
-            for m in &more.party {
-                self.faces.entry(m.id).or_insert_with(|| rom::portrait(c.rom, m.id).unwrap_or_default());
-            }
-            self.colours.get_or_insert_with(|| rom::window_colours(c.rom));
-        }
-        self.changed |= self.views.as_ref() != Some(&views);
-        self.views = Some(views);
-        self.watch_facts();
-        self.changed |= self.blinking();
-        self.lay_out();
+        self.read_views(c, kept);
+        true
     }
 
     fn look(&self) -> Option<&Look> {
         self.look.look()
+    }
+
+    fn added_now(&self, key: &str) -> Now {
+        let Some(views) = &self.views else { return Now::Absent };
+        // The map menu works without the cartridge tables used by the other pages.
+        let chosen = |value: &str| Now::Chosen(value.into());
+        match key {
+            "map-style" => return chosen(if self.style == MapStyle::Simple { "Simple" } else { "Game art" }),
+            "map-unexplored" => return chosen(if self.help.hidden { "Hidden" } else { "Shown" }),
+            "map-track" => return chosen(if self.track { "On" } else { "Off" }),
+            "map-centre" => return Now::Unknown,
+            "japanese-party" | "japanese-foes" => return if views.japanese.is_some() { Now::Unknown } else { Now::Absent },
+            _ => {}
+        }
+        let Some(more) = &views.more else { return Now::Absent };
+        let choice = match key {
+            "shop-price" | "shop-gear" | "shop-items" if !self.shop_fits => return Now::Absent,
+            "map-heading" if views.scene == Scene::Walking => {
+                if views.goal.is_some() && draw::quests::any(views) { "Quests" } else if self.whole { "Expanded" } else { "Compact" }
+            }
+            "party-sheet" if !more.sheets.is_empty() => {
+                let member = more.sheets.iter().find(|m| m.id == self.picked).unwrap_or(&more.sheets[0]);
+                let tab = match self.tab {
+                    Tab::Status => "Stats",
+                    Tab::Arts if member.techs.is_empty() && !member.skills.is_empty() => "Skills",
+                    Tab::Arts => "Techniques",
+                };
+                return Now::Chosen(format!("{} · {tab}", draw::look::name_of(more, member.id)));
+            }
+            "bag" if more.bag.size > 0 => match self.group {
+                Group::Use => "Use",
+                Group::Gear => "Gear",
+                Group::Key => "Story",
+            },
+            "combinations" if self.fighting && self.found().is_none()
+                && more.battle.as_ref().is_some_and(|b| b.choice.is_none() && !b.fighting) => match more.combos_by {
+                Some(CombosBy::Setting) => return Now::Unknown,
+                by if self.combos == by.is_some() => combinations(by),
+                _ => return Now::Unknown,
+            },
+            _ => return Now::Unknown,
+        };
+        chosen(choice)
     }
 
     fn entries(&self) -> Vec<Entry> {
@@ -315,7 +399,10 @@ impl Game for Pages {
             all.push(Entry::new("battle", "Battle").label(Some("Combos".into())).kind(Kind::Reference));
         }
         all.push(Entry::new("party", "Party"));
-        all.push(Entry::new("bag", "Items").kind(Kind::Detail));
+        // A Japanese copy's bag is not read.
+        if !is(|v| v.japanese.is_some()) {
+            all.push(Entry::new("bag", "Items").kind(Kind::Detail));
+        }
         if is(draw::quests::any) {
             all.push(Entry::new("quests", "Quests").kind(Kind::Reference));
         }
@@ -335,7 +422,8 @@ impl Game for Pages {
         } else {
             ""
         };
-        (!scene.is_empty() || views.scene == Scene::Walking).then_some(Wanted { page: "map", scene })
+        let page = !scene.is_empty() || views.scene == Scene::Walking;
+        Some(if page { Wanted { page: "map", scene } } else { Wanted::STAY })
     }
 
     fn pictures(&self, shelf: &mut Shelf<Ask>) {
@@ -437,6 +525,8 @@ impl Game for Pages {
         self.reader.fog.load(Some(state).filter(|s| !s.is_empty()), frame);
         self.reader.reset();
         self.art.reset();
+        self.forget_battle();
+        self.loaded = true;
         self.changed = true;
     }
 
@@ -472,11 +562,44 @@ mod tests {
     use read::More;
 
     #[test]
+    fn only_a_japanese_copy_has_its_rows_and_no_items() {
+        let mut japan = vec![0; 0x200];
+        japan[0x180..0x189].copy_from_slice(b"GM G-5524");
+        let (ram, vdp) = (vec![0; 0x10000], Vdp::new(false));
+        for (rom, japanese) in [(&japan[..], true), (&[][..], false)] {
+            let mut kept = Kept::default();
+            let mut pages = Pages::new(&kept, 1.5, 0);
+            pages.after_frame(&Console { rom, ram: &ram, more: &[], vdp: &vdp, battery: &[], frame: 3 }, &mut kept);
+            for key in ["japanese-party", "japanese-foes"] {
+                assert_eq!(pages.added_now(key) == Now::Unknown, japanese, "{key}");
+            }
+            assert_eq!(pages.entries().iter().any(|e| e.id == "bag"), !japanese);
+        }
+    }
+
+    #[test]
+    fn a_changed_choice_counts_no_frame() {
+        let mut kept = Kept::default();
+        let mut pages = Pages::new(&kept, 1.5, 0);
+        let (ram, vdp) = (vec![0; 0x10000], Vdp::new(false));
+        let at = Console { rom: &[], ram: &ram, more: &[], vdp: &vdp, battery: &[], frame: 3 };
+        assert!(!pages.choices_changed(&at, &mut kept));
+        pages.after_frame(&at, &mut kept);
+        pages.known.insert(("Foe".into(), "fire"), 2);
+        kept.set(MAP_STYLE, "simple");
+        assert!(pages.choices_changed(&Console { frame: 90, ..at }, &mut kept));
+        assert_eq!(pages.added_now("map-style"), Now::Chosen("Simple".into()));
+        assert_eq!((pages.frame, pages.known.len()), (3, 1));
+        pages.set_state("", 9);
+        assert!(!pages.choices_changed(&at, &mut kept));
+    }
+
+    #[test]
     fn a_discovery_ends_after_time_went_back() {
         let mut kept = Kept::default();
         let mut pages = Pages::new(&kept, 1.5, 0);
         let (ram, vdp) = (vec![0; 0x10000], Vdp::new(false));
-        let at = |frame| Console { rom: &[], ram: &ram, vdp: &vdp, battery: &[], frame };
+        let at = |frame| Console { rom: &[], ram: &ram, more: &[], vdp: &vdp, battery: &[], frame };
         pages.after_frame(&at(3), &mut kept);
         let views = pages.views.clone().unwrap();
         for start in [40_000, 4_000] {

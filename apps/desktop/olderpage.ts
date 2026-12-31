@@ -16,51 +16,47 @@ export function askView({ dir, places }: Older): OlderView {
   const what = { saves: "saves", settings: "settings", roms: "game files" };
   const keys = ["saves", "settings", "roms"] as const;
   const copied = keys.filter((key) => places[key].inside).map((key) => (key === "saves" ? "saves and play time" : what[key]));
-  const lines = ["MD Companion found your older version in this folder:", `> ${dir}`];
-  if (copied.length > 0) lines.push(`Yes copies these into this version: ${copied.join(", ")}. The older folder stays as it is.`);
+  const lines = ["Older MD Companion folder", `> ${dir}`];
+  if (copied.length > 0) lines.push(`This version can copy ${copied.join(", ")}. Originals stay in place.`);
   for (const key of keys)
-    if (!places[key].inside)
-      lines.push(`Its ${what[key]} are kept in another folder. They stay there, and this version uses them too:`, `> ${places[key].dir}`);
+    if (!places[key].inside) lines.push(`Keep this folder available. Both versions can use its ${what[key]}.`, `> ${places[key].dir}`);
   lines.push(
-    "If you choose No, MD Companion starts without them. To bring them over later, close MD Companion and unpack this version over the older folder.",
+    "Bringing saves over may replace current settings and play time. Close this window to decide later.",
+    "Start fresh skips older saves without asking again. To use them later, quit and unpack this version over the older folder.",
   );
   return { title: "Bring your saves over?", lines, buttons: ["Yes, bring them over", NO] };
 }
 
 export const copyingView = (done: number, all: number): OlderView => ({
   title: "Bringing your saves over",
-  lines: [all > 0 ? `Copied ${done} of ${all} files.` : "Reading the older folder.", "Keep this window open until it is done."],
+  lines: [all > 0 ? `Copied ${done} of ${all} files.` : "Reading the older folder.", "Keep this window open."],
   buttons: [],
 });
 
 export const failedView = (error: unknown): OlderView => ({
-  title: "Your saves are not here yet",
+  title: "Could not bring saves over",
   lines: [
-    error instanceof NotBrought ? error.message : "The older folder could not be copied. Choose Try again.",
-    "Nothing was changed in the older folder. If you close this window, MD Companion asks again at the next start.",
+    error instanceof NotBrought ? error.message : "Check access to both folders, then try again.",
+    "The originals are still in place. Close to decide later. Start fresh skips older saves without asking again.",
   ],
   buttons: ["Try again", NO],
 });
 
 /** The copy is whole but a file could not be moved into place (another program holds it): no fresh start from here. */
 export const stuckView = (): OlderView => ({
-  title: "Almost done",
-  lines: ["Your saves are copied, but the last step could not finish. Close other programs that use this folder, then choose Try again."],
+  title: "Could not finish setup",
+  lines: ["The copy is ready. Close other apps using this folder, then choose Try again."],
   buttons: ["Try again"],
 });
 
 export function doneView({ places }: Older, { games, gamesStay, within }: Brought): OlderView {
-  const lines = ["Your saves, play time and settings are ready in this version."];
+  const lines = ["This version now uses your older settings, play time and any saves."];
   if (games > 0) lines.push(`${games} game file${games === 1 ? " was" : "s were"} copied too.`);
-  if (gamesStay?.noRoom)
-    lines.push(
-      "There was no room on this drive to copy your game files. They stay in the older version's folder, so keep it:",
-      `> ${gamesStay.dir}`,
-    );
+  if (gamesStay?.noRoom) lines.push("Too little space to copy game files. Keep this folder to play them.", `> ${gamesStay.dir}`);
   else if (within) lines.push("This version lies inside the older folder, so keep that folder.");
   else if (places.saves.inside && places.settings.inside)
     lines.push("Look at your games first. After that, MD Companion no longer needs the older folder.");
-  return { title: "Your saves are here", lines, buttons: ["Start MD Companion"] };
+  return { title: "Setup complete", lines, buttons: ["Start MD Companion"] };
 }
 
 export const OLDER_PAGE = `data:text/html;charset=utf-8,${encodeURIComponent(`<!doctype html><html lang="en"><head><meta charset="utf-8">

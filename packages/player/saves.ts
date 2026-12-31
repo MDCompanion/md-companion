@@ -380,7 +380,7 @@ export function saveStates(parts: SavesParts) {
   const loadExitOnStart = async (): Promise<"none" | "loaded" | "bad" | "asked"> => {
     if (settings.exitload !== "on" || !autosaveOk) return "none";
     if (await newerThanExit()) {
-      say("Your latest save is newer than the Exit state, which was not loaded: it is in All states until you leave the game.", 7000);
+      say("Your save is newer than the Exit state. To load the Exit state, use All states until you leave the game.", 7000);
       return "none";
     }
     return loadExitState(true);

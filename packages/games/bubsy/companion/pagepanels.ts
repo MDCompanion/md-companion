@@ -125,7 +125,7 @@ const map: PagePanel<MapView> = {
       }
     }
     if (!at || !art || !s.picture || s.key !== art) {
-      box.replaceChildren(el("div", "wait", at && art ? "Drawing the chapter…" : "The map comes up with the chapter."));
+      box.replaceChildren(el("div", "wait", at && art ? "Drawing the chapter…" : "Waiting for the chapter map."));
       return;
     }
     const room = Math.max(1, size.height - 7.5 * size.mm);

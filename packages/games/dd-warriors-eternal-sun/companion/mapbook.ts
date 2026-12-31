@@ -243,14 +243,14 @@ export function placeBeside(book: Pick<Book, "places" | "sheet">, step: 1 | -1):
 export function footOf(sheet: SheetView): string {
   const walked = `${sheet.walked} ${sheet.walked === 1 ? "square" : "squares"} walked${sheet.key === "land" ? " above ground" : ""}.`;
   if (sheet.layer !== "full" || sheet.full) return `${walked}${sheet.full ? " Full layout shown." : ""}`;
-  return `${walked} ${sheet.checked ? "The full layout shows while you are here." : "This place is not checked yet, so there is no full layout."}`;
+  return `${walked} ${sheet.checked ? "The full layout shows while you are here." : "Full layout unavailable. This area is not checked yet."}`;
 }
 
 /** What a floor's sheet says of the full layout, when the player asked for it; "" otherwise. */
 export function layoutNote(sheet: SheetView): string {
   if (sheet.layer !== "full") return "";
   if (sheet.full) return "Full layout shown.";
-  return sheet.checked ? "The full layout shows while you are here." : "This place is not checked yet, so there is no full layout.";
+  return sheet.checked ? "The full layout shows while you are here." : "Full layout unavailable. This area is not checked yet.";
 }
 
 /** What the marks on this sheet mean: only the ones that are on it. */
@@ -275,10 +275,8 @@ export function landKeyOf(sheet: SheetView): string {
 
 /** What the player should know about gaps in the record. */
 const missing = (book: Book): HTMLElement[] => [
-  ...(book.partial ? [el("small", "", "Some of this game is not on record. Squares may be missing, or be another walk's.")] : []),
-  ...(book.unread
-    ? [el("small", "", "Some of what was kept of the map could not be read. It is left as it is, and a new record is kept beside it.")]
-    : []),
+  ...(book.partial ? [el("small", "", "Some steps are not on record. Squares may be missing or from another walk.")] : []),
+  ...(book.unread ? [el("small", "", "Part of the map could not be read. It is left as it is. New visits go in a separate record.")] : []),
 ];
 
 /**

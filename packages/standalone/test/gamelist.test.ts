@@ -424,7 +424,7 @@ test("a game with two copies asks which; a list left empty offers only the menu"
   assert.equal(p.foot(), "A Play | Y Search | X Remove | Select Menu", "one letter: nowhere to jump");
   assert.equal(p.by("gl-top").children[0].hidden, true, "one category: no L1");
   await press("A");
-  assert.match(page.dialogs.at(-1)!.innerHTML, /Two: which copy\?/);
+  assert.match(page.dialogs.at(-1)!.innerHTML, /<h2>Choose a copy of Two<\/h2>/);
   await press("D-pad down");
   await press("A");
   assert.equal(page.went, "/?play=two&copy=1");

@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The Windows package supplies VERSION_NUMBERS and VERSION_TEXT from Cargo.toml.
+1 VERSIONINFO
+FILEVERSION VERSION_NUMBERS
+PRODUCTVERSION VERSION_NUMBERS
+FILEFLAGSMASK 0x3fL
+FILEFLAGS 0x0L
+FILEOS 0x40004L
+FILETYPE 0x1L
+FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "FileDescription", "MD Companion\0"
+            VALUE "FileVersion", VERSION_TEXT
+            VALUE "InternalName", "mddesktop\0"
+            VALUE "ProductName", "MD Companion\0"
+            VALUE "ProductVersion", VERSION_TEXT
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END

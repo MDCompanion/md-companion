@@ -31,6 +31,7 @@ pub const CLASSES: [&str; 8] = ["", "Cleric", "Fighter", "Magic-User", "Thief", 
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct MemberView {
+    pub(crate) slot: usize,
     pub name: String,
     pub job: &'static str,
     pub level: i32,
@@ -87,10 +88,11 @@ pub fn party_news(before: &[Followed], after: &[Followed]) -> News {
 
 /// The party. A record with no name or no class is left out.
 pub fn party_view(ram: &[u8]) -> Vec<MemberView> {
-    (0..MEMBERS).filter_map(|i| member(ram, PARTY + i * RECORD_BYTES)).collect()
+    (0..MEMBERS).filter_map(|i| member(ram, i)).collect()
 }
 
-fn member(ram: &[u8], base: i32) -> Option<MemberView> {
+fn member(ram: &[u8], slot: i32) -> Option<MemberView> {
+    let base = PARTY + slot * RECORD_BYTES;
     let job = CLASSES[ram.u8(base + CLASS) as usize & 7];
     let letters: Vec<u8> = (0..16).map(|k| ram.u8(base + NAME + k) as u8).take_while(|&b| b != 0).collect();
     let readable = letters.iter().all(|b| (32..=126).contains(b));
@@ -100,6 +102,7 @@ fn member(ram: &[u8], base: i32) -> Option<MemberView> {
         return None;
     }
     Some(MemberView {
+        slot: slot as usize,
         name,
         job,
         level: ram.u8(base + LEVEL) & 15,

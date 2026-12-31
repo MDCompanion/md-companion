@@ -3,21 +3,27 @@
 //! to disk. The results are stored, so that only new files are opened.
 
 use crate::packed;
+use crate::proof;
 use crate::rom::{self, Copy, Facts};
-use crate::store::{beside, Store, Trouble};
+use crate::store::{beside, Brought, Store, Trouble};
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs::{self, File};
 use std::io::{self, Read};
-use std::ops::Bound;
 use std::path::PathBuf;
-use std::fs;
 
 /// The key of the stored library. If it is lost, every file is read again.
 pub const FILE: &str = "library.json";
 
-const ENDINGS: [&str; 6] = [".md", ".gen", ".bin", ".smd", ".sgd", ".68k"];
+const ENDINGS: [&str; 7] = [".md", ".gen", ".bin", ".smd", ".sgd", ".68k", ".32x"];
 const ARCHIVES: [&str; 2] = [".zip", ".7z"];
+const A_CHD: &str = "CHD can't be used. For Sega CD, use a .cue and all its tracks, loose or in one ZIP";
+const A_LONE_ISO: &str = "an ISO can't be used without a .cue that names it. For Sega CD, use a .cue and all its tracks, loose or in one ZIP";
+const A_BIG_7Z: &str = "a .7z over 32 MB can't be used. Unpack it. For Sega CD, keep the .cue and all its tracks together";
+/// The sheet that lists the tracks of a disc.
+const SHEET: &str = ".cue";
+pub const MOST_SHEET: u64 = 1 << 20;
 const MOST_FILES: usize = 50_000;
 /// Folders found and not yet read.
 pub const MOST_FOLDERS: usize = 10_000;
@@ -36,19 +42,42 @@ pub struct RomFile {
 }
 
 pub trait RomFolder {
-    /// Files that may hold a game, by name and size, without opening any.
+    /// Files that may hold a game, and those that `unusable` tells of, by name and size, without opening any.
     fn list(&self) -> io::Result<Vec<RomFile>>;
     fn read(&self, path: &str) -> io::Result<Vec<u8>>;
 }
 
-fn ends(name: &str, endings: &[&str]) -> bool {
+pub fn ends(name: &str, endings: &[&str]) -> bool {
     let name = name.to_ascii_lowercase();
     endings.iter().any(|e| name.ends_with(e))
 }
 
-/// Whether a file of this name and size can be a ROM or an archive.
+/// Whether a file of this name and size can be a ROM, an archive or a disc.
 pub fn may_hold_game(path: &str, size: u64) -> bool {
-    path.len() <= MOST_PATH && (1..=MOST_ROM).contains(&size) && (ends(path, &ENDINGS) || ends(path, &ARCHIVES))
+    let fits = |most, endings: &[&str]| size <= most && ends(path, endings);
+    path.len() <= MOST_PATH && size > 0 && (fits(MOST_ROM, &ENDINGS) || fits(MOST_ROM, &ARCHIVES) || may_hold_disc(path, size))
+}
+
+/// Whether it can be a disc: the sheet of one, or a ZIP with all its files.
+pub fn may_hold_disc(path: &str, size: u64) -> bool {
+    is_sheet(path) && size <= MOST_SHEET || ends(path, &[".zip"])
+}
+
+pub fn is_sheet(path: &str) -> bool {
+    ends(path, &[SHEET]) && !clutter(path)
+}
+
+pub fn is_archive(path: &str) -> bool {
+    ends(path, &ARCHIVES)
+}
+
+/// Why a file that can be a disc cannot be used, and what to use instead. An ISO that a sheet names is a track.
+pub fn unusable(path: &str, size: u64) -> Option<&'static str> {
+    if size == 0 || path.len() > MOST_PATH || clutter(path) {
+        return None;
+    }
+    let whys = [(".chd", A_CHD, 0), (".iso", A_LONE_ISO, 0), (".7z", A_BIG_7Z, MOST_ROM)];
+    whys.into_iter().find(|(ending, _, fits)| size > *fits && ends(path, &[*ending])).map(|(_, why, _)| why)
 }
 
 /// A ROM folder reached through the standard library.
@@ -72,7 +101,7 @@ impl RomFolder for Folder {
                     folders.push((entry.path(), format!("{path}/"), deep + 1));
                 } else if kind.is_file() && out.len() < MOST_FILES {
                     let size = entry.metadata().map_or(0, |m| m.len());
-                    if may_hold_game(&path, size) {
+                    if may_hold_game(&path, size) || unusable(&path, size).is_some() {
                         out.push(RomFile { path, size });
                     }
                 }
@@ -83,19 +112,51 @@ impl RomFolder for Folder {
     }
 
     fn read(&self, path: &str) -> io::Result<Vec<u8>> {
-        if path.split('/').any(|part| part.is_empty() || part.starts_with("..") || part.contains(['\\', ':', '\0'])) {
-            return Err(io::ErrorKind::InvalidInput.into());
-        }
-        let path = self.0.join(path);
-        if !fs::symlink_metadata(&path)?.is_file() {
-            return Err(io::ErrorKind::InvalidInput.into());
-        }
         let mut bytes = Vec::new();
-        fs::File::open(path)?.take(MOST_ROM + 1).read_to_end(&mut bytes)?;
+        self.open(path)?.take(MOST_ROM + 1).read_to_end(&mut bytes)?;
         if bytes.len() as u64 > MOST_ROM {
             return Err(io::ErrorKind::FileTooLarge.into());
         }
         Ok(bytes)
+    }
+}
+
+/// The one that is called `wanted`: exactly so, or else the only one that is when capitals do not count. A disc's sheet may
+/// have been written where they do not.
+pub fn the_one<T>(all: impl IntoIterator<Item = T>, name: impl Fn(&T) -> &str, wanted: &str) -> io::Result<T> {
+    let low = wanted.to_lowercase();
+    let alike: Vec<T> = all.into_iter().filter(|one| name(one).to_lowercase() == low).collect();
+    let exact = alike.iter().filter(|one| name(one) == wanted).count();
+    let mut left = alike.into_iter().filter(|one| exact == 0 || name(one) == wanted);
+    match (left.next(), left.next()) {
+        (Some(one), None) => Ok(one),
+        (None, _) => Err(io::ErrorKind::NotFound.into()),
+        _ => Err(twice(wanted)),
+    }
+}
+
+pub fn twice(name: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, format!("two files are called \"{name}\""))
+}
+
+impl Folder {
+    pub fn open(&self, path: &str) -> io::Result<File> {
+        if path.split('/').any(|part| part.is_empty() || part.starts_with("..") || part.contains(['\\', ':', '\0'])) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let mut path = self.0.join(path);
+        let mut found = fs::symlink_metadata(&path);
+        if let (Err(e), Some(folder), Some(name)) = (&found, path.parent(), path.file_name().and_then(|name| name.to_str())) {
+            if e.kind() == io::ErrorKind::NotFound {
+                let names = fs::read_dir(folder)?.flatten().filter_map(|entry| entry.file_name().into_string().ok());
+                path = folder.join(the_one(names, |name| name, name)?);
+                found = fs::symlink_metadata(&path);
+            }
+        }
+        if !found?.is_file() {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        File::open(path)
     }
 }
 
@@ -111,6 +172,9 @@ pub struct Held {
     pub rank: f64,
     /// SHA-1 of the ROM.
     pub mark: String,
+    /// It is a disc for the Sega CD, and `mark` is that of `discs::mark`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub disc: bool,
     /// The id it had, or would have had, while the program did not know the game.
     #[serde(default)]
     pub unknown: String,
@@ -136,6 +200,9 @@ const RULES: u32 = 2;
 
 #[derive(Default, Serialize, Deserialize)]
 pub struct Library {
+    /// An unreadable list must never be replaced by a scan of an empty one.
+    #[serde(skip)]
+    locked: bool,
     /// The version of the app that examined the files, and `RULES`. Another version may know more games.
     looked_by: String,
     files: BTreeMap<String, Looked>,
@@ -153,8 +220,26 @@ pub struct Game {
 
 impl Library {
     pub fn load(store: &Store) -> Library {
-        let kept = store.get(FILE).ok().flatten();
-        kept.and_then(|k| serde_json::from_slice(&k.bytes).ok()).unwrap_or_default()
+        let mut library: Library = match store.get(FILE) {
+            Ok(None) => return Self::default(),
+            Ok(Some(kept)) => serde_json::from_slice(&kept.bytes).ok(),
+            Err(_) => None,
+        }.unwrap_or_else(|| Self { locked: true, ..Default::default() });
+        // Earlier versions included the storage prefix in titles derived
+        // from root-level filenames. Repair even an offline disc in place.
+        for (path, looked) in &mut library.files {
+            let Some(name) = path.strip_prefix("picked:").filter(|name| !name.contains('/')) else { continue };
+            for copy in looked.held.iter_mut().filter(|copy| copy.disc) {
+                if copy.title == title_of(path) && !title_of(name).is_empty() {
+                    copy.title = title_of(name);
+                }
+            }
+        }
+        library
+    }
+
+    pub fn locked(&self) -> bool {
+        self.locked
     }
 
     /// A library of these files, none examined yet: `refresh` returns all that exist.
@@ -169,13 +254,18 @@ impl Library {
     /// Takes the folder's listing, sorted by path, and returns the files to open: new and changed ones, or all of them after
     /// an update of the app. The list keeps its old entries until then.
     pub fn refresh(&mut self, listing: &[RomFile], version: &str) -> Vec<RomFile> {
+        self.refresh_keeping(listing, version, |_| false)
+    }
+
+    /// Explicitly imported locations can outlive a listing, e.g. a card is offline.
+    pub fn refresh_keeping(&mut self, listing: &[RomFile], version: &str, keep: impl Fn(&str) -> bool) -> Vec<RomFile> {
         let version = format!("{version} {RULES}");
         if self.looked_by != version {
             self.looked_by = version;
             // No file in a listing has size 0, so one that cannot be read now is returned again the next time.
             self.files.values_mut().for_each(|looked| looked.size = 0);
         }
-        self.files.retain(|path, _| listing.binary_search_by(|f| f.path.as_str().cmp(path)).is_ok());
+        self.files.retain(|path, _| keep(path) || listing.binary_search_by(|f| f.path.as_str().cmp(path)).is_ok());
         listing.iter().filter(|f| self.files.get(&f.path).is_none_or(|l| l.size != f.size)).cloned().collect()
     }
 
@@ -184,6 +274,16 @@ impl Library {
         for looked in self.files.values_mut().filter(|l| l.held.iter().any(|h| h.mark == mark)) {
             looked.size = 0;
         }
+    }
+
+    /// Has `refresh` return this file every time until it was read. What was known of it stays.
+    pub fn look_again(&mut self, path: &str) {
+        self.files.entry(path.into()).or_default().size = 0;
+    }
+
+    /// Whether a game was found in this file.
+    pub fn holds(&self, path: &str) -> bool {
+        self.files.get(path).is_some_and(|looked| !looked.held.is_empty())
     }
 
     /// Every file that holds this ROM.
@@ -197,7 +297,30 @@ impl Library {
 
     /// Identifies the games in one file and stores the result.
     pub fn look(&mut self, file: &RomFile, bytes: &[u8], games: &[Facts]) {
+        self.put(file, look(file, bytes, games));
+    }
+
+    /// Keep the previous copy on a failed read or a preliminary cartridge
+    /// search in an archive that may actually contain a disc.
+    pub fn recheck(&mut self, file: &RomFile, bytes: &[u8], games: &[Facts]) -> Result<(), String> {
         let looked = look(file, bytes, games);
+        if looked.held.is_empty() {
+            return Err(looked.reason);
+        }
+        self.put(file, looked);
+        Ok(())
+    }
+
+    /// Stores what a disc is, or why it cannot be played.
+    pub fn look_at_disc(&mut self, file: &RomFile, found: Result<Held, String>) {
+        let looked = match found {
+            Ok(held) => Looked { size: file.size, held: vec![held], ..Default::default() },
+            Err(reason) => Looked { size: file.size, reason, ..Default::default() },
+        };
+        self.put(file, looked);
+    }
+
+    fn put(&mut self, file: &RomFile, looked: Looked) {
         let left_out = self.files.get(&file.path).is_some_and(|l| l.left_out);
         self.files.insert(file.path.clone(), Looked { left_out, ..looked });
     }
@@ -244,14 +367,10 @@ impl Library {
         games
     }
 
-    /// The ids of the games in a file, without those of which another file listed before it holds the same copy.
+    /// All games to restore when the player imports this file, including duplicates.
     pub fn games_of(&self, path: &str) -> Vec<String> {
         let Some(looked) = self.files.get(path) else { return Vec::new() };
-        let first = |held: &&Held| {
-            let mut before = self.files.range::<str, _>((Bound::Unbounded, Bound::Excluded(path)));
-            !before.any(|(_, other)| other.held.iter().any(|h| h.mark == held.mark && h.game == held.game))
-        };
-        let games: BTreeSet<&String> = looked.held.iter().filter(first).map(|held| &held.game).collect();
+        let games: BTreeSet<&String> = looked.held.iter().map(|held| &held.game).collect();
         games.into_iter().cloned().collect()
     }
 
@@ -273,19 +392,28 @@ pub fn open(held: &Held, file: &[u8]) -> Result<Vec<u8>, String> {
     Ok(rom.into_owned())
 }
 
-fn held(copy: Copy, rom: &[u8], inside: Option<String>) -> Held {
-    Held {
-        plain: copy.known.is_none(),
-        game: copy.id,
-        title: copy.title,
-        version: copy.version,
-        note: copy.note,
-        extras: copy.extras,
-        rank: copy.rank,
-        mark: rom::sha1(rom),
-        unknown: rom::unknown_id(rom),
-        inside,
+impl Held {
+    pub(crate) fn of(copy: Copy, mark: String, inside: Option<String>) -> Held {
+        Held {
+            // A disc with a module of its own has no `known`, and a game known by its name alone has no module.
+            plain: copy.game.is_none() && copy.known.is_none(),
+            // A disc has one id, whether the program knows it or not.
+            unknown: copy.id.clone(),
+            game: copy.id,
+            title: copy.title,
+            version: copy.version,
+            note: copy.note,
+            extras: copy.extras,
+            rank: copy.rank,
+            mark,
+            disc: false,
+            inside,
+        }
     }
+}
+
+fn held(copy: Copy, rom: &[u8], inside: Option<String>) -> Held {
+    Held { unknown: rom::unknown_id(rom), ..Held::of(copy, rom::sha1(rom), inside) }
 }
 
 fn look(file: &RomFile, bytes: &[u8], games: &[Facts]) -> Looked {
@@ -313,8 +441,12 @@ fn look(file: &RomFile, bytes: &[u8], games: &[Facts]) -> Looked {
     packed::read_each(bytes, &entries, &mut |entry, data| match data {
         Ok(data) => {
             let rom = rom::cartridge(&data);
-            if let Ok(copy) = rom::classify(games, &rom) {
-                looked.held.push(held(copy, &rom, Some(entry.name.clone())));
+            match rom::classify(games, &rom) {
+                Ok(copy) => looked.held.push(held(copy, &rom, Some(entry.name.clone()))),
+                Err(reason) if reason == rom::A_32X_GAME => looked.reason = reason,
+                // A disc finds its BIOS only as a file of its own.
+                Err(reason) if reason == rom::A_BIOS => looked.reason = "a Sega CD BIOS in an archive: unzip it, so that a disc can use it".into(),
+                Err(_) => {}
             }
         }
         Err(reason) => looked.reason = reason,
@@ -356,6 +488,18 @@ fn title_part(name: &str) -> String {
     let file = name.rsplit('/').next().unwrap_or(name);
     let file = file.rsplit_once('.').filter(|(_, e)| (1..=4).contains(&e.len())).map_or(file, |(stem, _)| stem);
     file.split(['(', '[']).next().unwrap_or(file).trim().to_lowercase()
+}
+
+/// The title in the name of a file, as it is written there: "Terminator, The (1994).zip" is "The Terminator". Empty when the
+/// name is not one of a collection, which has more in brackets.
+pub fn title_of(name: &str) -> String {
+    let file = name.rsplit('/').next().unwrap_or(name);
+    let Some((title, _)) = file.split_once(['(', '[']) else { return String::new() };
+    let title = title.trim();
+    // "Smurfs, The", also ahead of a second title: "Space Adventure, The - Cobra".
+    let (first, second) = title.split_once(" - ").map_or((title, None), |(first, second)| (first, Some(second)));
+    let first = first.strip_suffix(", The").map_or(first.to_string(), |first| format!("The {first}"));
+    second.map_or(first.clone(), |second| format!("{first}: {second}"))
 }
 
 /// Scores a dump by the tags that ROM collections put in names: "[!]" is a good dump, "[b]" a bad one.
@@ -480,13 +624,16 @@ pub fn old_names(store: &Store, game: &str) -> Vec<String> {
     kept.map_or(Vec::new(), |kept| String::from_utf8_lossy(&kept.bytes).lines().map(str::to_string).collect())
 }
 
-/// Needed only to remove a game with its saves, so a failure does not stop the game.
-fn note_old_name(store: &mut Store, old: &str, game: &str) {
+/// Remember the name for removal. Report a second copy only on its first encounter.
+fn note_old_name(store: &mut Store, old: &str, game: &str) -> bool {
     let mut names = old_names(store, game);
     if !names.iter().any(|name| name == old) {
+        let another = names.iter().any(|name| name.starts_with("rom-"));
         names.push(old.into());
         let _ = store.set(&old_names_key(game), names.join("\n").as_bytes());
+        return another;
     }
+    false
 }
 
 /// Puts the saves under a game's old names aside when the player removes the game with its saves: they are no longer read,
@@ -504,8 +651,9 @@ pub fn put_old_names_by(store: &mut Store, game: &str) -> Result<(), Trouble> {
 
 /// A device that did not know the game yet may have played on under its checksum id. What it saved after the game's newest
 /// save here is laid beside that game's saves, and waits for a free slot (`Saves::place_earlier`).
-fn lay_beside(store: &mut Store, old: &str, game: &str) -> Result<Moved, Trouble> {
+fn lay_beside(store: &mut Store, old: &str, game: &str, another: bool) -> Result<(Moved, bool), Trouble> {
     let (from, to) = (format!("save/{old}/"), format!("save/{game}/"));
+    let mut separate = false;
     let mut newest = 0;
     for key in store.keys(&to)? {
         if let Ok(Some(kept)) = store.get(&key) {
@@ -514,25 +662,56 @@ fn lay_beside(store: &mut Store, old: &str, game: &str) -> Result<Moved, Trouble
     }
     for key in store.keys(&from)? {
         let name = &key[from.len()..];
-        if !(name == "battery.bin" || name.starts_with("exit") || name.starts_with("state")) {
+        let own = proof::is_cartridge(&key) && !name.contains('/');
+        if !(own || name.starts_with("exit") || name.starts_with("state")) {
             continue;
         }
-        if let Some(kept) = store.get(&key).ok().flatten().filter(|kept| kept.time > newest) {
+        let Some(kept) = store.get(&key).ok().flatten() else { continue };
+        let there = format!("{to}{name}");
+        let place = store.place_of(&there, kept.bytes.len()).unwrap_or(there.clone());
+        // The game's save is another edition's, of another size: this one has a place of its own, however old it is.
+        if place != there && matches!(store.bring(&place, &kept.bytes, Some(kept.time)), Ok(Brought::Laid | Brought::Same)) {
+            continue;
+        }
+        if kept.time > newest {
             // If there is no room, the originals are still there for the next start.
-            let _ = store.bring(&beside(&format!("{to}{name}")), &kept.bytes, Some(kept.time));
+            let _ = store.bring(&beside(&place), &kept.bytes, Some(kept.time));
+        } else if another && !separate && place == there && (own || crate::saves::Place::all().any(|p| p.name() == name)) {
+            // An identical save is already available. Ignore unreadable destinations and preview pictures.
+            separate = match store.get(&there) {
+                Ok(Some(here)) => here.bytes != kept.bytes,
+                Ok(None) => true,
+                Err(_) => false,
+            };
         }
     }
-    Ok(Moved::default())
+    Ok((Moved::default(), separate))
+}
+
+/// True if the game has a state in a slot that is not the one under the checksum id `old`: another copy made it.
+pub fn has_other_states(store: &Store, old: &str, game: &str) -> bool {
+    let folder = format!("save/{game}/");
+    let bytes = |key: &str| store.get(key).ok().flatten().map(|kept| kept.bytes);
+    // If the folder cannot be read, nobody knows.
+    store.keys(&format!("{folder}state")).map_or(true, |keys| {
+        keys.iter().filter(|key| key.ends_with(".bin")).any(|key| {
+            let state = bytes(key);
+            state.is_none() || state != bytes(&format!("save/{old}/{}", &key[folder.len()..]))
+        })
+    })
 }
 
 /// When a later version of the app recognises a ROM, copies the saves made under its checksum id to the game's id. The
 /// originals stay. If the game already has other saves, these stay too (`lay_beside`). An interrupted copy is completed the
 /// next time.
 pub fn become_known(store: &mut Store, rom: &[u8], game: &str) -> Result<Moved, Trouble> {
+    become_known_with_notice(store, rom, game).map(|(moved, _)| moved)
+}
+
+/// Also report when older saves of another copy stay under its original name.
+pub fn become_known_with_notice(store: &mut Store, rom: &[u8], game: &str) -> Result<(Moved, bool), Trouble> {
     let old = rom::unknown_id(rom);
-    if !store.keys(&format!("save/{old}/"))?.is_empty() {
-        note_old_name(store, &old, game);
-    }
+    let another = !store.keys(&format!("save/{old}/"))?.is_empty() && note_old_name(store, &old, game);
     let mut moves = Vec::new();
     let (mut unread, mut done) = (false, false);
     for kind in ["save", "companion"] {
@@ -556,14 +735,14 @@ pub fn become_known(store: &mut Store, rom: &[u8], game: &str) -> Result<Moved, 
                     here => here?.is_some_and(|here| here.bytes == kept.bytes),
                 };
                 if !same {
-                    return lay_beside(store, &old, game);
+                    return lay_beside(store, &old, game, another);
                 }
             } else {
                 moves.push((to, kept));
             }
         }
         if !there.is_empty() {
-            return lay_beside(store, &old, game);
+            return lay_beside(store, &old, game, another);
         }
     }
     // In the order they were made, so that the newest also gets the highest number.
@@ -573,5 +752,5 @@ pub fn become_known(store: &mut Store, rom: &[u8], game: &str) -> Result<Moved, 
     }
     let any = !moves.is_empty();
     // Reported once: not again when everything readable has been copied already.
-    Ok(Moved { any, unread: unread && (any || !done) })
+    Ok((Moved { any, unread: unread && (any || !done) }, false))
 }

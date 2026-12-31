@@ -46,7 +46,7 @@ pub fn foes(p: &mut P, s: &Sight) {
     p.el("div", &["al al-page"], |p| {
         if foes.is_empty() {
             p.say("h3", &[], "No foe near");
-            p.say("p", &[], "When foes are near, this page says how many swings of the sword and how many apples each one takes.");
+            p.say("p", &[], "See how many sword hits or apples each nearby foe takes.");
             p.say("p", &["good"], "Strike a thrown knife with the sword: it flies back at them.");
             return;
         }
@@ -77,7 +77,7 @@ pub fn foes(p: &mut P, s: &Sight) {
 pub fn guardian(p: &mut P, guardian: Option<&Guardian>, how: bool) {
     p.el("div", &["al al-page"], |p| {
         let Some(g) = guardian else {
-            return p.say("p", &[], "A guardian’s hits show here while you fight one.");
+            return p.say("p", &[], "Hits appear during guardian fights.");
         };
         p.say("h3", &[], g.name);
         p.say("div", &["huge"], &g.left.to_string());
@@ -113,17 +113,19 @@ fn gems(n: i32) -> &'static str {
     if n == 1 { "gem" } else { "gems" }
 }
 
-/// Which of the two is worth more here, from what each gives for ten gems.
+/// Compare a life with a continue at the current difficulty.
 fn advice(t: &Trade) -> String {
-    if t.gems < LIFE {
+    if t.lives < MOST_LIVES && t.gems < LIFE {
         return format!("{} more {} for a life.", LIFE - t.gems, gems(LIFE - t.gems));
     }
-    if t.lives >= MOST_LIVES {
-        return "You have nine lives, the most there are. A wish is all he can still give.".into();
-    }
-    let wish = format!("A continue brings {} lives, but starts the level again and takes gems and Genies.", t.again);
-    let first = if t.again > 2 { "Ten gems buy 2 lives or 1 wish." } else { "Two lives are worth more than a wish." };
-    format!("{first} {wish}")
+    let first = if t.lives >= MOST_LIVES {
+        "You already have nine lives."
+    } else if t.lives == MOST_LIVES - 1 {
+        "You can only buy one more life."
+    } else {
+        "Ten gems buy 2 lives or 1 wish."
+    };
+    format!("{first} A continue brings {} lives, but starts the level again and takes gems and Genies.", t.again)
 }
 
 /// What the Genie's mouth shows, and how often in a hundred: the game never shows the same twice running.
@@ -132,7 +134,7 @@ static BONUS: &[(&str, i32)] = &[("Extra life", 16), ("1 gem", 23), ("5 apples",
 pub fn pedlar(p: &mut P, trade: Option<&Trade>) {
     p.el("div", &["al al-page"], |p| {
         let Some(t) = trade else {
-            return p.say("p", &[], "The pedlar’s prices and the Genie’s bonus show here while you play.");
+            return p.say("p", &[], "Play to see the pedlar’s prices and the Genie’s bonus.");
         };
         if !t.bonus {
             p.el("div", &["al-shop"], |p| {
@@ -142,15 +144,27 @@ pub fn pedlar(p: &mut P, trade: Option<&Trade>) {
                 let life = ("A life", LIFE, "Lives", t.lives, (t.lives + 1).min(MOST_LIVES));
                 let wish = ("A wish", WISH, "Continues", t.wishes, t.wishes + 1);
                 for (name, price, what, from, to) in [life, wish] {
+                    p.say("span", &[], &format!("{name}: {price} gems"));
+                    if !t.at_stall || to == from {
+                        p.say("b", &[], &format!("{what} {from}"));
+                        p.say("b", &[], if to == from { "Full" } else { "" });
+                        continue;
+                    }
                     let left = t.gems - price;
                     let can = left >= 0;
-                    p.say("span", &[], &format!("{name}: {price} gems"));
-                    p.say("b", &[when(can && to > from, "good")], &format!("{what} {from} → {to}"));
+                    p.say("b", &[when(can, "good")], &format!("{what} {from} → {to}"));
                     p.say("b", &[when(!can, "bad")], &if can { format!("{left} left") } else { format!("{} short", -left) });
                 }
             });
-            p.say("p", &[], &advice(t));
-            p.say("p", &[], "Stand at the face for a life or at the scroll for a wish, and press Up.");
+            if t.at_stall {
+                p.say("p", &[], &advice(t));
+                match (t.lives < MOST_LIVES && t.gems >= LIFE, t.gems >= WISH) {
+                    (true, true) => p.say("p", &[], "Press Up at the face for a life or at the scroll for a wish."),
+                    (true, false) => p.say("p", &[], "Press Up at the face for a life."),
+                    (false, true) => p.say("p", &[], "Press Up at the scroll for a wish."),
+                    (false, false) => {}
+                }
+            }
         }
         p.el("div", &["al-shop"], |p| {
             p.say("h3", &[], "Genie’s bonus");

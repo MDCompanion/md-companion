@@ -140,7 +140,7 @@ function update(st: State): void {
   const list = lineUp(ctx.view.roster);
   st.root.classList.toggle("narrow", st.root.clientWidth > 0 && st.root.clientWidth < st.root.clientHeight);
   if (!list.length) {
-    paint(st.main, `<p class="note">The force shows here once a game is under way.</p>`);
+    paint(st.main, `<p class="note">Start a game to see the Force.</p>`);
     paint(st.nav, "");
     return;
   }

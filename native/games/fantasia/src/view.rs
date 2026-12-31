@@ -82,7 +82,7 @@ pub struct Place {
     /// The player's middle.
     pub x: i32,
     pub y: i32,
-    pub notes: Notes,
+    pub notes: Option<Notes>,
     pub magic: i32,
     /// Doors and notes: shown once asked for.
     pub spots: Vec<Spot>,
@@ -91,14 +91,21 @@ pub struct Place {
 }
 say::fields!(Place { world, part, parts, x, y, notes, magic, spots, stones });
 
-fn notes(rom: &[u8], ram: &[u8]) -> Notes {
+fn notes(rom: &[u8], ram: &[u8]) -> Option<Notes> {
     let world = ram.u8(WORLD);
-    let difficulty = ram.u8(DIFFICULTY).min(2);
-    let asks = |world: i32| rom.u8(ASKED + difficulty) + world * 2;
+    let difficulty = ram.u8(DIFFICULTY);
+    if difficulty > 2 {
+        return None;
+    }
+    let first = rom.u8(ASKED + difficulty);
+    let asks = |world: i32| first + world * 2;
+    if first == 0 || asks(WORLDS - 1) > MOST as i32 {
+        return None;
+    }
     let score = i64::from(ram.u8(SCORE_OVER)) * 100_000 + i64::from(ram.u32(SCORE));
     let need = asks(world);
     let counted = i64::from(ram.u8(COUNTED));
-    Notes {
+    Some(Notes {
         world,
         have: (score / NOTE_SCORE - counted).clamp(0, MOST) as i32,
         need,
@@ -106,7 +113,7 @@ fn notes(rom: &[u8], ram: &[u8]) -> Notes {
         difficulty,
         asks: (0..WORLDS).map(asks).collect(),
         blue: difficulty + 1,
-    }
+    })
 }
 
 /// The part behind the door on this screen of the part under way, as the game looks it up.
@@ -169,9 +176,11 @@ impl View for Reader {
     type Seen = Seen;
 
     fn read(&mut self, rom: &[u8], ram: &[u8], _frame: u64) -> Seen {
-        // The old page stays while a part is loaded anew.
-        if ram.u8(PART) != GOES || ram.u8(WORLD) >= WORLDS {
+        // Keep the page between parts only while its note goal still belongs to this world.
+        if ram.u8(PART) != GOES {
             self.at = place(rom, ram);
+        } else if self.at.as_ref().is_some_and(|at| at.world != ram.u8(WORLD)) {
+            self.at = None;
         }
         Seen { at: self.at.clone() }
     }

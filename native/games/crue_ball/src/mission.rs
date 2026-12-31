@@ -330,7 +330,8 @@ impl Now<'_> {
                     }
                 };
                 let spots = if gone >= 5 { Vec::new() } else { self.at(&SKELETONS) };
-                goals.push(some("Skeletons", if gone >= 5 { 4 } else { gone }, 4, spots));
+                let scoring = "Skeleton base points · Hits 1 and 2 pay 4,500 each. Hit 3 pays 25,000 instead.";
+                goals.push(some("Skeletons", if gone >= 5 { 4 } else { gone }, 4, spots).how(scoring));
                 let disc = some("Light on the disc", if gone >= 5 { light } else { 0 }, 3, self.at(&[DISC]));
                 goals.push(disc.how("Three hits, two seconds or more apart."));
                 let here = gone >= 5 && light == 3 && clown == 0;
@@ -347,7 +348,7 @@ impl Now<'_> {
                 } else {
                     self.at(&[SKELETONS[0], SKELETONS[1], SKELETONS[2], TWISTERS])
                 };
-                goals.push(some("Last two skeletons", last, 2, spots).how("A twister counts too."));
+                goals.push(some("Last two skeletons", last, 2, spots).how(format!("A twister counts too. {scoring}")));
             }
             _ => {}
         }

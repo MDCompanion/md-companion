@@ -16,8 +16,8 @@ use shared::goals::GoalView;
 
 /// Said until he has eaten: the gate only answers that he does not want to go in.
 const HUNGRY: &str = "He must eat before the next gate opens: press Up at the big tree left of the Palace Steps.";
-/// The least width of a thing carried, in layout units.
-const THING: f32 = 52.0;
+/// The least width of a thing carried, in layout units: in the app's letters and in the game's wide ones.
+const THING: [f32; 2] = [52.0, 90.0];
 
 fn cards(p: &mut P, cards: &[(&str, String)]) {
     p.el("div", &["cards"], |p| {
@@ -45,9 +45,10 @@ pub fn bag(p: &mut P, s: Sight, bag: &Bag) {
             (false, _) => "No medicine",
         };
         p.say("strong", &[], &format!("Items · {} / 10 · {medicine}", bag.carried.len()));
+        let least = THING[usize::from(s.room.look.is_some())];
         let columns = match s.room.units() {
-            w if w < 2.0 * THING => "",
-            w if w < 3.1 * THING => "two",
+            w if w < 2.0 * least => "",
+            w if w < 3.1 * least => "two",
             _ => "three",
         };
         p.el("div", &["things", columns], |p| bag.carried.iter().for_each(|thing| p.say("div", &[], thing)));

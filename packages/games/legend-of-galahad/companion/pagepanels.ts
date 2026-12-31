@@ -159,7 +159,7 @@ const goods = (id: "swords" | "armour" | "bomb", title: string): PagePanel<View>
     title,
     draw(root, { shop }, size, tools) {
       if (shop) table.draw(root, { compare: shop[id] }, size, tools);
-      else root.replaceChildren(el("div", "lg-shut", "This page fills in at a shop."));
+      else root.replaceChildren(el("div", "lg-shut", "Visit a shop."));
     },
   };
 };

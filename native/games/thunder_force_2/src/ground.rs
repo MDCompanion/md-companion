@@ -40,6 +40,132 @@ fn near(place: i32, middle: i32) -> i32 {
     ((place - middle + 1024) & 2047) - 1024 + middle
 }
 
+pub struct Cores {
+    stage: i32,
+    origin: [i32; 2],
+    offsets: [[i32; 2]; 4],
+    count: usize,
+}
+
+impl Cores {
+    pub fn targets(&self) -> &[[i32; 2]] {
+        &self.offsets[..self.count]
+    }
+
+    pub fn sample_key(&self) -> (i32, usize) {
+        (self.stage, self.count)
+    }
+
+    /// Use the same plane and sample as the cores. The foreground scrolls at a different rate.
+    pub fn landmarks(&self, rom: &[u8], ram: &[u8], out: &mut Vec<Landmark>) {
+        out.clear();
+        if self.count == 0 {
+            return;
+        }
+        let (core, _) = core_of(self.stage);
+        for enemy in ram[LIST..LIST + ENTRIES * 8].chunks_exact(8) {
+            let wreck = match enemy[2] {
+                kind if kind == core => continue,
+                2..=9 => false,
+                14..=18 => true,
+                _ => continue,
+            };
+            let kind = KINDS + i32::from(enemy[2]) * 16;
+            let size = [rom.u8(kind + 4), rom.u8(kind + 5)];
+            if size.contains(&0) {
+                continue;
+            }
+            let offset = [0, 1].map(|n| {
+                let centre = i32::from(enemy[n]) * 8 + size[n] * 4;
+                near(centre, self.origin[n]) - self.origin[n]
+            });
+            out.push(Landmark { offset, wreck });
+        }
+    }
+}
+
+pub struct Landmark {
+    pub offset: [i32; 2],
+    pub wreck: bool,
+}
+
+/// The cores' kind in a stage, and the way from a record's corner to the middle, by the kind's size. The game lowers its
+/// count of cores in two places, the same in Japan: $45D2, in every stage but 5 ($432E), only for a thing of kind 1 (6 by
+/// 6 cells), and $47F6, in stage 5, only for one of kind 6 (4 by 8).
+fn core_of(stage: i32) -> (u8, [i32; 2]) {
+    if stage == 5 { (6, [16, 32]) } else { (1, [24, 24]) }
+}
+
+/// A core has its stage's kind, whether awake or waiting. A wreck has a different kind.
+pub fn cores(ram: &[u8], previous: Option<Cores>, refresh: bool) -> Option<Cores> {
+    let stage = ram.u16(crate::status::STAGE);
+    let previous = previous.filter(|seen| seen.stage == stage);
+    let remaining = ram.u16(0x9a84) as usize;
+    let list = ram.get(LIST..LIST + ENTRIES * 8)?;
+    if remaining > 4 || [ram.u16(0x8010), ram.u16(0x8012)] != SHIP {
+        return None;
+    }
+    // An empty list while loading isn't evidence that the last core is gone.
+    if remaining == 0 && previous.as_ref().is_none_or(|seen| seen.count > 1) {
+        return None;
+    }
+    // A change of count can't wait for the next regular position sample.
+    if !refresh && previous.as_ref().is_some_and(|seen| seen.count == remaining) {
+        return previous;
+    }
+    let origin = [0, 1].map(|n| ram.u16(CAMERA[n]) + SHIP[n] + 12);
+    let mut offsets = [[0; 2]; 4];
+    let mut count = 0;
+    let (core, middle) = core_of(stage);
+    for enemy in list.chunks_exact(8).filter(|e| e[2] == core) {
+        // Each record gives the corner. Aim at the middle.
+        *offsets.get_mut(count)? = [0, 1].map(|n| near(i32::from(enemy[n]) * 8 + middle[n], origin[n]) - origin[n]);
+        count += 1;
+    }
+    // A stage being loaded or a core blowing up can leave the list and the remaining count out of step.
+    (count == remaining).then_some(Cores { stage, origin, offsets, count })
+}
+
+#[test]
+fn core_changes_between_position_samples() {
+    let mut ram = [0u8; 0x10000];
+    ram[crate::status::STAGE as usize + 1] = 1;
+    ram[0x8011] = SHIP[0] as u8;
+    ram[0x8013] = SHIP[1] as u8;
+    ram[0x99a2..0x99a4].copy_from_slice(&1880u16.to_be_bytes());
+    ram[0x99a4..0x99a6].copy_from_slice(&1936u16.to_be_bytes());
+    assert!(cores(&ram, None, true).is_none());
+
+    // Ship at (2040, 2040), with the second core just across both seams.
+    ram[LIST..LIST + 3].copy_from_slice(&[252, 252, 1]);
+    ram[LIST + 10] = 1;
+    ram[0x9a85] = 2;
+    let both = cores(&ram, None, true).unwrap();
+    assert_eq!(both.targets(), &[[0, 0], [32, 32]]);
+    ram[LIST + 2] = 16;
+    ram[0x9a85] = 1;
+    let last = cores(&ram, Some(both), false).unwrap();
+    assert_eq!(last.targets(), &[[32, 32]]);
+
+    ram[0x9a85] = 0;
+    assert!(cores(&ram, Some(last), false).is_none());
+    ram[0x9a85] = 1;
+    let last = cores(&ram, None, true);
+    ram[LIST + 10] = 16;
+    ram[0x9a85] = 0;
+    let empty = cores(&ram, last, false).unwrap();
+    assert!(empty.targets().is_empty());
+    ram[crate::status::STAGE as usize + 1] = 2;
+    assert!(cores(&ram, Some(empty), true).is_none());
+
+    // In stage 5 the cores are kind 6, and the kind 1 still in the list is not one.
+    ram[crate::status::STAGE as usize + 1] = 5;
+    ram[LIST + 2] = 6;
+    ram[LIST + 10] = 1;
+    ram[0x9a85] = 1;
+    assert_eq!(cores(&ram, None, true).unwrap().targets(), &[[-8, 8]]);
+}
+
 /// The game's own direction, 0 to 15, from a place to the ship ($0108A2).
 fn direction(rom: &[u8], dx: i32, dy: i32) -> i32 {
     let quadrant = (dx < 0) as i32 | ((dy < 0) as i32) << 1;

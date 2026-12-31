@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! The shop: what each sword and armour would change, now and after, with its price and the coins left. The shop itself
-//! passes over whatever the player cannot pay for, so these pages show all twelve things. Work RAM and the cartridge
-//! in, words and figures out.
+//! The shop can skip items the player cannot afford. Show all twelve with prices and coin shortfalls.
 
 use crate::memory::{in_shop, known_layout, ARMOUR, A_PART, BOMBS, COINS, DIFFICULTY, NEW_LIFE, ON_SHOW, SWORD, THING, THINGS};
 use mdpages::ui::thousands;
@@ -109,19 +107,22 @@ pub fn shop_of(rom: &[u8], ram: &[u8]) -> Option<Shop> {
     let idle = (String::new(), format!("You have {} coins", thousands(held)), false);
 
     // Swords.
-    let sword = ram.u16(SWORD).min(LION);
+    let sword = ram.u32(SWORD) as usize;
+    let equipped = SWORDS.get(sword)?[0];
+    let sword = sword as i32;
     let blow = |level: i32| BLOW[level as usize] * if ram.u16(DIFFICULTY) < 2 { 2 } else { 1 };
     let foes = enemies(rom, ram);
     let felled = |level: i32| foes.iter().filter(|&&health| health <= blow(level)).count() as i32;
     let bombs = ram.u16(BOMBS);
     let sword_rows = (0..).zip(&SWORDS[1..]).map(|(i, &[label, what])| {
         let coins = price(i);
-        let mut cells = vec![if coins > held { dear(thousands(coins)) } else { same(thousands(coins)) }];
+        let carried = i + 1 == sword;
+        let mut cells = vec![if !carried && coins > held { dear(thousands(coins)) } else { same(thousands(coins)) }];
         cells.push(change(blow(sword), blow(i + 1)));
         if !foes.is_empty() {
             cells.push(change(felled(sword), felled(i + 1)));
         }
-        let what = if i + 1 == sword { "The sword you carry" } else { what };
+        cells.push(if carried { same("Carried") } else { left(coins, held) });
         CompareRow { label: label.into(), what: Some(what.into()), cells, on: Some(picked(0, 6) == i) }
     });
     let s = picked(0, 6);
@@ -131,10 +132,11 @@ pub fn shop_of(rom: &[u8], ram: &[u8]) -> Option<Shop> {
     if !foes.is_empty() {
         heads.push("1 blow kills".to_string());
     }
+    heads.push("Coins left".to_string());
     let swords = CompareTable {
         title: if s < 0 { "Swords" } else { SWORDS[s as usize + 1][0] }.into(),
         sub: if foes.is_empty() {
-            format!("You carry: {}", SWORDS[sword as usize][0])
+            format!("You carry: {equipped}")
         } else {
             format!("Enemies left on this level: {}", foes.len())
         },
@@ -186,7 +188,7 @@ pub fn shop_of(rom: &[u8], ram: &[u8]) -> Option<Shop> {
     let (p, purse, short) = paying(BOMB);
     let bomb = CompareTable {
         title: "Rune bomb".into(),
-        sub: "Only the Lion Blade uses them".into(),
+        sub: format!("Equipped · {equipped}"),
         price: p,
         purse,
         short,
@@ -194,13 +196,13 @@ pub fn shop_of(rom: &[u8], ram: &[u8]) -> Option<Shop> {
         heads: ["Now", "After"].map(String::from).into(),
         rows: vec![
             row("Rune bombs", None, cell(bombs.to_string(), (bombs + 1).to_string(), 1)),
-            row("Lightning", Some("The Lion Blade spends 1 bomb each time"), lightning),
-            row("Coins", None, cell(thousands(held), thousands((held - price(BOMB)).max(0)), 0)),
+            row("Lightning", Some("1 bomb per bolt"), lightning),
+            row("Coins", None, CompareCell { now: thousands(held), ..left(price(BOMB), held) }),
         ],
         verdict: if lion {
-            "One more lightning: 15 damage to every enemy in view."
+            "A charged bolt deals 15 damage to each enemy in view."
         } else {
-            "No use to you yet: your sword does not spend rune bombs."
+            "Only the Lion Blade can use rune bombs."
         }
         .into(),
         tone: if lion { 1 } else { -1 },

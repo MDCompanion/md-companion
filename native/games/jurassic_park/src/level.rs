@@ -228,8 +228,7 @@ pub const DINOSAURS: [Dinosaur; 7] = [
     Dinosaur { name: "Brachio", kind: 8, strength: 10, hits: [1, 3, 10, 3, 0, 10, 0, 5, 3] },
 ];
 
-/// What the Weapons page puts in a cell: how many hits of a weapon stop it, or what one does instead. `left` is what the
-/// player has of that weapon, which sets the stun gun's charge.
+/// Estimated hits at the highest charge the ammunition allows.
 pub fn needed(d: &Dinosaur, weapon: i32, strength: i32, left: i32) -> Result<i32, &'static str> {
     let at = match weapon {
         STUN_GUN if left < HALF => 8,
@@ -335,15 +334,16 @@ pub fn read(rom: &[u8], ram: &[u8]) -> Seen {
         return Seen::default();
     }
     let raptor = ram.u8(RAPTOR) != 0;
+    let playing = ram.u8(RECORDING) == 0;
     Seen {
         place: place(rom, ram),
-        weapons: (!raptor && ram.u8(RECORDING) == 0).then(|| Weapons {
+        weapons: (playing && !raptor).then(|| Weapons {
             chosen: ram.u16(CHOSEN),
             wanted: 0,
             counts: (1..=WEAPONS).map(|w| ram.u8(COUNTS + w)).collect(),
             near: nearby(ram),
         }),
-        raptor: raptor.then(|| Raptor { energy: energy(ram), difficulty: ram.u16(DIFFICULTY).min(2) }),
+        raptor: (playing && raptor).then(|| Raptor { energy: energy(ram), difficulty: ram.u16(DIFFICULTY) }),
     }
 }
 

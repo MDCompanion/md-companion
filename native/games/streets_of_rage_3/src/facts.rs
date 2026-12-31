@@ -4,7 +4,7 @@
 //! Stage 1. The other releases hit differently and are shown no figures.
 
 use crate::wideview::{GAME_MODE, P1_STATE, P2_AWAY, P2_STATE, PLAYING};
-use shared::streetpages::{name, Foe, Move, Reads, Sheet, Status, Street};
+use shared::streetpages::{name, Beside, Foe, Move, Reads, Sheet, Status, Street};
 use shared::Bytes;
 
 /// The first player's record, and the others'.
@@ -66,26 +66,62 @@ fn status(ram: &[u8]) -> Option<Status> {
     })
 }
 
-fn street(rom: &[u8], ram: &[u8]) -> Option<Street> {
-    let american = rom.u8(0x1f0) == i32::from(b'U') && name_of(rom, 1).as_deref() == Some("Axel");
+/// The American release, the one the figures were read from.
+pub fn american(rom: &[u8]) -> bool {
+    rom.u8(0x1f0) == i32::from(b'U') && name_of(rom, 1).as_deref() == Some("Axel")
+}
+
+fn street(rom: &[u8], ram: &[u8], beside: &Beside) -> Option<Street> {
     let fighter = ram.u8(ME + WHO) - 1;
-    (american && status(ram).is_some() && (0..4).contains(&fighter)).then(|| Street {
+    (american(rom) && status(ram).is_some() && (0..4).contains(&fighter)).then(|| Street {
         fighter: fighter as usize,
         pad: [("special", "A"), ("attack", "B"), ("jump", "C"), ("y", "Y"), ("behind", "Z")].into(),
-        foes: foes(rom, ram),
+        foes: foes(rom, ram, beside),
     })
 }
 
-fn foes(rom: &[u8], ram: &[u8]) -> Vec<Foe> {
+fn foes(rom: &[u8], ram: &[u8], beside: &Beside) -> Vec<Foe> {
     let foe = |slot: i32| {
         let base = FOES + slot * 0x100;
         let (kind, left, full, x) = (ram.u8(base + WHO), ram.u8(base + LEFT), ram.u8(base + FULL), ram.u16(base + X));
-        let seen = (-16..=336).contains(&(x - ram.u16(CAMERA)));
+        let seen = beside.shows(x - ram.u16(CAMERA), -16..=336, base);
         if ram.u16(base) == 0 || !(FIRST_FOE..64).contains(&kind) || !(1..=full).contains(&left) || !seen {
             return None;
         }
         let side = if x < ram.u16(ME + X) { "left" } else { "right" };
-        Some(Foe { slot, kind, name: name_of(rom, kind)?, left, full, guardian: full > BAR, side })
+        Some(Foe { slot, kind, name: name_of(rom, kind)?, left, full, most: 0, guardian: full > BAR, side })
     };
     (0..14).filter_map(foe).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_foe_at_a_side_is_listed_where_it_is_drawn() {
+        let mut rom = vec![0; 0x3400];
+        // The name of number 11: "A" and seven blanks.
+        for (i, c) in (0..).zip(*b"A(((((((") {
+            rom[(NAMES + FIRST_FOE * 16 + i * 2) as usize] = c + 0x8d;
+        }
+        let mut ram = vec![0; 0x10000];
+        let mut put = |at: i32, value: u16| ram[at as usize..][..2].copy_from_slice(&value.to_be_bytes());
+        put(CAMERA, 1000);
+        // Just out and just in at each side, for sides of 80 columns and for the console's picture.
+        for (slot, x) in (0..).zip([-97, -96, -17, -16, 336, 337, 416, 417]) {
+            let base = FOES + slot * 0x100;
+            put(base, 1);
+            put(base + X, (1000 + x) as u16);
+            put(base + WHO - 1, FIRST_FOE as u16);
+            put(base + LEFT, 10 << 8 | 20);
+        }
+        let listed = |sides, figures: Vec<i32>| foes(&rom, &ram, &Beside { sides, figures }).iter().map(|f| f.slot).collect::<Vec<_>>();
+        let all: Vec<i32> = (0..8).map(|slot| FOES + slot * 0x100).collect();
+        assert_eq!(listed([80, 80], all.clone()), [1, 2, 3, 4, 5, 6]);
+        assert_eq!(listed([40, 0], all.clone()), [2, 3, 4], "half of the left side, and black at the right");
+        assert_eq!(listed([0, 0], all.clone()), [3, 4]);
+        // The game holds back all but one of those at the sides.
+        assert_eq!(listed([80, 80], vec![all[5]]), [3, 4, 5]);
+    }
 }

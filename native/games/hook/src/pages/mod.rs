@@ -5,12 +5,13 @@
 mod art;
 mod draw;
 
+use crate::level::same_code;
 use crate::view::{Place, Reader, FULL};
 use art::Art;
 use mdpages::artmap::{Builder, Pace};
 use mdpages::map::{Folding, Follow, Map, MapView, Open};
-use mdpages::ui::{Gesture, Page};
-use mdpages::{Act, Console, Entry, Game, Kept, Room, Style, Wanted};
+use mdpages::ui::{Gesture, Look, Page};
+use mdpages::{Act, Console, Entry, Game, Kept, Now, Room, Style, Wanted};
 use shared::watched::Watched;
 
 /// The name under which the button is kept.
@@ -39,22 +40,33 @@ pub struct Pages {
     art: Builder<Art>,
     view: MapView,
     show: bool,
+    /// Whether the cartridge has the routines the page reads the game by; None until it was seen.
+    code: Option<bool>,
+    /// The game's own letters and colours; none for a cartridge that is not known.
+    look: Option<Look>,
 }
 
 impl Pages {
     pub fn new(kept: &Kept, ratio: f32, run: u32) -> Pages {
         Pages {
             watched: Watched::new(Reader),
-            art: Builder::new(Art, Pace::default(), run),
+            art: Builder::new(Art::default(), Pace::default(), run),
             view: MapView::new(ratio),
             show: kept.is_on(SHOW, false),
+            code: None,
+            look: None,
         }
+    }
+
+    pub fn with_rom(mut self, rom: &[u8]) -> Self {
+        self.look = crate::look::read(rom);
+        self
     }
 
     /// Where the player is, how long they can fly, the button, and once asked for the key to the signs.
     fn words<'a>(&'a self, p: &mut P<'a>, at: &'a Place) {
         p.el("div", &["hk-row"], |p| {
-            p.say("div", &[], &draw::title(at));
+            p.say("div", &["hk-title"], &draw::title(at));
             p.el("div", &["hk-fly"], |p| {
                 p.say("div", &[], "FLY");
                 let part = at.frames as f32 / FULL as f32;
@@ -67,7 +79,7 @@ impl Pages {
                 p.button(names, Act::Do(Ask::Show), |p| p.text(words));
             }
         });
-        p.say("div", &[], draw::flying(at));
+        p.say("div", &[], draw::flying(at, self.show));
         if !self.show || at.spots.is_empty() {
             return;
         }
@@ -83,11 +95,33 @@ impl Pages {
 impl Game for Pages {
     type Ask = Ask;
 
-    const STYLE: Style = Style { sheets: &[draw::STYLE], letters: [5.2, 6.0], look: &[] };
+    const STYLE: Style = Style { sheets: &[draw::STYLE], letters: [5.2, 6.0], look: &[draw::LOOK] };
+
+    fn look(&self) -> Option<&Look> {
+        self.look.as_ref()
+    }
 
     fn after_frame(&mut self, c: &Console, _kept: &mut Kept) {
+        self.code.get_or_insert_with(|| same_code(c.rom));
+        // The builder skips in_play in the dark. A retained map mustn't retain a live cue.
+        self.art.facts.playing = false;
         self.art.after_frame(c);
-        self.watched.after_frame(c);
+        // The map is sampled less often. A pause after landing or running out must keep the latest meter.
+        let fresh = self.watched.after_frame(c);
+        if let Some(at) = self.watched.seen_mut().and_then(|seen| seen.at.as_mut()) {
+            if !fresh {
+                at.read_flight(c.ram);
+            }
+            at.limit_refill(c.ram, self.art.facts.playing);
+        }
+    }
+
+    fn added_now(&self, key: &str) -> Now {
+        match key {
+            _ if self.code != Some(true) => Now::Absent,
+            "way-out" => Now::Chosen(if self.show { "On" } else { "Off" }.into()),
+            _ => Now::Unknown,
+        }
     }
 
     fn entries(&self) -> Vec<Entry> {
@@ -101,7 +135,7 @@ impl Game for Pages {
 
     fn page<'a>(&'a self, _id: &str, room: Room<'a>, p: &mut P<'a>) {
         let wait = |p: &mut P<'a>, words| p.el("div", &["hk"], |p| p.say("div", &["hk-wait"], words));
-        let Some(at) = self.watched.seen().and_then(|v| v.at.as_ref()) else { return wait(p, "Start the game to see the map.") };
+        let Some(at) = self.watched.seen().and_then(|v| v.at.as_ref()) else { return wait(p, "Enter a level.") };
         // In a dark stretch of a cave the last picture stays.
         let part = format!("{}#", at.key);
         let Some(made) = self.art.picture().filter(|made| made.key.starts_with(&part)) else { return wait(p, "Drawing the level…") };
@@ -137,6 +171,9 @@ impl Game for Pages {
 
     fn set_state(&mut self, _state: &str, _frame: u64) {
         self.art.reset();
+        if let Some(at) = self.watched.seen_mut().and_then(|seen| seen.at.as_mut()) {
+            at.clear_refill();
+        }
     }
 
     fn moving(&self, now: f64) -> bool {

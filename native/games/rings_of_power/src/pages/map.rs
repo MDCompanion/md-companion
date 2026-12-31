@@ -71,6 +71,15 @@ impl Chart {
         };
     }
 
+    /// How the map is being looked at, in words.
+    pub fn view(&self) -> &'static str {
+        match self.shown {
+            Shown::Whole => "Overview",
+            Shown::At(Zoom { centre: Some(_), .. }) => "Where dragged",
+            _ => "Following",
+        }
+    }
+
     fn zoom(&self) -> Option<Zoom> {
         match self.shown {
             Shown::Whole => None,
@@ -111,7 +120,7 @@ impl Chart {
     }
 
     pub fn page<'a>(&'a self, p: &mut P<'a>, v: &'a Journey, land: Option<&'a Arc<Land>>, room: Room<'a>) {
-        let (Some(party), Some(s)) = (v.party, v.status) else { return p.text("Start or load a game to see the map.") };
+        let (Some(party), Some(s)) = (v.party, v.status) else { return p.text("Start or load a game.") };
         let near = if v.town.is_empty() { String::new() } else { format!("Near {} · ", v.town) };
         let mut note = format!("{near}{} {}", written(party.x), written(party.y));
         for (what, at) in [("pin", v.pin), ("goal", v.goal_spot())] {

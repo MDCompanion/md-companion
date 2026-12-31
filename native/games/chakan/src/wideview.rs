@@ -86,9 +86,6 @@ impl Scene for Stage {
         let jumped = !std::mem::replace(&mut self.steady, true);
         let margins = self.size.step(wide, dark, jumped).then(|| round.asked.centred(WIDTH, HEIGHT));
         (self.far.left, self.far.right) = margins.map_or((0, 0), |m| (m.left, m.right));
-        if jumped {
-            self.far.forget();
-        }
         margins
     }
 
@@ -124,6 +121,7 @@ impl Scene for Stage {
     }
 
     fn power_on(&mut self, mem: &Mem, watches: &mut Watches) {
+        self.far.forget();
         self.far.watch(mem.rom(), watches);
     }
 
@@ -133,6 +131,9 @@ impl Scene for Stage {
 
     fn keep(&mut self, s: &mut Stream) {
         if s.reading() {
+            // Clear both lists now. The game can build and send a fresh list on frames
+            // that run before the next drawn frame calls before_frame.
+            self.far.forget();
             self.steady = false;
         }
     }

@@ -7,7 +7,7 @@ pub static GAME: Game = Game {
     six_button: false,
     speed_steps: false,
     tall_table: false,
-    button_names: Table(&[]),
+    button_names: Table(&[("A", "Use the mutant power"), ("B", "Attack"), ("C", "Jump"), ("Start", "Pause")]),
     touch_names: Table(&[]),
     right_stick: Table(&[]),
     title_buttons: &[],

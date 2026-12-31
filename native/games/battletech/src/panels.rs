@@ -24,6 +24,13 @@ const MISSION: i32 = 0xcb36;
 const COUNTDOWN: i32 = 0xcafe;
 const STRUCTURE_COUNT: i32 = 0x409e;
 const STRUCTURES: i32 = 0x49ea;
+/// Alshain's mission number, how many structure records it has, and the kinds of its four generators.
+const ALSHAIN: i32 = 1;
+const ALSHAIN_STRUCTURES: i32 = 63;
+const ALSHAIN_GENERATORS: [i32; 4] = [0x18, 0x19, 0x1a, 0x1b];
+/// The long pointing at the mission's block table, and what it holds from Alshain's start on.
+const BLOCK_TABLE: i32 = 0x0030;
+const ALSHAIN_BLOCKS: u32 = 0x0758f8;
 /// The gate on Alshain: its records are cleared when it is opened, not destroyed.
 const GATE: i32 = 0x17;
 /// Kinds the game does not count as buildings: the gate and others.
@@ -40,7 +47,7 @@ const OBJECTIVE_OF_KIND: [&[(i32, i32)]; 5] = [
 ];
 /// For each mission, what a structure leaves behind that an objective needs: the bomb parts and the gene canisters.
 const OBJECTIVE_OF_LEFT: [&[(i32, i32)]; 5] = [&[], &[], &[(0, 1), (1, 1), (2, 1)], &[], &[(4, 2)]];
-const WEAPONS: [&str; 9] =
+pub(crate) const WEAPONS: [&str; 9] =
     ["Machine gun", "Autocannon", "Inferno SRM", "Large laser", "Thunder mine", "PPC", "LRM", "Arrow VI", "Gauss rifle"];
 
 #[derive(Clone, Copy, PartialEq)]
@@ -235,11 +242,17 @@ fn squares(ram: &[u8]) -> String {
         .collect()
 }
 
-/// Off unless the camera is on the map and there is ground there: the maps keep their bytes after a mission.
+/// Off unless the camera is on the map, there is ground there and the mission's table has a building or target, standing
+/// or destroyed. Every mission has some from its start; the opening scenes have other bytes where the maps lie, and none.
+/// The maps and the table keep their bytes after a mission.
 fn map(ram: &[u8]) -> Map {
     let (camera_x, camera_y) = (ram.u16(CAMERA_X), ram.u16(CAMERA_Y));
     let at = Block { x: (camera_x + 160) >> 5, y: (camera_y + 112) >> 5 };
     if at.x >= MAP_COLUMNS || at.y >= MAP_ROWS || ram.u8(GROUND + at.y * MAP_COLUMNS + at.x) == 0 {
+        return Map::default();
+    }
+    let (structures, fallen) = structures(ram);
+    if left_over(ram) || fallen.is_empty() && structures.iter().all(|s| s.kind == "other") {
         return Map::default();
     }
     let solid = objects::solid(ram);
@@ -261,7 +274,6 @@ fn map(ram: &[u8]) -> Map {
             };
             Mark { x: blocks(o.x), y: blocks(o.y), kind }
         });
-    let (structures, fallen) = structures(ram);
     Map {
         on: true,
         width: MAP_COLUMNS,
@@ -275,6 +287,20 @@ fn map(ram: &[u8]) -> Map {
         down: fallen.len() as i32,
         fallen,
     }
+}
+
+/// The table is another mission's, left behind: after a mission the game's opening sets the mission number back to
+/// Alshain and leaves the table. Alshain's own has 63 records, four of them its generators, which keep their kind when
+/// destroyed. With Alshain's number it is left over when both the count and the generators are missing, or when the
+/// block table is another mission's and the count or the generators are missing. So a mission in play never loses its
+/// map, even if one of these values were wrong.
+fn left_over(ram: &[u8]) -> bool {
+    let number = ram.u16(STRUCTURE_COUNT);
+    let count = number == ALSHAIN_STRUCTURES;
+    let generator = (0..number.min(200)).any(|i| ALSHAIN_GENERATORS.contains(&ram.u16(STRUCTURES + i * 12 + 10)));
+    let blocks = ram.u32(BLOCK_TABLE);
+    let others = blocks != 0 && blocks != ALSHAIN_BLOCKS;
+    ram.u16(MISSION) == ALSHAIN && (!count && !generator || others && !(count && generator))
 }
 
 /// The structures standing, and where the destroyed ones stood.
@@ -315,4 +341,88 @@ fn structures(ram: &[u8]) -> (Vec<Structure>, Vec<Point>) {
         standing.push(Structure { x: place.x, y: place.y, kind, objective, now });
     }
     (standing, fallen)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn put(ram: &mut [u8], at: i32, word: u16) {
+        let at = at as usize;
+        ram[at..at + 2].copy_from_slice(&word.to_be_bytes());
+    }
+
+    fn on(ram: &[u8]) -> [bool; 3] {
+        let views = Views::read(ram);
+        [views.map.on, views.mech.on, views.missions.on]
+    }
+
+    #[test]
+    fn a_mission_is_on_only_with_its_structures() {
+        // The opening scenes: other bytes where the maps lie, the camera in the corner, the first mission's number.
+        let mut ram = vec![0u8; 0x10000];
+        ram[BUILDINGS as usize..(GROUND + MAP_COLUMNS * MAP_ROWS) as usize].fill(7);
+        put(&mut ram, MISSION, 1);
+        for number in [0, 201, 0xffff] {
+            put(&mut ram, STRUCTURE_COUNT, number);
+            assert_eq!(on(&ram), [false; 3], "{number} records");
+        }
+        // Comstar with one building, standing and then destroyed.
+        put(&mut ram, MISSION, 4);
+        table(&mut ram, &[(0x05, 1)]);
+        assert_eq!(on(&ram), [true; 3]);
+        put(&mut ram, STRUCTURES, 0);
+        assert_eq!(on(&ram), [true; 3]);
+        assert_eq!(Views::read(&ram).map.down, 1);
+    }
+
+    /// A structure table with this many standing records of each kind.
+    fn table(ram: &mut [u8], kinds: &[(u16, i32)]) {
+        let mut number = 0;
+        for &(kind, many) in kinds {
+            for _ in 0..many {
+                for (i, word) in (0..).zip([420, 672, 144, 280, 0xffff, kind]) {
+                    put(ram, STRUCTURES + number * 12 + i * 2, word);
+                }
+                number += 1;
+            }
+        }
+        put(ram, STRUCTURE_COUNT, number as u16);
+    }
+
+    #[test]
+    fn the_last_mission_does_not_stay_on_the_panels() {
+        let ground = GROUND as usize..(GROUND + MAP_COLUMNS * MAP_ROWS) as usize;
+        let mut ram = vec![0u8; 0x10000];
+        ram[ground.clone()].fill(7);
+        // Comstar in play, then the opening after it: Alshain's number first, other ground later.
+        put(&mut ram, MISSION, 4);
+        table(&mut ram, &[(0x16, 2), (0x12, 10), (0x13, 21), (0x1f, 32)]);
+        assert_eq!(on(&ram), [true; 3]);
+        put(&mut ram, MISSION, 1);
+        assert_eq!(on(&ram), [false; 3]);
+        ram[ground].fill(9);
+        assert_eq!(on(&ram), [false; 3]);
+        // Alshain in play, whole and with everything destroyed.
+        table(&mut ram, &[(0x18, 1), (0x19, 1), (0x1a, 1), (0x1b, 1), (0x17, 4), (0x13, 55)]);
+        assert_eq!(on(&ram), [true; 3]);
+        for i in 0..63 {
+            put(&mut ram, STRUCTURES + i * 12, 0);
+        }
+        assert_eq!(on(&ram), [true; 3]);
+        // The number of records or a generator alone is enough for the map to stay.
+        table(&mut ram, &[(0x13, 63)]);
+        assert_eq!(on(&ram), [true; 3]);
+        table(&mut ram, &[(0x13, 1), (0x18, 1)]);
+        assert_eq!(on(&ram), [true; 3]);
+        // With another mission's block table (Comstar's), one of the two is not enough.
+        let block = BLOCK_TABLE as usize..BLOCK_TABLE as usize + 4;
+        ram[block].copy_from_slice(&0x08478cu32.to_be_bytes());
+        table(&mut ram, &[(0x13, 63)]);
+        assert_eq!(on(&ram), [false; 3]);
+        table(&mut ram, &[(0x13, 1), (0x18, 1)]);
+        assert_eq!(on(&ram), [false; 3]);
+        table(&mut ram, &[(0x18, 1), (0x19, 1), (0x1a, 1), (0x1b, 1), (0x17, 4), (0x13, 55)]);
+        assert_eq!(on(&ram), [true; 3]);
+    }
 }

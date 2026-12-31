@@ -3,6 +3,36 @@
 //! counts green, a mission still to do orange, the briefing yellow; a figure that runs low turns yellow and then orange, at
 //! the amounts the game itself uses.
 
+use mdpages::gamestyle::{self, Source, StyleFacts};
+use mdpages::ui::{contrast, Look};
+
+/// Both games pack 63 pause tiles like the terrain. Tile zero is blank, so leave
+/// the frame clear until the pause screen supplies its actual box tiles.
+pub fn from_rom(style: &StyleFacts, rom: &[u8], font: usize, palette: usize) -> Option<Look> {
+    let packed = rom.get(font..)?;
+    if packed.get(..4)? != (63u32 * 32).to_be_bytes() || style.last_code >= 63 {
+        return None;
+    }
+    let mut cram = [0; 64];
+    for (word, pair) in cram.iter_mut().zip(rom.get(palette..)?.get(..128)?.chunks_exact(2)) {
+        *word = u16::from_be_bytes([pair[0], pair[1]]);
+    }
+    let words = crate::level::set_tiles(rom, i32::try_from(font).ok()?);
+    if words.len() != 63 * 16 {
+        return None;
+    }
+    let tiles: Vec<_> = words.into_iter().flat_map(u16::to_be_bytes).collect();
+    let facts = StyleFacts {
+        font_tile: 0,
+        capitals: true,
+        frame: Some([0; 9]),
+        frame_line: Some(0),
+        ..*style
+    };
+    let look = gamestyle::read_from(&facts, &Source { vram: &tiles, cram: &cram, reg: &[0; 24] })?;
+    (contrast(look.text, look.back) >= 4.5).then_some(look)
+}
+
 /// The size of plain letters and of headings, in layout units.
 pub const BODY: f32 = 5.2;
 pub const HEAD: f32 = 6.0;

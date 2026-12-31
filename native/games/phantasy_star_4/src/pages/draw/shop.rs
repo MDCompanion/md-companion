@@ -5,7 +5,7 @@
 
 use super::look::{card, page, words, Sight, P};
 use crate::pages::read::camp::{Camp, Kind, Outcome};
-use crate::pages::read::gear::{Compared, Shop};
+use crate::pages::read::gear::{Change, Compared, Shop};
 use crate::pages::read::rom::titled;
 use mdpages::ui::{thousands, when};
 
@@ -59,6 +59,29 @@ fn portrait(p: &mut P, s: &Sight, m: &Compared, scale: f32) {
     }
 }
 
+/// The thing taken off for it, in words; none for an empty place.
+fn worn_for(replaces: &[String]) -> Option<String> {
+    let worn: Vec<String> = replaces.iter().filter(|r| *r != "Empty").map(|r| titled(r)).collect();
+    (!worn.is_empty()).then(|| format!("for {}", worn.join(", ")))
+}
+
+fn gains(p: &mut P, changes: &[Change], terse: bool) {
+    if changes.is_empty() {
+        return p.say("span", &[], "No change");
+    }
+    p.el("span", &["gains"], |p| {
+        for (stat, name) in FIGURES {
+            for c in changes.iter().filter(|c| c.stat == stat) {
+                p.el("span", &["line"], |p| {
+                    change(p, c.difference);
+                    let after = if terse { String::new() } else { format!(" {}", c.after) };
+                    p.say("span", &["nowrap"], &format!("{name}{after}"));
+                });
+            }
+        }
+    });
+}
+
 fn member(p: &mut P, s: &Sight, m: &Compared, row: Row) {
     p.el("div", &["box m", row.mark], |p| {
         portrait(p, s, m, if s.narrow() { 1.0 } else { 2.0 });
@@ -67,34 +90,29 @@ fn member(p: &mut P, s: &Sight, m: &Compared, row: Row) {
                 p.say("span", &["t5"], &titled(&m.name));
                 return p.say("span", &[], if m.equipped { "Already equipped" } else { "Can wear it" });
             }
+            if let Some(other) = &m.other {
+                p.say("span", &["t5"], &titled(&m.name));
+                for (slot, replaces, changes) in [(m.slot, &m.replaces, &m.changes), (other.slot, &other.replaces, &other.changes)] {
+                    p.el("span", &["line apart"], |p| {
+                        p.say("span", &["cyan"], &format!("{slot} hand"));
+                        p.say("span", &[], &worn_for(replaces).unwrap_or_else(|| "free".into()));
+                    });
+                    gains(p, changes, row.terse);
+                }
+                return;
+            }
             p.el("span", &["line apart"], |p| {
                 p.say("span", &["t5"], &titled(&m.name));
-                let worn: Vec<String> = m.replaces.iter().filter(|r| *r != "Empty").map(|r| titled(r)).collect();
                 let instead = if row.off {
                     "without it".into()
                 } else if m.equipped {
                     "Wears it already".into()
-                } else if worn.is_empty() {
-                    format!("{} free", m.slot)
                 } else {
-                    format!("for {}", worn.join(", "))
+                    worn_for(&m.replaces).unwrap_or_else(|| format!("{} free", m.slot))
                 };
                 p.say("span", &[], &instead);
             });
-            if m.changes.is_empty() {
-                return p.say("span", &[], "No change");
-            }
-            p.el("span", &["gains"], |p| {
-                for (stat, name) in FIGURES {
-                    for c in m.changes.iter().filter(|c| c.stat == stat) {
-                        p.el("span", &["line"], |p| {
-                            change(p, c.difference);
-                            let after = if row.terse { String::new() } else { format!(" {}", c.after) };
-                            p.say("span", &["nowrap"], &format!("{name}{after}"));
-                        });
-                    }
-                }
-            });
+            gains(p, &m.changes, row.terse);
         });
     });
 }

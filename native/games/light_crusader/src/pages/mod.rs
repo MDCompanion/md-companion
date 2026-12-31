@@ -14,6 +14,7 @@ use mdpages::beside::Helper;
 use mdpages::compare::{draw, Scales};
 use mdpages::ui::{Gesture, Look, Page};
 use mdpages::{Act, Console, Entry, Game, Kept, Room, Style, Wanted};
+use shared::added::Now;
 use shared::opened::Opened;
 use shared::serde_json;
 use shared::watched::Watched;
@@ -96,6 +97,11 @@ impl Pages {
         }
     }
 
+    pub(crate) fn with_rom(mut self, rom: &[u8]) -> Self {
+        self.style.start(rom);
+        self
+    }
+
     fn compared(&self) -> Option<&Compared> {
         self.watched.seen()?.compare.as_ref()
     }
@@ -153,11 +159,11 @@ const LOOK: &str = "
 
 fn waiting(id: &str) -> &'static str {
     match id {
-        "jump" => "Not in play: the jump helper starts once David enters the castle.",
-        "map" => "Not in play: the map starts once David enters the castle.",
-        "status" => "Not in play: the status card fills once David enters the castle.",
+        "jump" => "Jump help starts when David enters the castle.",
+        "map" => "The map opens when David enters the castle.",
+        "status" => "Status appears when David enters the castle.",
         COMPARE => "",
-        _ => "Start a game to see this.",
+        _ => "Start a game.",
     }
 }
 
@@ -216,6 +222,20 @@ impl Game for Pages {
         self.style.look(self.compared().is_some_and(|c| c.kind.is_deal()))
     }
 
+    fn added_now(&self, key: &str) -> Now {
+        let guide = self.watched.view.guide;
+        let on = match key {
+            "whole-room" => self.whole_room,
+            "map-zoom" => return Now::Chosen(if self.zoom.is_some() { "Custom" } else { "Fit" }.into()),
+            "marks" => guide.marks,
+            "how" => guide.how,
+            "answer" => guide.answer,
+            "mixes" => guide.spells,
+            _ => return Now::Unknown,
+        };
+        Now::Chosen(if on { "On" } else { "Off" }.into())
+    }
+
     fn entries(&self) -> Vec<Entry> {
         let compare = self.compared().map(|c| (COMPARE, c.kind.title()));
         ALL.into_iter().chain(compare).map(|(id, title)| Entry::new(id, title)).collect()
@@ -232,7 +252,8 @@ impl Game for Pages {
     }
 
     fn page<'a>(&'a self, id: &str, room: Room<'a>, p: &mut P<'a>) {
-        let Some(views) = self.watched.seen() else { return };
+        let wait = |p: &mut P| p.el("div", &["lc"], |p| p.say("div", &[], waiting(id)));
+        let Some(views) = self.watched.seen() else { return wait(p) };
         if let Some((id, _)) = ALL.iter().find(|page| page.0 == id) {
             self.before.set(id);
         }
@@ -251,7 +272,7 @@ impl Game for Pages {
                 written(p, s, &buttons, move |w, _| write::elements(w, v, guide));
             }
             (COMPARE, Views { compare: Some(v), .. }) => compare(p, s, v),
-            _ => p.el("div", &["lc"], |p| p.say("div", &[], waiting(id))),
+            _ => wait(p),
         }
     }
 

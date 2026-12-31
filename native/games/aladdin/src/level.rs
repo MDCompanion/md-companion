@@ -12,7 +12,7 @@
 //!   - a foe's slot holds at +1 the hits it takes before the last one.
 
 use crate::sleeping::{kind_art, objects, pieces, SLOTS, WAITING};
-use crate::status::{aladdin_view, AladdinView, LEVELS, RAM};
+use crate::status::{aladdin_view, gems_and_lives, AladdinView, LEVELS, RAM};
 use crate::wideview::{layout_of, GAME_STATE};
 use shared::facts::Table;
 use shared::{Bytes, View};
@@ -218,10 +218,11 @@ pub struct Trade {
     /// Lives after a continue at this difficulty.
     pub again: i32,
     pub tokens: i32,
+    pub at_stall: bool,
     /// The Genie's bonus is on the screen.
     pub bonus: bool,
 }
-say::fields!(Trade { gems, lives, wishes, again, tokens, bonus });
+say::fields!(Trade { gems, lives, wishes, again, tokens, at_stall, bonus });
 
 pub struct PagesView {
     pub on: bool,
@@ -421,12 +422,31 @@ pub fn guardian(ram: &[u8]) -> Option<Guardian> {
     (gold && ram.u8(0xf112) == 0).then(|| of(&GOLD, 10 - ram.u8(0xf125)))
 }
 
+fn touches_stall(ram: &[u8]) -> bool {
+    // Each collision pass clears the last contact ($1ABB78). Type $7E dispatches to the pedlar via $1EB6.
+    ram.u8(0xf0f6) == 0x7e
+}
+
+impl PagesView {
+    /// A tap can open the page between samples. Only a full sample can make a new offer.
+    pub(super) fn expire_offer(&mut self, ram: &[u8]) {
+        let Some(t) = self.trade.as_mut().filter(|t| t.at_stall) else { return };
+        if LEVELS.get(ram.u16(GAME_STATE)).copied() != Some(self.level) || gems_and_lives(ram) != (t.gems, t.lives) {
+            // A purchase can change the number of wishes too. Wait for all the figures together.
+            self.trade = None;
+        } else {
+            t.at_stall = touches_stall(ram);
+        }
+    }
+}
+
 /// What the pedlar and the Genie work with; None outside a game.
 pub fn trade(ram: &[u8]) -> Option<Trade> {
-    let bonus = ram.u16(GAME_STATE) == BONUS;
-    let digit = |at: i32| ram.u8(at) - 0x30;
-    let (gems, lives) = (digit(RAM.gems) * 10 + digit(RAM.gems + 1), digit(RAM.lives));
-    let sound = (bonus || LEVELS.get(ram.u16(RAM.state)).is_some()) && (0..100).contains(&gems) && (0..10).contains(&lives);
+    let state = ram.u16(GAME_STATE);
+    let bonus = state == BONUS;
+    let (gems, lives) = gems_and_lives(ram);
+    let sound = (bonus || LEVELS.get(state).is_some()) && gems >= 0 && (0..10).contains(&lives);
     let again = [5, 3, 2].get(ram.u8(DIFFICULTY) as usize).copied().unwrap_or(3);
-    sound.then(|| Trade { gems, lives, wishes: ram.u8(RAM.continues), again, tokens: ram.u8(TOKENS), bonus })
+    let at_stall = !bonus && touches_stall(ram);
+    sound.then(|| Trade { gems, lives, wishes: ram.u8(RAM.continues), again, tokens: ram.u8(TOKENS), at_stall, bonus })
 }

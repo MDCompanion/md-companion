@@ -359,10 +359,19 @@ pub struct GemsView {
     pub found: usize,
     /// The nearest one, once asked for.
     pub nearest: Option<Vec<String>>,
+    /// That the list is short of the gems the game holds; for the page alone.
+    pub short: Option<String>,
 }
 say::fields!(GemsView { rows, left, total, found, nearest });
 
 const MOST_GEMS: i32 = 15;
+
+/// What the page says of a list that lacks places: each spirit has `MOST_GEMS` gems in the game. Only the US copy's list
+/// has been compared with the guides.
+fn listed_short(us: bool, listed: usize) -> Option<String> {
+    let all = SPIRITS.len() * MOST_GEMS as usize;
+    (us && listed < all).then(|| format!("{listed} of the {all} gem places are listed."))
+}
 
 /// What a spirit does with so many gems, from the spirits' own routines; in two parts, of which the second alone tells the
 /// difference.
@@ -410,7 +419,7 @@ pub fn all_gems(atlas: &Atlas) -> Vec<Gem> {
 
 impl GemsView {
     /// `ways`: those from the room `from`, when the player wants to know where the gems are.
-    pub fn read(atlas: &Atlas, gems: &[Gem], ram: &[u8], names: &Names, from: i32, ways: Option<&Ways>) -> GemsView {
+    pub fn read(atlas: &Atlas, gems: &[Gem], ram: &[u8], names: &Names, from: i32, ways: Option<&Ways>, us: bool) -> GemsView {
         let row = |spirit: usize| {
             let count = ram.u8(STONES + spirit as i32);
             let now = does(spirit, count);
@@ -440,6 +449,18 @@ impl GemsView {
             }
             Some(words)
         });
-        GemsView { rows: (0..4).map(row).collect(), left, total: gems.len(), found: gems.len() - open.len(), nearest }
+        GemsView { rows: (0..4).map(row).collect(), left, total: gems.len(), found: gems.len() - open.len(), nearest, short: listed_short(us, gems.len()) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_short_list_is_told_for_the_us_copy_only() {
+        assert_eq!(listed_short(true, 57).as_deref(), Some("57 of the 60 gem places are listed."));
+        assert_eq!(listed_short(true, 60), None);
+        assert_eq!(listed_short(false, 57), None);
     }
 }

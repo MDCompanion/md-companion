@@ -2,11 +2,17 @@
 //! Implements the host's `Program`: which cartridge is played and whether it runs, what each screen shows, where input
 //! goes, and when things are saved.
 
+mod bios;
 mod report;
 mod saves;
+mod update;
+#[cfg(windows)]
+mod windows;
 
+use self::bios::Bios;
 use self::report::Report;
 use self::saves::Saves;
+use self::update::Update;
 use crate::beside::Beside;
 use crate::buttons::{self, Buttons};
 use crate::carrying;
@@ -14,6 +20,7 @@ use crate::desk::Desk;
 use crate::find::{Found, Wanted};
 use crate::notes::Notes;
 use crate::over::{self, Over, Pressed};
+use crate::ownsize::OwnSized;
 use crate::page::{screen_size, Brush};
 use crate::panels::Panels;
 use crate::play::{Begin, Play, Saved, Start, Unreadable};
@@ -23,6 +30,7 @@ use crate::roms::{place_name, News, Roms};
 use crate::games::title;
 use crate::{clock, earlier, log, pads};
 use mdhost::look::{Effect, Filter, Look};
+use mdhost::pad::RIGHT_STICK;
 use mdhost::sleep::Choice;
 use mdhost::{About, Area, Ask, Canvas, Event, Next, Program, Screen, Shell, Size, Step, Touch};
 use mdmenus::facts::{self, Chosen};
@@ -32,10 +40,12 @@ use mdprogram::disk::{now, Folder};
 use mdprogram::gamelist::PlayClock;
 use mdprogram::keeper::Keeper;
 use mdprogram::keys::{key_name, pad_name, Nav, Pad, PanelButtons, System, SELECT};
+use mdprogram::rom::Console;
 use mdprogram::saves::{Place, DAMAGED, UNREADABLE};
 use mdprogram::settings::{Device, Settings, Shape};
 use mdprogram::store::Store;
-use mdprogram::carry;
+use mdprogram::{carry, library};
+use shared::pages::{BUTTONS, UNASSIGNED};
 use shared::touch::{Finger, Fingers, BACKSPACE, ENTER};
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::Arc;
@@ -54,8 +64,24 @@ const COUNT_EVERY: u32 = 300;
 
 /// The folder picked for ROMs. `Settings::take_in` leaves keys like this one out, so it never goes to another device.
 pub(crate) const ROM_FOLDER: &str = "device.romFolder";
+
+// Slot zero keeps the original setting and all its existing relative paths.
+// Never renumber slots when a card is out or a grant is renewed.
+fn rom_folders(settings: &Settings) -> Vec<String> {
+    let mut folders = Vec::new();
+    if let Some(first) = settings.raw(ROM_FOLDER) {
+        folders.push(first.to_string());
+        while let Some(next) = settings.raw(&format!("{ROM_FOLDER}.{}", folders.len())) {
+            folders.push(next.to_string());
+        }
+    }
+    folders
+}
 /// The folder that saves are also kept in.
 pub(crate) const SAVES_FOLDER: &str = "device.savesFolder";
+/// The folders chosen for the BIOS of each Sega CD. They stay on this device too, and may all be the same one.
+const BIOS_FOLDERS: [(Console, &str); 3] =
+    [(Console::Overseas, "device.biosFolderUS"), (Console::Europe, "device.biosFolderEurope"), (Console::Japan, "device.biosFolderJapan")];
 /// Devices with a controller of their own, which Android may list late or not at all.
 const OWN_PAD: [&str; 3] = ["Retroid Pocket Duo", "Retroid Pocket Flip2", "Retroid Pocket Flip2 (D1100)"];
 
@@ -75,6 +101,9 @@ const PICK_EXPORT: u16 = 3;
 const PICK_IMPORT: u16 = 4;
 const PICK_SAVES: u16 = 5;
 const PICK_REPORT: u16 = 6;
+/// For a disc that waits, and from Add games: the answer can come after the system ended the app meanwhile.
+const PICK_BIOS: u16 = 7;
+const PICK_BIOS_ADD: u16 = 8;
 
 /// The numbers of the program's own questions, which come back with `Chosen::Answer`.
 const ASK_OTHER_COPY: u32 = 1;
@@ -85,6 +114,8 @@ const ASK_NEWER: u32 = 5;
 const ASK_INCOMPLETE: u32 = 6;
 const ASK_NO_IMPORT: u32 = 8;
 const ASK_NEW_GAME: u32 = 7;
+const ASK_UPDATE: u32 = 9;
+const ASK_BIOS: u32 = 10;
 
 pub fn make(about: About, shell: Arc<dyn Shell>) -> Box<dyn Program> {
     Box::new(App::new(about, shell))
@@ -100,6 +131,8 @@ struct Shown {
 }
 
 pub struct App {
+    #[cfg(windows)]
+    windows: windows::Migration,
     shell: Arc<dyn Shell>,
     keeper: Arc<Keeper>,
     desk: Desk,
@@ -114,26 +147,36 @@ pub struct App {
     current: Option<Found>,
     /// Another app opened it: there is no list to go back to.
     launched: bool,
+    /// The same for the cartridge on its way. It counts only once that one takes the running game's place.
+    coming_launched: bool,
     /// Paused by the player, not by an open menu.
     paused: bool,
     /// No frame was drawn yet: `make_ready` runs first.
     fresh: bool,
     /// The ROM folders were scanned at least once since the start.
     scanned: bool,
+    /// The last folder selection, even when the same folder was picked again.
+    folder_pick: u64,
     /// The line under the list is about the scan of the folders.
     looking: bool,
-    /// The line under the list is from the start of the program. It stays until the player has seen it in a game.
-    first: bool,
+    /// What the start of the program had to say. It stays in the line under the list, before anything newer, until the
+    /// player picks a game there, or has seen it in a game that another app started.
+    first: String,
     /// The ticket of the cartridge being opened.
     coming: Option<u32>,
     tickets: u32,
+    /// For the detailed log: when a cartridge or disc was asked for, then until its first frame whether it is a disc.
+    open_asked: Option<Instant>,
+    first_frame: Option<(Instant, bool)>,
     /// A cartridge whose save cannot be read, until the player answers.
     refused: Option<Found>,
     /// What to do if the player leaves although something is not saved.
     leaving: Option<Chosen>,
     saves: Saves,
+    bios: Bios,
+    update: Update,
 
-    menus: Option<Menus>,
+    pub menus: Option<Menus>,
     brush: Brush,
     notes: Option<Notes>,
     /// The game's pages, on the second screen or over the game.
@@ -144,6 +187,8 @@ pub struct App {
     folded: bool,
     /// The small box beside the game's own lists, on such a device.
     beside: Option<Beside>,
+    /// The game's status and speech, where they have a size of their own.
+    own_sized: OwnSized,
     /// When the pages were last updated.
     pages_updated: Instant,
     /// Something on the pages is animated while the game is paused.
@@ -160,8 +205,12 @@ pub struct App {
     /// The host's buttons that are down, by controller.
     held: Vec<(i32, u32)>,
     panel_buttons: PanelButtons,
+    /// The right stick was near its middle since it last went to another tab.
+    stick_rested: bool,
     /// The finger that is on the menus.
     finger: Option<i32>,
+    /// Only a tap begun on the paused game may resume it on release.
+    pause_finger: Option<i32>,
     fingers: Fingers,
     /// The menus need another update soon.
     busy: bool,
@@ -186,30 +235,37 @@ pub struct App {
 
 impl App {
     pub fn new(about: About, shell: Arc<dyn Shell>) -> App {
+        // First, so that a fault from here on is told of next time.
+        let stopped = shell.stopped(&about.version);
         let folder = |name: &str| Box::new(Folder::new(about.data.join(name)));
         let mut store = Store::new(folder("saves"), folder("own"));
         let mut said = Vec::new();
         // Before any save is read.
         match carry::recover(&mut store) {
-            Ok(true) => said.push("An import of saves was cut short. Your saves are as they were before it.".into()),
+            Ok(true) => said.push("Import interrupted. Previous saves restored.".into()),
             Ok(false) => {}
             Err(why) if store.holds() => {
-                said.push(format!("An import of saves was cut short: a save {why}. {}", carrying::not_back(store.held(), &|id| title(id).into())));
+                said.push(format!("Import interrupted: a save {why}. {}", carrying::not_back(store.held(), &|id| title(id).into())));
             }
-            Err(_) => said.push("An import of saves was cut short, and its list of what it replaced is damaged. Some saves may be those of the file.".into()),
+            Err(_) => said.push("Import interrupted. The recovery record is damaged. Some saves may have been replaced.".into()),
         }
         let (mut settings, troubles) = Settings::load(&store);
+        #[cfg(windows)]
+        let migration = windows::Migration::new(&about, &mut store);
         let android = about.system.starts_with("Android");
         let came = if android { earlier::bring(&about.data, &about.version, &mut store, &mut settings) } else { Default::default() };
         said.extend(came.lines);
         said.extend(troubles.iter().map(|(file, why)| {
-            let now = if settings.locked(file) { "It stays as it is." } else { "What the version before kept takes its place." };
+            let now = if settings.locked(file) { "File unchanged." } else { "Using the previous version's copy." };
             format!("{file} {why}. {now}")
         }));
+        said.extend(stopped.clone());
 
         // On these a second screen is built into the device.
         let own_screens = android || about.handheld;
         let own_pad = about.handheld || OWN_PAD.iter().any(|model| model.eq_ignore_ascii_case(&about.model));
+        // This model only: what other handhelds send has not been seen.
+        let duo_letters = about.model.eq_ignore_ascii_case("Retroid Pocket Duo");
         let starting = Device { handheld: true, touch_first: true, second_display: about.two_screens, a_right: about.handheld };
         if !came.settings_wait {
             settings.first_start(starting, own_screens);
@@ -220,12 +276,14 @@ impl App {
             touch: true,
             own_pad,
             pad_only: own_pad,
+            duo_letters,
             shape: Shape::Handheld,
             full_screen: true,
             types: android,
             picks: about.pickers,
             without: if android { &WITHOUT[2..] } else { WITHOUT },
             version: about.version.clone(),
+            stopped: stopped.unwrap_or_default(),
             ..Default::default()
         };
 
@@ -239,10 +297,15 @@ impl App {
         // Its last two names, as in `roms/megadrive`.
         let own_name = own[0].iter().rev().take(2).map(|name| name.to_string_lossy()).collect::<Vec<_>>();
         let own_name = own_name.into_iter().rev().collect::<Vec<_>>().join("/");
-        let picked = settings.raw(ROM_FOLDER).map(String::from);
-        let roms = Roms::new(own, about.data.join("export.tmp"), picked, shell.clone(), keeper.clone(), about.version.clone(), tell);
+        let mut picked = rom_folders(&settings).into_iter();
+        let roms = Roms::new(own, about.data.join("export.tmp"), picked.next(), shell.clone(), keeper.clone(), about.version.clone(), tell);
+        for place in picked {
+            roms.pick(place);
+        }
 
         let mut app = App {
+            #[cfg(windows)]
+            windows: migration,
             keeper,
             desk: Desk::new(Facts { device, ..Default::default() }, settings),
             version: about.version,
@@ -253,16 +316,22 @@ impl App {
             play: None,
             current: None,
             launched: false,
+            coming_launched: false,
             paused: false,
             fresh: false,
             scanned: false,
+            folder_pick: 0,
             looking: false,
-            first: !said.is_empty(),
+            first: said.join(" "),
             coming: None,
             tickets: 0,
+            open_asked: None,
+            first_frame: None,
             refused: None,
             leaving: None,
             saves: Saves::default(),
+            bios: Bios::new(about.pickers || shell.can_pick_bios()),
+            update: Update::new(&*shell, about.data.join("update.apk")),
             menus: None,
             brush: Brush::default(),
             notes: None,
@@ -270,6 +339,7 @@ impl App {
             over: None,
             folded: false,
             beside: None,
+            own_sized: OwnSized::default(),
             pages_updated: Instant::now(),
             gliding: false,
             look: Look::default(),
@@ -280,7 +350,9 @@ impl App {
             shown: Shown::default(),
             held: Vec::new(),
             panel_buttons: PanelButtons::default(),
+            stick_rested: true,
             finger: None,
+            pause_finger: None,
             fingers: Fingers::default(),
             busy: false,
             ticked: Instant::now(),
@@ -296,9 +368,14 @@ impl App {
             asked_name: false,
             shell,
         };
-        app.desk.facts.list.line = said.join(" ");
+        app.desk.facts.list.line.clone_from(&app.first);
+        #[cfg(windows)]
+        { app.desk.facts.carry.older = app.windows.enabled(); }
+        app.desk.facts.device.updates = app.update.offered();
+        app.controllers.duo_letters = duo_letters;
         app.desk.facts.carry.undo = carry::can_undo(&app.keeper.store());
         app.roms.share(app.desk.settings.raw(SAVES_FOLDER).map(String::from), false);
+        app.roms.set_bios_folders(app.bios_folders());
         app.desk.facts.folder.name = own_name;
         app.name_folder();
         app.list_games();
@@ -335,19 +412,29 @@ impl App {
     /// A line for the player: over the game, or under the list.
     fn say(&mut self, line: impl Into<String>) {
         let line = line.into();
+        if let (None, Some(play)) = (&self.notes, &mut self.play) {
+            // Another app started the game, and there is no screen yet: `sync` shows the line once there is.
+            return play.say(line);
+        }
         self.record.event(&line);
         match &mut self.notes {
             Some(notes) if self.play.is_some() => notes.say(line),
             _ => {
                 self.looking = false;
-                self.desk.facts.list.line = line;
+                self.desk.facts.list.line = if self.first.is_empty() { line } else { format!("{} {line}", self.first) };
                 self.refresh_menus();
             }
         }
     }
 
     fn name_folder(&mut self) {
-        let picked = self.desk.settings.raw(ROM_FOLDER).map(place_name);
+        let bios = self.bios.offered.then(|| crate::bios::row(&self.bios_folders()));
+        let picked = match rom_folders(&self.desk.settings).as_slice() {
+            [] => None,
+            [one] => Some(place_name(one)),
+            many => Some(format!("{} ROM folders", many.len())),
+        };
+        self.desk.facts.folder.bios = bios;
         let folder = &mut self.desk.facts.folder;
         folder.opens_files = self.desk.facts.device.picks;
         if !folder.opens_files {
@@ -376,7 +463,7 @@ impl App {
         self.opened();
         if self.scanned {
             // Files may have come meanwhile.
-            self.roms.scan();
+            self.roms.scan(None);
         }
     }
 
@@ -397,16 +484,24 @@ impl App {
             match news {
                 News::Games(line) => {
                     // An empty line clears only the scan's own message.
-                    if !self.first && (!line.is_empty() || self.looking) {
+                    if self.first.is_empty() && (!line.is_empty() || self.looking) {
                         self.looking = !line.is_empty();
                         facts.list.line = line;
                     }
-                    self.list_games();
+                    // Opening Games or Saves rebuilds the rows, so play needn't wait for the library lock on each scan update.
+                    if !self.looking || !self.running() {
+                        self.list_games();
+                    }
                 }
                 News::Files(files) => {
                     self.scanned = true;
                     facts.folder.files = files;
                     self.name_folder();
+                }
+                News::FolderRead(pick) => {
+                    if pick == self.folder_pick {
+                        facts.folder.reading = false;
+                    }
                 }
                 News::Adding(adding) => {
                     if adding.is_some() {
@@ -417,21 +512,31 @@ impl App {
                 News::Report(report) => facts.folder.report = report,
                 News::Found(ticket, found) if self.coming == Some(ticket) => {
                     self.coming = None;
-                    let first = std::mem::take(&mut facts.list.line);
-                    let first = Some(first).filter(|_| std::mem::take(&mut self.first));
                     match found {
                         Ok(found) => {
+                            let line = std::mem::take(&mut facts.list.line);
+                            let first = Some(line).filter(|_| !std::mem::take(&mut self.first).is_empty());
                             // The menu may still be open over the previous game.
                             if let Some(menus) = self.menus.as_mut().filter(|menus| menus.seen() == Seen::Menu) {
                                 menus.close();
                             }
-                            self.start(found, Begin::Usual);
+                            if self.start(found, Begin::Usual) {
+                                self.launched = self.coming_launched;
+                            }
                             first.into_iter().for_each(|line| self.say(line));
                         }
-                        Err(line) => self.say(line),
+                        Err(line) => {
+                            self.open_asked = None;
+                            self.say(line);
+                        }
                     }
                 }
-                News::Found(..) => {}
+                News::NoBios(ticket, none, again) if self.coming == Some(ticket) => {
+                    (self.coming, self.open_asked) = (None, None);
+                    self.no_bios(ticket, none, again);
+                }
+                News::Found(..) | News::NoBios(..) => {}
+                News::BiosFolder(done) => self.bios_checked(done),
                 News::Synced(done) => self.synced(done),
                 News::Said(line) => self.say(line),
                 News::Carried(said, taken) => self.carried(said, taken),
@@ -444,19 +549,26 @@ impl App {
 
     /// The ticket for opening a cartridge. Answers to earlier tickets are ignored.
     fn new_ticket(&mut self) -> u32 {
+        self.end_waiting();
         self.tickets += 1;
         self.coming = Some(self.tickets);
+        self.open_asked = mdhost::measured().then(Instant::now);
         self.tickets
     }
 
     /// Starts a cartridge in place of the current one, once everything of that one is written.
-    fn start(&mut self, found: Found, begin: Begin) {
+    /// False when the running game stays.
+    fn start(&mut self, found: Found, begin: Begin) -> bool {
+        // A start again, without a ticket, is timed from here.
+        let asked = self.open_asked.take().or_else(|| mdhost::measured().then(Instant::now));
         if self.saves.importing {
-            return self.say("Saves are being imported. Start the game when that is done.");
+            self.say("Wait for the import to finish before playing.");
+            return false;
         }
         self.refused = None;
         if self.play.is_some() && !self.leave() {
-            return self.say("The other game was not started: this one could not be saved. Check free space.");
+            self.say("Couldn't save this game or switch games. Check free space.");
+            return false;
         }
         self.play = None;
         // Its question closes with the list, so the file there stays.
@@ -466,9 +578,17 @@ impl App {
         let recovered = holds && carry::recover(&mut self.keeper.store()).is_ok();
         self.buttons = None;
         self.roms.plays(Some(&found.copy.id));
+        // The program may know this cartridge only since an update. For a disc the ROM is the shared BIOS.
+        if found.disc.is_none() {
+            let (old, game) = (mdprogram::rom::unknown_id(&found.rom), &found.copy.id);
+            self.desk.settings.become_known(&old, game, || library::has_other_states(&self.keeper.store(), &old, game));
+            // Before any state: with one in the slot, a start after an interruption would take nothing over.
+            self.keep_settings();
+        }
         let start = Start {
             copy: &found.copy,
             rom: &found.rom,
+            disc: found.disc.as_ref(),
             keeper: &self.keeper,
             settings: &self.desk.settings,
             device: self.desk.facts.device.starting,
@@ -477,9 +597,10 @@ impl App {
         };
         match Play::start(start) {
             Ok(mut play) => {
-                play.set_screen(self.sizes[Screen::Main as usize]);
+                play.set_screen(self.sizes[Screen::Main as usize], self.sizes[Screen::Second as usize].is_some());
                 self.desk.settings.started(&play.id, now());
                 self.record.event(&format!("started: {}", play.title));
+                self.first_frame = asked.map(|from| (from, found.disc.is_some()));
                 self.play = Some(play);
                 self.current = Some(found);
                 (self.paused, self.folded) = (false, false);
@@ -490,7 +611,7 @@ impl App {
                 self.begin_pages();
                 if recovered {
                     self.desk.facts.carry.undo = carry::can_undo(&self.keeper.store());
-                    self.say("The saves an import had replaced are back.");
+                    self.say("Restored saves replaced by the import.");
                 }
             }
             Err(Unreadable { damaged }) => {
@@ -499,6 +620,7 @@ impl App {
                 self.ask_unreadable(damaged);
             }
         }
+        true
     }
 
     fn ask_unreadable(&mut self, damaged: bool) {
@@ -506,9 +628,9 @@ impl App {
         let answer = |number, yes, words: &str, detail: &str| Answer { number, yes, words: words.into(), detail: detail.into() };
         let mut answers = vec![answer(ASK_UNREADABLE, true, "Try again", "")];
         if damaged {
-            answers.push(answer(ASK_NEW_GAME, true, "Start a new game", "The damaged save is kept."));
+            answers.push(answer(ASK_NEW_GAME, true, "Start a new game", "Keeps the damaged save."));
         }
-        answers.push(answer(ASK_WITHOUT_SAVING, true, "Play without saving", "Progress won't be saved."));
+        answers.push(answer(ASK_WITHOUT_SAVING, true, "Play without saving", "Progress will be lost on exit."));
         answers.push(answer(ASK_UNREADABLE, false, "Back to games", ""));
         let title = self.refused.as_ref().map_or(String::new(), |f| f.copy.title.clone());
         if let Some(menus) = &mut self.menus {
@@ -530,6 +652,7 @@ impl App {
         if let Some(menus) = &mut self.menus {
             menus.ask(&title.into(), body, yes, no, number, &self.desk);
         }
+        self.bios.over_game = number == ASK_BIOS;
         self.opened();
     }
 
@@ -551,8 +674,8 @@ impl App {
             let refused = self.keeper.refused();
             if !anyway && (refused || !written) {
                 self.leaving = Some(what);
-                let why = if written { "A newer version of MD Companion made some of this game's files. Update the app." } else { "Check free space." };
-                self.ask("Leave the game?", &format!("Not everything could be saved. {why}"), "Leave anyway", "Stay", ASK_NOT_SAVED);
+                let why = if written { "A newer app version created these files. Update MD Companion." } else { "Check free space." };
+                self.ask("Leave the game?", &format!("Save incomplete. Leaving may lose progress. {why}"), "Leave without saving", "Stay", ASK_NOT_SAVED);
                 return false;
             }
         }
@@ -580,6 +703,9 @@ impl App {
 
     /// Sets up the pages for the current game, or for none: on the second screen, or over the game.
     fn begin_pages(&mut self) {
+        // The new ones begin closed.
+        self.pause_finger = None;
+        self.close_over();
         let [main, second] = self.sizes;
         let (shortcuts, stays, docked) = (self.shortcuts(), self.pad_on_screen(), self.docked());
         self.apply_room();
@@ -634,12 +760,11 @@ impl App {
     }
 
     fn apply_room(&mut self) {
-        let room = self.room();
-        self.play.iter_mut().for_each(|play| play.set_screen(room));
+        let (room, beside) = (self.room(), self.sizes[Screen::Second as usize].is_some() || self.docked());
+        self.play.iter_mut().for_each(|play| play.set_screen(room, beside));
     }
 
-    /// Handles the button for the panels: shows or hides that column, or opens or closes the pages over the
-    /// game.
+    /// Handles the key for the panels: shows or hides that column, or opens or closes the pages over the game.
     fn turn_panels(&mut self) {
         if self.over_open() {
             self.close_over();
@@ -649,6 +774,19 @@ impl App {
         } else {
             self.open_over();
         }
+    }
+
+    /// The same for the controller's button: gives the controller to the pages over the game or to the column, which it shows
+    /// if it was hidden, or back to the game. It never hides the column, which a controller may have no other way to reach.
+    fn hand_to_panels(&mut self) {
+        if self.over_open() {
+            return self.close_over();
+        }
+        if self.has_column() && self.folded {
+            self.folded = false;
+            self.layout_changed();
+        }
+        self.open_over();
     }
 
     /// To be called when the layout of the only screen has changed.
@@ -687,11 +825,14 @@ impl App {
     fn close_over(&mut self) {
         let Some(over) = self.over.as_mut().filter(|over| over.open) else { return };
         (over.open, over.holds) = (false, false);
+        // A shortcut still held when the controller closes the pages must not reopen them.
+        over.beside.clear();
         if let Some(play) = &mut self.play {
             play.pages().nav().list = false;
             // The press that closed them must not reach the game.
             play.await_release();
         }
+        self.use_up_panel_buttons();
         self.changed[0] = true;
     }
 
@@ -826,9 +967,12 @@ impl App {
             self.stop();
         }
         self.sync();
+        // What the game's pages say may have changed in play.
+        self.read_game();
         if let Some(menus) = &mut self.menus {
             menus.open_menu();
         }
+        self.bios.over_game = false;
         self.opened();
     }
 
@@ -841,7 +985,9 @@ impl App {
                 menus.close();
             }
         }
+        self.pause_finger = None;
         self.paused = on;
+        self.use_up_panel_buttons();
         self.changed[0] = true;
     }
 
@@ -872,8 +1018,12 @@ impl App {
         self.report.tells_log = self.desk.get("log") == "on";
         self.report.logged = u64::MAX;
         self.tell_info();
+        let held = !self.running();
         if let Some(play) = &mut self.play {
-            play.settings_changed(&self.desk.settings, self.desk.facts.device.starting);
+            // A game that runs shows its pages the choice with the next frames.
+            if play.settings_changed(&self.desk.settings, self.desk.facts.device.starting) && held {
+                play.reread_pages();
+            }
         }
         self.read_game();
         self.refresh_pages();
@@ -918,7 +1068,7 @@ impl App {
             Chosen::Setting("console") => {
                 // The console of another region is another machine: the game starts again.
                 if !self.leave() {
-                    return self.say("The game was not started again: it could not be saved. Check free space.");
+                    return self.say("Couldn't save or restart the game. Check free space.");
                 }
                 if let Some(found) = self.current.take() {
                     self.start(found, Begin::OtherRegion);
@@ -958,18 +1108,22 @@ impl App {
             Chosen::Play(game, copy) => {
                 let title = self.desk.facts.list.games.iter().find(|g| g.id == game).map_or("", |g| &g.title);
                 self.desk.facts.list.line = format!("Starting {title}");
+                self.first.clear();
                 self.refresh_menus();
-                self.launched = false;
+                self.coming_launched = false;
                 let ticket = self.new_ticket();
                 self.roms.open(ticket, &game, copy);
             }
-            Chosen::Remove { .. } if self.saves.importing => self.say("Saves are being imported. Remove the game when that is done."),
+            Chosen::Remove { .. } if self.saves.importing => self.say("Wait for the import to finish before removing games."),
             Chosen::Remove { game, saves_too } => {
                 self.roms.remove(game, saves_too);
                 self.list_games();
                 self.refresh_menus();
             }
             Chosen::ChooseFolder => self.shell.ask(Ask::PickFolder { tag: PICK_ROMS, write: false }),
+            #[cfg(windows)]
+            Chosen::CopyOlder => self.choose_older(),
+            Chosen::BiosFolder => self.add_bios_folder(),
             Chosen::PlayOnce => self.shell.ask(Ask::PickFile { tag: PICK_ONCE }),
             Chosen::Add(files) => self.roms.add(files),
             Chosen::StopAdding => self.roms.stop_adding(),
@@ -991,6 +1145,7 @@ impl App {
                 self.share(None);
                 self.refresh_menus();
             }
+            Chosen::CheckUpdates => self.check_updates(),
             Chosen::MovePlace(_) | Chosen::OpenPlaces => {}
             state => {
                 let slot = self.play.as_ref().map_or(0, Play::slot);
@@ -1005,21 +1160,29 @@ impl App {
                     Chosen::ResetGame => play.reset(),
                     _ => return,
                 }
-                // A paused game needs a new picture of the moment it is at now.
-                if !self.running() {
-                    self.play.iter_mut().for_each(Play::redraw);
-                    self.beneath_changed();
-                }
+                self.show_still();
             }
+        }
+    }
+
+    /// A paused game needs a new picture and new pages of the moment it is at now.
+    fn show_still(&mut self) {
+        if !self.running() {
+            self.play.iter_mut().for_each(Play::redraw);
+            self.beneath_changed();
+            self.refresh_pages();
         }
     }
 
     fn answered(&mut self, number: u32, yes: bool) {
         match number {
+            #[cfg(windows)]
+            windows::COPY | windows::RETRY | windows::FINISHED => self.older_answer(number, yes),
             ASK_OTHER_COPY => {
                 if let Some(play) = &mut self.play {
                     play.answer(yes);
                 }
+                self.show_still();
             }
             ASK_UNREADABLE | ASK_NEW_GAME | ASK_WITHOUT_SAVING => {
                 let begin = match number {
@@ -1039,6 +1202,8 @@ impl App {
             ASK_NEWER => self.import_answered(yes),
             ASK_NO_IMPORT => self.import_dropped(),
             ASK_INCOMPLETE => self.export_answered(yes),
+            ASK_UPDATE => self.update_answered(yes),
+            ASK_BIOS => self.bios_answered(yes),
             _ => {}
         }
     }
@@ -1051,6 +1216,15 @@ impl App {
     }
 
     fn picked(&mut self, tag: u16, place: Option<String>) {
+        #[cfg(windows)]
+        if tag == windows::PICK {
+            if let Some(root) = place { self.look_older(Some(root.into())); }
+            return;
+        }
+        if [PICK_BIOS, PICK_BIOS_ADD].contains(&tag) {
+            self.bios_picked(tag == PICK_BIOS, place);
+            return self.refresh_menus();
+        }
         let Some(place) = place else {
             // The player cancelled the picker.
             if tag == PICK_REPORT {
@@ -1060,20 +1234,43 @@ impl App {
         };
         match tag {
             PICK_ROMS => {
-                let in_use = [Some(&*place), self.desk.settings.raw(SAVES_FOLDER)];
-                if let Some(old) = self.desk.settings.raw(ROM_FOLDER).filter(|old| !in_use.contains(&Some(old))) {
-                    self.shell.ask(Ask::Forget { folder: old.into() });
+                let roots = rom_folders(&self.desk.settings);
+                let multiple = cfg!(target_os = "android") || place.starts_with("content://") || std::path::Path::new(&place).is_absolute();
+                let append = multiple && !roots.contains(&place);
+                if self.desk.settings.locked(mdprogram::settings::FILE) || (append && !self.roms.slot_free(roots.len())) {
+                    self.desk.facts.folder.report = vec![("Can't save the folder selection. Check storage and try again.".into(), false)];
+                    return self.refresh_menus();
                 }
-                self.desk.settings.set_raw(ROM_FOLDER, Some(&place));
-                self.keep_settings();
+                if append || !multiple {
+                    let key = if append && !roots.is_empty() { format!("{ROM_FOLDER}.{}", roots.len()) } else { ROM_FOLDER.into() };
+                    let old = self.desk.settings.raw(&key).map(String::from);
+                    self.desk.settings.set_raw(&key, Some(&place));
+                    self.keep_settings();
+                    // Imports can outlive a queued or refused settings write. Read
+                    // the actual store before making the new paths available.
+                    if !self.keeper.flush(PATIENCE) || Settings::load(&self.keeper.store()).0.raw(&key) != Some(place.as_str()) {
+                        self.desk.settings.set_raw(&key, old.as_deref());
+                        self.keep_settings();
+                        self.desk.facts.folder.report = vec![("Can't save the folder selection. Check storage and try again.".into(), false)];
+                        return self.refresh_menus();
+                    }
+                }
+                if !multiple {
+                    // Hosts with a single opaque folder handle replace it.
+                    roots.iter().for_each(|old| self.forget(old));
+                    self.roms.reset_pick();
+                }
                 self.name_folder();
                 self.desk.facts.folder.report.clear();
                 self.roms.pick(place);
-                self.roms.scan();
+                self.folder_pick += 1;
+                self.desk.facts.folder.reading = true;
+                self.roms.scan(Some(self.folder_pick));
             }
             PICK_SAVES => self.share(Some(&place)),
             PICK_REPORT => self.roms.write_text(place, std::mem::take(&mut self.report.text)),
             PICK_ONCE => {
+                self.coming_launched = false;
                 let ticket = self.new_ticket();
                 self.roms.open_place(ticket, place);
             }
@@ -1091,9 +1288,60 @@ impl App {
         pads::common(self.held.iter().fold(0, |all, (_, bits)| all | bits))
     }
 
+    /// Whether the buttons for the previous and the next tab are held.
+    fn panel_buttons_held(&self) -> (bool, bool) {
+        let pad = self.pad();
+        (pad.holds("panelPrev", &self.desk.pad), pad.holds("panelNext", &self.desk.pad))
+    }
+
+    /// Those that are held now were meant for what is closing or opening: their release does nothing.
+    fn use_up_panel_buttons(&mut self) {
+        let (left, right) = self.panel_buttons_held();
+        self.panel_buttons.use_up(left, right);
+    }
+
+    /// The system let go of one controller, or of everything (`Event::LetGo`). Nothing is done for it.
+    fn let_go(&mut self, pad: Option<i32>) {
+        self.held.iter_mut().filter(|(device, _)| pad.is_none_or(|pad| pad == *device)).for_each(|(_, bits)| *bits = 0);
+        let (left, right) = self.panel_buttons_held();
+        self.panel_buttons.let_go(left, right);
+        let held = self.pad().buttons;
+        if pad.is_none() {
+            // Focus loss can arrive without a cancellation for each finger.
+            self.release_keys_and_touches();
+            self.stick_rested = false;
+        }
+        if let Some(play) = &mut self.play {
+            play.let_go(held);
+            if pad.is_none() {
+                // Even if nothing is held now: what the player really holds may come back with the focus.
+                play.await_release();
+            }
+        }
+        self.show_pad();
+    }
+
+    /// Has the menus or the pages over the game see the controller as it is now, so that nothing repeats any more.
+    fn show_pad(&mut self) {
+        if self.menus_open() {
+            self.work_menus();
+        } else if self.over_open() {
+            self.work_over();
+        }
+    }
+
     /// Releases all keys, on-screen controls and touches, so that a menu that opens now does not react to their release.
     fn release_all(&mut self) {
+        self.use_up_panel_buttons();
+        self.release_keys_and_touches();
+    }
+
+    fn release_keys_and_touches(&mut self) {
         self.keys.release();
+        self.pause_finger = None;
+        if let Some(over) = &mut self.over {
+            over.beside.clear();
+        }
         self.buttons.iter_mut().for_each(Buttons::release);
         if let Some(play) = &mut self.play {
             self.fingers.let_go(&mut |touch| play.touch(touch));
@@ -1139,19 +1387,20 @@ impl App {
     }
 
     /// Tells the game's pages the names of the console's buttons on the controller or keyboard in use. The on-screen controls
-    /// have the console's own names.
+    /// have the console's own names, X, Y and Z only on the larger pad.
     fn name_buttons(&mut self) {
         let Some(play) = &mut self.play else { return };
         let (keys, pad) = mdmenus::Program::maps(&self.desk);
+        let on_screen = if self.desk.facts.game.six_button { 7 } else { 4 };
         let name = |button: &str| {
             let own = match self.controllers.other() {
-                Some("Screen") => None,
+                Some("Screen") => BUTTONS[..on_screen].contains(&button).then(|| button.to_string()),
                 Some(_) => keys.codes(button).next().map(key_name),
-                None => pad.codes(button).next().map(pad_name),
+                None => pad.codes(button).next().map(|code| pad_name(code, self.desk.facts.device.duo_letters)),
             };
-            own.filter(|own| !own.is_empty()).unwrap_or_else(|| button.into())
+            own.filter(|own| !own.is_empty()).unwrap_or_else(|| UNASSIGNED.into())
         };
-        play.name_buttons(&["A", "B", "C", "Start"].map(name).join("|"));
+        play.name_buttons(&BUTTONS.map(name).join("|"));
     }
 
     /// The player uses another input device now: `other` is the keyboard or the on-screen controls.
@@ -1317,10 +1566,15 @@ impl App {
         if down {
             self.hold(true);
         }
+        let rests = self.held.iter().all(|(_, bits)| bits & RIGHT_STICK * 0b1111 == 0);
         let at = self.held.iter().position(|(d, _)| *d == device).unwrap_or_else(|| {
             self.held.push((device, 0));
             self.held.len() - 1
         });
+        if !down && self.held[at].1 & button == 0 {
+            // The system let go of it before, or it was held before the app knew of it.
+            return self.show_pad();
+        }
         let other = self.controllers.other().is_some();
         self.record.log(&self.controllers.press(device, button, down));
         if other {
@@ -1328,25 +1582,39 @@ impl App {
         }
         let bits = &mut self.held[at].1;
         *bits = if down { *bits | button } else { *bits & !button };
+        // A push of the right stick counts once, until the stick was near the middle. Without frames only its release tells.
+        let side = pads::right_side(button).filter(|_| down);
+        let pushed = side.filter(|_| rests && (self.stick_rested || !self.running()));
+        self.stick_rested &= side.is_none();
         if self.menus_open() {
+            self.use_up_panel_buttons();
             return self.work_menus();
         }
         if self.play.is_none() {
             return;
         }
         let pad = self.pad();
-        let step = self.panel_buttons.update(pad.holds("panelPrev", &self.desk.pad), pad.holds("panelNext", &self.desk.pad));
+        let (left, right) = self.panel_buttons_held();
+        let step = self.panel_buttons.update(left, right);
         let both = [L2, R2].iter().all(|n| pad.down(*n));
         let own = |n: u32| self.desk.pad.action(&n.to_string()) == Some("companion");
         let fresh = pads::common(button);
         let own = !pad.down(SELECT) && (0..16).any(|n| fresh.down(n) && own(n));
         if down && own {
-            self.turn_panels();
-        } else if down && both && [L2, R2].iter().any(|n| fresh.down(*n)) {
+            self.hand_to_panels();
+        } else if down && both && self.desk.pad.triggers_open_panels() && [L2, R2].iter().any(|n| fresh.down(*n)) {
             // L2 and R2 together open and close the pages over the game, or hand the controller to the column and back.
             if self.over_open() { self.close_over() } else { self.open_over() }
         }
         let shown = self.over.as_ref().is_none_or(Over::shows);
+        let step = match (pushed, self.over_open()) {
+            _ if !shown => step,
+            // While the pages have the controller, the stick is theirs in every game.
+            (Some("left"), true) => step - 1,
+            (Some("right"), true) => step + 1,
+            (Some(side), false) => step + self.play.as_ref().map_or(0, |play| play.stick_tab(side)),
+            _ => step,
+        };
         if step != 0 && !shown {
             // The button for the previous or the next page opens them too.
             self.open_over();
@@ -1412,8 +1680,11 @@ impl App {
             return;
         }
         if self.paused {
-            if touch == Touch::Up {
-                self.pause(false);
+            match touch {
+                Touch::Down if self.pause_finger.is_none() => self.pause_finger = Some(finger),
+                Touch::Up if self.pause_finger == Some(finger) => self.pause(false),
+                Touch::Cancel if self.pause_finger == Some(finger) => self.pause_finger = None,
+                _ => {}
             }
             return;
         }
@@ -1457,9 +1728,9 @@ impl App {
         let paused = !self.running();
         let mut shown = Shown::default();
         if let Some(play) = &mut self.play {
-            for line in play.news() {
-                self.record.event(&line);
-                if let Some(notes) = &mut self.notes {
+            if let Some(notes) = &mut self.notes {
+                for line in play.news() {
+                    self.record.event(&line);
                     notes.say(line);
                 }
             }
@@ -1491,15 +1762,19 @@ impl App {
 
     /// Runs after every event. Opens the list when no game is running or being opened.
     fn settle(&mut self) {
+        self.show_bios_question();
         // Before the first scan is done, an empty list does not mean that there are no games.
         let known = self.scanned || !self.desk.facts.list.games.is_empty();
         if self.awake && self.play.is_none() && self.coming.is_none() && known && !self.menus_open() {
             self.open_list(false);
         }
+        #[cfg(windows)]
+        self.older_poll();
         self.update_keyboard();
         self.sync();
         if !self.running() {
             self.advance_pages(false);
+            self.follow_status();
             self.show_buttons();
         }
         self.update_over();
@@ -1520,14 +1795,33 @@ impl App {
         }
     }
 
+    /// While the game stands still: draws its picture again when the second screen began or ceased to show its status.
+    fn follow_status(&mut self) {
+        let drawn = self.panels.as_ref().map_or(0, Panels::status_drawn);
+        let Some(play) = self.play.as_mut().filter(|_| self.awake) else { return };
+        play.status_on_second(drawn);
+        if play.status_moved() {
+            play.redraw();
+            self.beneath_changed();
+        }
+    }
+
     fn update_over(&mut self) {
         let now = self.seconds();
         if let (Some(over), Some(play)) = (&mut self.over, &mut self.play) {
             over.update(play, now);
         }
+        // What can be pressed on the picture now: nothing is drawn over it.
+        let (over, buttons) = (&mut self.over, &self.buttons);
+        let mut targets = || {
+            let mut targets = over.as_mut().map_or(Vec::new(), Over::targets);
+            targets.extend(buttons.iter().flat_map(Buttons::targets));
+            targets
+        };
         if let (Some(beside), Some(play)) = (&mut self.beside, &mut self.play) {
-            beside.update(play, now);
+            beside.update(play, now, targets());
         }
+        self.own_sized.update(self.play.as_ref(), targets);
     }
 
     /// Shows or hides the on-screen menu button, by the time since the last touch.
@@ -1536,9 +1830,10 @@ impl App {
         self.buttons.iter_mut().for_each(|buttons| buttons.show(now));
     }
 
-    /// Removes expired lines over the game. Returns when the next one expires, in milliseconds.
+    /// Removes expired lines over the game. Returns when the next one expires, in milliseconds. A line's time begins only
+    /// when the game is on the screen.
     fn tick_notes(&mut self) -> Option<u64> {
-        let (now, seen) = (self.now(), self.play.is_some() && !self.menus_open());
+        let (now, seen) = (self.now(), self.awake && !self.fresh && self.play.is_some() && !self.menus_open());
         self.notes.as_mut().filter(|_| seen).and_then(|notes| notes.tick(now))
     }
 
@@ -1598,6 +1893,9 @@ impl App {
             panels.ready(play, &self.desk, now, canvas);
         }
         self.update_over();
+        if let Some(screen) = self.play.as_ref().filter(|play| play.own_sizes().is_some()).and_then(Play::room) {
+            self.own_sized.ready(screen, canvas);
+        }
         if let Some(over) = &mut self.over {
             over.ready(canvas);
         }
@@ -1617,9 +1915,17 @@ impl App {
         }
     }
 
+    /// The rows of Enhancements for the game being played, for the tables of the players' guides. None before there is a menu.
+    pub fn enhancements(&self) -> Vec<mdmenus::Feature> {
+        self.menus.as_ref().map_or(Vec::new(), |menus| menus.enhancements(&self.desk))
+    }
+
     /// Draws what lies over the running game, the lowest layer first.
     pub fn layers(&mut self, draw: &mut dyn FnMut(&mdui::List, &mut mdui::Atlas)) {
         let open = self.over_open();
+        if let Some((list, atlas)) = self.own_sized.drawn() {
+            draw(list, atlas);
+        }
         let notes = self.notes.as_mut().map(Notes::drawn);
         let buttons = self.buttons.as_mut().filter(|_| !open).map(Buttons::drawn);
         let over = self.over.as_mut().map(Over::drawn);
@@ -1649,7 +1955,7 @@ impl App {
         }
         let now = self.seconds();
         let room = self.room();
-        let App { play, menus, brush, notes, uploaded_to, desk, over, beside, panels, buttons, .. } = self;
+        let App { play, menus, brush, notes, uploaded_to, desk, over, beside, own_sized, panels, buttons, .. } = self;
         if *uploaded_to != Some(canvas.context()) {
             *uploaded_to = None;
         }
@@ -1663,6 +1969,7 @@ impl App {
                 *uploaded_to = Some(canvas.context());
             }
             canvas.show(area);
+            own_sized.draw(canvas);
         };
         match menus.as_mut().map(|menus| (menus.seen(), menus)) {
             Some((seen, menus)) if seen != Seen::Nothing => {
@@ -1703,6 +2010,10 @@ impl Program for App {
         if !self.awake {
             return Next::Event;
         }
+        #[cfg(windows)]
+        if self.windows.busy() {
+            return Next::After(Duration::from_millis(100));
+        }
         if let Some(play) = self.play.as_ref().filter(|_| self.running()) {
             return Next::Frames(play.rate());
         }
@@ -1738,8 +2049,14 @@ impl Program for App {
     }
 
     fn event(&mut self, event: Event) {
+        #[cfg(windows)]
+        if self.windows.busy() && !matches!(event, Event::Screen { .. } | Event::LetGo(_) | Event::Controller { .. } | Event::Woken) {
+            self.settle();
+            return;
+        }
         match event {
             Event::Button { pad, button, down } => self.button(pad, button, down),
+            Event::LetGo(pad) => self.let_go(pad),
             // The host reports any device that is gone, a keyboard or a mouse too.
             Event::Controller { pad, name: None } if !self.controllers.knows(pad) => {}
             Event::Controller { pad, name } => {
@@ -1767,6 +2084,10 @@ impl Program for App {
                     panels.touch(finger, touch, [x, y], seconds, play, &mut self.desk);
                 }
                 self.act();
+                // A choice made on a page while the menu is open.
+                if touch == Touch::Up && self.menus_open() {
+                    self.read_game();
+                }
             }
             Event::Back if self.over_open() => {
                 let now = self.seconds();
@@ -1787,19 +2108,25 @@ impl Program for App {
             Event::Back | Event::Interrupted => self.open_menu(),
             Event::Screen { screen, size } => self.screen(screen, size),
             Event::Named(name) => {
-                self.launched = false;
+                self.coming_launched = false;
                 let ticket = self.new_ticket();
                 self.roms.open_file(ticket, Wanted::Name(name));
             }
             Event::Opened { name, file: Some(file) } => {
-                self.launched = true;
+                self.coming_launched = true;
                 let ticket = self.new_ticket();
                 self.roms.open_file(ticket, Wanted::File { name, file });
             }
             Event::Opened { name, file: None } => self.say(format!("{name} could not be opened.")),
             Event::Picked { tag, place } => self.picked(tag, place),
-            Event::Woken => self.take_news(),
+            Event::Woken => {
+                self.take_news();
+                self.take_update_news();
+            }
             Event::Time => self.tick(),
+            // Files may have come meanwhile. After a game the list that opens looks for them.
+            Event::Front if self.play.is_none() && self.coming.is_none() => self.roms.scan(None),
+            Event::Front => {}
         }
         self.settle();
     }
@@ -1811,13 +2138,19 @@ impl Program for App {
         }
         let now = self.now();
         let begun = Instant::now();
+        self.stick_rested |= pads::right_sticks_rest(step.pads);
         let Some(play) = &mut self.play else { return };
         self.fingers.time(now, &mut |touch| play.touch(touch));
         // While the pages are open over the game, the controller is for them.
         let pads = if self.over.as_ref().is_some_and(|over| over.open) { &[] } else { step.pads };
         let screen = Held { console: self.buttons.as_ref().map_or(0, Buttons::held), ..Held::default() };
         let more = self.keys.read(mdmenus::Program::maps(&self.desk).0).and(screen);
+        play.status_on_second(self.panels.as_ref().map_or(0, Panels::status_drawn));
         let asked = play.frame(pads, more, step.seen, now, sound);
+        if let Some((from, disc)) = self.first_frame.take() {
+            let kind = if disc { "disc" } else { "cartridge" };
+            log(&format!("{kind}: first frame {} ms after opening began", from.elapsed().as_millis()));
+        }
         self.report.rate.frame(begun, play.picture_changed());
         match asked {
             Some(System::Menu) => self.open_menu(),
@@ -1852,7 +2185,7 @@ impl Program for App {
         if screen == Screen::Second {
             return self.over.is_none() && self.panels.as_ref().is_some_and(Panels::stale);
         }
-        let over = self.buttons.as_ref().is_some_and(Buttons::stale) || self.beside.as_ref().is_some_and(Beside::stale);
+        let over = self.own_sized.stale() || self.buttons.as_ref().is_some_and(Buttons::stale) || self.beside.as_ref().is_some_and(Beside::stale);
         let over = over || self.over.as_ref().is_some_and(|over| over.stale() || over.shows() && self.panels.as_ref().is_some_and(Panels::stale));
         match self.menus.as_ref().map(|menus| (menus.seen(), menus.stale())) {
             Some((Seen::Nothing, _)) | None => {
@@ -1876,6 +2209,8 @@ impl Program for App {
 
     fn sleep(&mut self) {
         self.awake = false;
+        #[cfg(windows)]
+        if self.windows.busy() { self.older_join(); }
         self.held.clear();
         self.release_all();
         self.finger = None;
@@ -1885,8 +2220,11 @@ impl Program for App {
         if !self.leave() {
             log("not everything was written before the app went to the back");
         }
-        // Other devices get the saves from there.
-        self.sync_folder();
+        // Other devices get the saves from there. An update would end the app in the middle of it; but a game that another
+        // app started meanwhile has saves of its own to bring there.
+        if self.play.is_some() || !self.update.installing() {
+            self.sync_folder();
+        }
     }
 
     fn wake(&mut self) {
@@ -1894,8 +2232,9 @@ impl Program for App {
         self.sync_folder();
         if self.play.is_none() {
             // Files may have come while the app was away.
-            self.roms.scan();
+            self.roms.scan(None);
         }
+        self.update_goes_on();
         self.settle();
     }
 }
@@ -1910,9 +2249,14 @@ impl Drop for App {
 mod tests {
     use super::*;
     use crate::games::FACTS;
-    use crate::play::tests::{cartridge, cartridge_that_saves};
+    use crate::play::tests::{cartridge, cartridge_that_saves, give_page, give_stick};
+    use crate::roms::tests::{image, zip, SHEET};
+    use mdhost::pad;
+    use mdprogram::keys::{Keymap, Places};
     use mdprogram::rom;
+    use mdprogram::settings::LayoutKeys;
     use std::path::{Path, PathBuf};
+    use std::sync::Mutex;
 
     struct Host;
 
@@ -1922,12 +2266,30 @@ mod tests {
         fn give_way(&self) {}
     }
 
+    const STOPPED: &str = "The app closed by itself last time. Error code: 0/A/CRASH";
+
+    /// A device on which a fault ended the app last time.
+    struct AfterFault;
+
+    impl Shell for AfterFault {
+        fn ask(&self, _: Ask) {}
+        fn wake(&self) {}
+        fn give_way(&self) {}
+        fn stopped(&self, _: &str) -> Option<String> {
+            Some(STOPPED.into())
+        }
+    }
+
     /// The program with both screens, and its folder.
     fn app(name: &str) -> (App, PathBuf) {
+        app_on(name, Arc::new(Host))
+    }
+
+    fn app_on(name: &str, shell: Arc<dyn Shell>) -> (App, PathBuf) {
         let data = std::env::temp_dir().join(format!("mdcompanion-{name}-{}", std::process::id()));
         let (model, system) = ("Test".into(), "Test".into());
         let about = About { data: data.clone(), files: None, model, system, version: "0".into(), two_screens: true, roms: Vec::new(), handheld: false, pickers: true };
-        let mut app = App::new(about, Arc::new(Host));
+        let mut app = App::new(about, shell);
         for screen in [Screen::Main, Screen::Second] {
             app.event(Event::Screen { screen, size: Some(Size { width: 1280, height: 960, per_mm: 14.0 }) });
         }
@@ -1935,7 +2297,7 @@ mod tests {
     }
 
     fn found(rom: Vec<u8>) -> Found {
-        Found { copy: rom::classify(&FACTS, &rom).unwrap(), rom: Arc::new(rom) }
+        Found { copy: rom::classify(&FACTS, &rom).unwrap(), rom: Arc::new(rom), disc: None }
     }
 
     /// A cartridge whose save is no save.
@@ -1949,6 +2311,689 @@ mod tests {
 
     fn seen(app: &App) -> Seen {
         app.menus.as_ref().unwrap().seen()
+    }
+
+    /// A device with folders. It keeps what it is asked, and with each access given up the settings on the disk.
+    struct Folders {
+        settings: PathBuf,
+        picks: Mutex<Vec<Ask>>,
+        forgotten: Mutex<Vec<(String, String)>>,
+    }
+
+    impl Shell for Folders {
+        fn ask(&self, ask: Ask) {
+            match ask {
+                Ask::Forget { folder } => {
+                    // The store keeps the file as two copies, which are not text at both ends.
+                    let copies = ["json.kept1", "json.kept2"].map(|end| std::fs::read(self.settings.with_extension(end)).unwrap_or_default());
+                    self.forgotten.lock().unwrap().push((folder, String::from_utf8_lossy(&copies.concat()).into_owned()));
+                }
+                Ask::PickFolder { .. } => self.picks.lock().unwrap().push(ask),
+                _ => {}
+            }
+        }
+        fn wake(&self) {}
+        fn give_way(&self) {}
+        fn list(&self, place: &str) -> std::io::Result<Vec<mdhost::Entry>> {
+            crate::tree::folder::list(place)
+        }
+        fn open(&self, place: &str, how: mdhost::How) -> std::io::Result<std::fs::File> {
+            crate::tree::folder::open(place, how)
+        }
+    }
+
+    impl Folders {
+        fn forgotten(&self) -> Vec<String> {
+            self.forgotten.lock().unwrap().iter().map(|(folder, _)| folder.clone()).collect()
+        }
+    }
+
+    fn app_with_folders(name: &str) -> (App, PathBuf, Arc<Folders>) {
+        let settings = std::env::temp_dir().join(format!("mdcompanion-{name}-{}", std::process::id())).join("own/settings.json");
+        let shell = Arc::new(Folders { settings, picks: Mutex::default(), forgotten: Mutex::default() });
+        let (app, data) = app_on(name, shell.clone());
+        (app, data, shell)
+    }
+
+    fn bios(region: u8) -> Vec<u8> {
+        crate::roms::tests::bios(region)
+    }
+
+    /// A folder with a made-up BIOS of each of these regions.
+    fn bios_folder(data: &Path, name: &str, regions: &[u8]) -> String {
+        let folder = data.join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        for region in regions {
+            std::fs::write(folder.join(format!("{region}.bin")), bios(*region)).unwrap();
+        }
+        folder.to_string_lossy().into_owned()
+    }
+
+    fn wait_for(app: &mut App, what: &str, there: impl Fn(&mut App) -> bool) {
+        let begun = Instant::now();
+        while !there(app) {
+            assert!(begun.elapsed() < Duration::from_secs(30), "no {what}");
+            std::thread::sleep(Duration::from_millis(5));
+            app.event(Event::Woken);
+        }
+    }
+
+    /// The text of the question about the BIOS, or nothing.
+    fn bios_question(app: &mut App) -> String {
+        let asking = app.menus.as_mut().unwrap().asking();
+        asking.filter(|(number, _)| *number == ASK_BIOS).map_or(String::new(), |(_, text)| text.clone())
+    }
+
+    fn pick_bios(app: &mut App, shell: &Folders, place: Option<&str>) {
+        app.carry_out(Chosen::Answer(ASK_BIOS, true));
+        assert_eq!(shell.picks.lock().unwrap().pop(), Some(Ask::PickFolder { tag: PICK_BIOS, write: false }));
+        app.event(Event::Picked { tag: PICK_BIOS, place: place.map(String::from) });
+    }
+
+    fn open_zipped_disc(app: &mut App, data: &Path) {
+        std::fs::write(data.join("disc.zip"), zip(&[("game.cue", SHEET.as_bytes()), ("game.iso", &image())])).unwrap();
+        let file = std::fs::File::open(data.join("disc.zip")).ok();
+        app.event(Event::Opened { name: "disc.zip".into(), file });
+        wait_for(app, "question", |app| bios_question(app).ends_with("No matching BIOS found."));
+    }
+
+    /// A game with three pages that runs on a device with one screen.
+    fn app_with_pages(name: &str) -> App {
+        use mdpages::{Act, Console, Entry, Game, Kept, Room, Style};
+
+        struct Three;
+        impl shared::pages::Follows for Three {}
+        impl Game for Three {
+            type Ask = ();
+            const STYLE: Style = Style { sheets: &[], letters: [4.5, 4.5], look: &[] };
+            fn after_frame(&mut self, _: &Console, _: &mut Kept) {}
+            fn entries(&self) -> Vec<Entry> {
+                ["one", "two", "three"].map(|id| Entry::new(id, id)).into()
+            }
+            fn page<'a>(&'a self, _: &str, _: Room<'a>, _: &mut mdpages::ui::Page<'a, Act<()>>) {}
+            fn ask(&mut self, _: (), _: &mut Kept) -> Option<&'static str> {
+                None
+            }
+        }
+
+        let (mut app, _) = app(name);
+        app.event(Event::Screen { screen: Screen::Second, size: None });
+        app.desk.facts.device.starting.second_display = false;
+        app.start(found(cartridge()), Begin::Usual);
+        (app.awake, app.fresh) = (true, false);
+        give_page(app.play.as_mut().unwrap(), Three);
+        app.read_game();
+        app.begin_pages();
+        assert!(app.running() && app.over.is_some());
+        app
+    }
+
+    fn buttons(app: &mut App, all: &[(u32, bool)]) {
+        for &(button, down) in all {
+            app.event(Event::Button { pad: 1, button, down });
+        }
+    }
+
+    /// Clicks the right stick, and tells whether the pages are open then.
+    fn click(app: &mut App) -> bool {
+        buttons(app, &[(pad::R3, true), (pad::R3, false)]);
+        app.over_open()
+    }
+
+    /// Pushes the right stick and lets it go, and tells which page is shown then.
+    fn push(app: &mut App, way: u32) -> &'static str {
+        buttons(app, &[(RIGHT_STICK * way, true), (RIGHT_STICK * way, false)]);
+        app.play.as_mut().unwrap().pages().nav().shown()
+    }
+
+    /// Runs a frame with the right stick this far to the right, and tells which buttons the game gets.
+    fn frame(app: &mut App, x: f32) -> u32 {
+        let pads = [mdhost::Pad { sticks: [0.0, 0.0, x, 0.0], ..Default::default() }];
+        app.frame(&Step { pads: &pads, seen: false }, &mut Vec::new());
+        app.play.as_ref().unwrap().received()
+    }
+
+    /// The layout of a game that has L2 and R2 as buttons of its own.
+    fn triggers_in_play(app: &mut App) {
+        let game = [("X", "6"), ("Z", "7"), ("panelPrev", ""), ("panelNext", "")];
+        let game: Places = game.map(|(action, code)| (action.to_string(), vec![code.to_string()])).into();
+        app.desk.pad = Keymap::pad_on(app.desk.facts.device.starting, &game);
+    }
+
+    #[test]
+    fn a_push_of_the_right_stick_is_one_tab_while_the_pages_are_open() {
+        let mut app = app_with_pages("stick-tabs");
+        assert_eq!(push(&mut app, pad::LEFT), "one");
+        assert!(!app.over_open() && click(&mut app) && !app.running());
+        assert_eq!([pad::LEFT, pad::LEFT, pad::RIGHT, pad::RIGHT].map(|way| push(&mut app, way)), ["three", "two", "three", "one"]);
+        // Round the edge and back, without the middle in between.
+        buttons(&mut app, &[(RIGHT_STICK * pad::UP, true), (RIGHT_STICK * pad::LEFT, true), (RIGHT_STICK * pad::LEFT, false)]);
+        buttons(&mut app, &[(RIGHT_STICK * pad::UP, false)]);
+        assert_eq!(push(&mut app, pad::LEFT), "three");
+        assert!(!click(&mut app));
+
+        // While the game goes on behind them, the stick has to be near its middle first.
+        app.desk.settings.set("overPause", "run", &Default::default());
+        assert!(click(&mut app) && app.running());
+        frame(&mut app, 0.0);
+        assert_eq!([push(&mut app, pad::LEFT), push(&mut app, pad::LEFT)], ["two"; 2]);
+        frame(&mut app, 0.4);
+        assert_eq!(push(&mut app, pad::LEFT), "two");
+        frame(&mut app, 0.0);
+        assert_eq!(push(&mut app, pad::LEFT), "one");
+    }
+
+    #[test]
+    fn a_click_gives_the_controller_to_the_column_and_back() {
+        let mut app = app_with_pages("column");
+        let keys = LayoutKeys::of(&app.play.as_ref().unwrap().id, app.desk.facts.device.shape);
+        app.desk.settings.set_raw(&keys.layout, Some("beside"));
+        app.desk.settings.set("overPause", "run", &Default::default());
+        app.layout_changed();
+        triggers_in_play(&mut app);
+        give_stick(app.play.as_mut().unwrap(), &[("left", "X")]);
+        assert!(app.docked());
+        assert_eq!(push(&mut app, pad::LEFT), "one", "the stick is the game's");
+        assert!(click(&mut app) && app.docked());
+        frame(&mut app, 0.0);
+        assert_eq!(push(&mut app, pad::LEFT), "three");
+        assert!(!click(&mut app) && app.docked());
+        assert_eq!([-1.0, 0.0, -1.0].map(|x| frame(&mut app, x)), [0, 0, 1 << 10]);
+        // A hidden column comes back with it.
+        app.turn_panels();
+        assert!(!app.docked() && click(&mut app) && app.docked());
+    }
+
+    #[test]
+    fn the_triggers_open_the_pages_only_when_the_player_means_it() {
+        let mut app = app_with_pages("triggers");
+        let both = [(pad::L2, true), (pad::R2, true), (pad::L2, false), (pad::R2, false)];
+        triggers_in_play(&mut app);
+        buttons(&mut app, &both);
+        assert!(!app.over_open(), "both are buttons of the game");
+        app.read_buttons();
+        buttons(&mut app, &both);
+        assert!(app.over_open());
+
+        // Held as the pages close.
+        buttons(&mut app, &[(pad::L2, true), (pad::B, true), (pad::B, false)]);
+        assert!(!app.over_open());
+        buttons(&mut app, &[(pad::L2, false)]);
+        assert!(!app.over_open(), "a release opens them again");
+        // Let go by the system, and then another controller while this one is held.
+        for (gone, opens) in [(None, false), (Some(2), true)] {
+            buttons(&mut app, &[(pad::L2, true)]);
+            app.event(Event::LetGo(gone));
+            buttons(&mut app, &[(pad::L2, false)]);
+            assert_eq!(app.over_open(), opens);
+        }
+    }
+
+    #[test]
+    fn losing_focus_ends_a_drag_and_releases_the_on_screen_pad() {
+        let mut app = app_with_pages("focus-drag");
+        app.desk.settings.set("touch", "on", &Default::default());
+        app.update_buttons();
+        let buttons = app.buttons.as_mut().unwrap();
+        let [x, y, w, h] = buttons.targets().last().unwrap();
+        assert!(buttons.touch(2, Touch::Down, x + w / 2.0, y + h / 2.0, 0.0).is_some());
+        assert_ne!(buttons.held(), 0);
+
+        // Accept the picture drag without needing a particular game's disc.
+        let play = app.play.as_ref().unwrap();
+        let down = Finger::Down((0.0, 0.0), play.spot(0, 0));
+        let moved = Finger::Move((4.0, 0.0), play.spot(12, 0));
+        let up = Finger::Up((4.0, 0.0), play.spot(12, 0));
+        let sent = |app: &mut App, event| {
+            let mut seen = false;
+            app.fingers.event(1, event, 0, &mut |_| {
+                seen = true;
+                true
+            });
+            seen
+        };
+        assert!(!sent(&mut app, down));
+        assert!(sent(&mut app, moved));
+        app.event(Event::LetGo(Some(2)));
+        assert_ne!(app.buttons.as_ref().unwrap().held(), 0);
+        assert!(sent(&mut app, moved));
+        app.event(Event::LetGo(None));
+        assert_eq!(app.buttons.as_ref().unwrap().held(), 0);
+        assert!(!sent(&mut app, moved));
+        assert!(!sent(&mut app, up));
+        assert!(!sent(&mut app, down));
+        assert!(sent(&mut app, moved));
+    }
+
+    #[test]
+    fn a_new_layout_of_open_pages_gives_the_game_nothing_that_is_held() {
+        let mut app = app_with_pages("held-layout");
+        app.desk.settings.set("overPause", "run", &Default::default());
+        app.desk.settings.set_raw(mdprogram::keys::KEPT_PAD, Some(r#"{"save":["2"]}"#));
+        app.settings_changed();
+        let play = app.play.as_ref().unwrap();
+        let slot = format!("save/{}/state{}.bin", play.id, play.slot());
+        let saved = |app: &mut App, held: u32| {
+            app.frame(&Step { pads: &[mdhost::Pad { held, ..Default::default() }], seen: false }, &mut Vec::new());
+            assert!(app.keeper.flush(PATIENCE));
+            app.keeper.get(&slot, None).unwrap().map(|kept| kept.number)
+        };
+        assert!(click(&mut app) && app.running());
+        assert_eq!([0, pad::X].map(|held| saved(&mut app, held)), [None; 2]);
+        app.event(Event::Screen { screen: Screen::Main, size: Some(Size { width: 960, height: 1280, per_mm: 14.0 }) });
+        assert!(!app.over_open() && app.running());
+        assert_eq!([pad::X, pad::X, 0].map(|held| saved(&mut app, held)), [None; 3]);
+        let first = saved(&mut app, pad::X);
+        assert!(first.is_some() && saved(&mut app, pad::X) == first);
+    }
+
+    #[test]
+    fn a_folder_for_one_console_never_costs_the_player_the_bios_of_another() {
+        let (mut app, data, shell) = app_with_folders("bios-regions");
+        for (name, region) in [("us", b'U'), ("eu", b'E')] {
+            let mut disc = image();
+            (disc[0x150], disc[0x1f0]) = (region, region);
+            std::fs::write(data.join(format!("roms/{name}.iso")), disc).unwrap();
+            std::fs::write(data.join(format!("roms/{name} (1993).cue")), SHEET.replace("game", name)).unwrap();
+        }
+        let [us, japan, europe] = [("a", b"U"), ("b", b"J"), ("c", b"E")].map(|(name, regions)| bios_folder(&data, name, regions));
+        app.event(Event::Picked { tag: PICK_BIOS_ADD, place: Some(us.clone()) });
+        wait_for(&mut app, "BIOS", |app| app.desk.facts.folder.bios_notice.as_slice() == [("Found the US BIOS.".to_string(), true)]);
+        assert_eq!(app.desk.facts.folder.bios.as_deref(), Some("a · Choose again"));
+
+        app.event(Event::Front);
+        wait_for(&mut app, "list", |app| app.desk.facts.list.games.len() == 2);
+        let game = app.desk.facts.list.games.iter().find(|game| game.title == "eu").unwrap().id.clone();
+        app.carry_out(Chosen::Play(game, 0));
+        wait_for(&mut app, "question", |app| bios_question(app).contains("needs the European BIOS"));
+        assert_eq!(app.desk.facts.list.line, "");
+
+        pick_bios(&mut app, &shell, Some(&japan));
+        wait_for(&mut app, "answer", |app| bios_question(app).ends_with("Found the Japanese BIOS instead. Previous folder kept."));
+        assert_eq!(app.bios_folders(), [(Console::Overseas, us.clone())]);
+        assert_eq!(shell.forgotten(), [japan.clone()]);
+
+        pick_bios(&mut app, &shell, Some(&europe));
+        wait_for(&mut app, "game", |app| app.play.is_some());
+        assert!(*app.current.as_ref().unwrap().rom == bios(b'E'));
+        assert_eq!(app.bios_folders(), [(Console::Overseas, us), (Console::Europe, europe)]);
+        assert_eq!(app.desk.facts.folder.bios.as_deref(), Some("a, c · Choose again"));
+
+        app.event(Event::Named("us (1993).cue".into()));
+        wait_for(&mut app, "US game", |app| app.current.as_ref().is_some_and(|found| found.copy.version == "US"));
+        assert!(*app.current.as_ref().unwrap().rom == bios(b'U'));
+        assert_eq!(shell.forgotten(), [japan]);
+    }
+
+    #[test]
+    fn a_disc_from_another_app_goes_on_after_the_choice() {
+        let (mut app, data, shell) = app_with_folders("bios-opened");
+        let both = bios_folder(&data, "both", b"UJ");
+        open_zipped_disc(&mut app, &data);
+        pick_bios(&mut app, &shell, None);
+        assert!(bios_question(&mut app).ends_with("No folder selected."));
+        pick_bios(&mut app, &shell, Some(&both));
+        wait_for(&mut app, "game", |app| app.play.is_some());
+        assert!(app.launched && *app.current.as_ref().unwrap().rom == bios(b'U'));
+        assert_eq!(app.bios_folders(), [(Console::Overseas, both.clone()), (Console::Japan, both)]);
+
+        // It is no ROM folder, and no export takes it along.
+        assert!(app.desk.settings.raw(ROM_FOLDER).is_none() && app.desk.facts.folder.files.is_empty());
+        let mut exported = Settings::default();
+        exported.take_in(app.desk.settings.all());
+        assert!(BIOS_FOLDERS.iter().all(|(_, key)| exported.raw(key).is_none()));
+    }
+
+    #[test]
+    fn a_disc_from_another_app_that_does_not_start_leaves_change_game_to_the_running_game() {
+        let (mut app, data, shell) = app_with_folders("bios-running");
+        let us = bios_folder(&data, "us", b"U");
+        app.start(found(cartridge()), Begin::Usual);
+        // Over a game the question is in the game's menu, which nothing else opens here.
+        let open_disc = |app: &mut App| {
+            std::fs::write(data.join("disc.zip"), zip(&[("game.cue", SHEET.as_bytes()), ("game.iso", &image())])).unwrap();
+            app.event(Event::Opened { name: "disc.zip".into(), file: std::fs::File::open(data.join("disc.zip")).ok() });
+            wait_for(app, "question", |app| seen(app) == Seen::Menu);
+        };
+        open_disc(&mut app);
+        // Back is Cancel.
+        app.event(Event::Back);
+        assert!(seen(&app) == Seen::Nothing && app.play.is_some() && !app.launched);
+        // The menu shows Change game unless these facts say that another app started the game.
+        app.event(Event::Back);
+        assert!(seen(&app) == Seen::Menu && !app.desk.facts.play.launched);
+        app.event(Event::Back);
+        assert!(seen(&app) == Seen::Nothing);
+
+        open_disc(&mut app);
+        pick_bios(&mut app, &shell, Some(&us));
+        wait_for(&mut app, "disc", |app| app.current.as_ref().is_some_and(|found| found.disc.is_some()));
+        app.event(Event::Back);
+        assert!(seen(&app) == Seen::Menu && app.desk.facts.play.launched);
+    }
+
+    #[test]
+    fn a_question_over_a_game_closes_only_when_its_disc_waits_no_more() {
+        let (mut app, data, shell) = app_with_folders("bios-stale");
+        let us = bios_folder(&data, "us", b"U");
+        std::fs::write(data.join("disc.zip"), zip(&[("game.cue", SHEET.as_bytes()), ("game.iso", &image())])).unwrap();
+        std::fs::write(data.join("broken.md"), "no game").unwrap();
+        let open = |app: &mut App, name: &str| app.event(Event::Opened { name: name.into(), file: std::fs::File::open(data.join(name)).ok() });
+        let open_disc = |app: &mut App| {
+            open(app, "disc.zip");
+            wait_for(app, "question", |app| seen(app) == Seen::Menu);
+        };
+        app.start(found(cartridge()), Begin::Usual);
+        app.pause(true);
+        open_disc(&mut app);
+        open(&mut app, "broken.md");
+        wait_for(&mut app, "refusal", |app| app.coming.is_none());
+        assert!(app.record.text(&[], "").contains("broken.md: not a Mega Drive ROM"));
+        assert!(seen(&app) == Seen::Nothing && app.paused);
+        assert!(app.play.is_some() && app.current.as_ref().unwrap().disc.is_none());
+        app.event(Event::Back);
+        assert!(seen(&app) == Seen::Menu && !app.desk.facts.play.launched);
+        app.event(Event::Back);
+        assert!(seen(&app) == Seen::Nothing);
+
+        // Another question in its place stays.
+        open_disc(&mut app);
+        app.ask("", "", "", "", ASK_INCOMPLETE);
+        open(&mut app, "broken.md");
+        wait_for(&mut app, "refusal", |app| app.coming.is_none());
+        assert!(seen(&app) == Seen::Menu);
+        app.event(Event::Back);
+        assert!(seen(&app) == Seen::Nothing);
+
+        // A file that was not even handed over leaves the disc waiting.
+        open_disc(&mut app);
+        app.event(Event::Opened { name: "gone.md".into(), file: None });
+        assert!(seen(&app) == Seen::Menu);
+        pick_bios(&mut app, &shell, Some(&us));
+        wait_for(&mut app, "disc", |app| app.current.as_ref().is_some_and(|found| found.disc.is_some()));
+    }
+
+    #[test]
+    fn a_cancelled_disc_does_not_start_when_the_answer_comes_late() {
+        let (mut app, data, shell) = app_with_folders("bios-late");
+        let us = bios_folder(&data, "us", b"U");
+        open_zipped_disc(&mut app, &data);
+        pick_bios(&mut app, &shell, Some(&us));
+        assert_eq!(bios_question(&mut app), crate::bios::CHECKING);
+        app.event(Event::Back);
+        assert_eq!((bios_question(&mut app).as_str(), app.desk.facts.list.line.as_str()), ("", ""));
+        wait_for(&mut app, "answer", |_| shell.forgotten() == [us.clone()]);
+        assert!(app.play.is_none() && app.coming.is_none() && app.bios_folders().is_empty());
+    }
+
+    #[test]
+    fn a_disc_without_its_bios_leaves_the_question_of_an_import_open() {
+        let (mut app, data, _shell) = app_with_folders("bios-import");
+        let (key, backup) = ("save/dune/state0.bin", data.join("backup.json"));
+        let place = backup.to_string_lossy().into_owned();
+        std::fs::write(&backup, "").unwrap();
+        app.keeper.store().set(key, &[1; 64]).unwrap();
+        app.export(place.clone());
+        wait_for(&mut app, "backup", |app| !app.desk.facts.carry.working);
+        app.keeper.store().set(key, &[2; 64]).unwrap();
+        app.event(Event::Picked { tag: PICK_IMPORT, place: Some(place) });
+        let asked = |app: &mut App| app.menus.as_mut().unwrap().asking().is_some_and(|(number, _)| number == ASK_NO_IMPORT);
+        wait_for(&mut app, "question", asked);
+
+        std::fs::write(data.join("disc.zip"), zip(&[("game.cue", SHEET.as_bytes()), ("game.iso", &image())])).unwrap();
+        app.event(Event::Opened { name: "disc.zip".into(), file: std::fs::File::open(data.join("disc.zip")).ok() });
+        wait_for(&mut app, "refusal", |app| app.desk.facts.list.line.ends_with("Wait for the import to finish before playing."));
+        assert!(asked(&mut app) && app.saves.importing);
+        app.carry_out(Chosen::Answer(ASK_NEWER, true));
+        wait_for(&mut app, "import", |app| !app.saves.importing);
+        assert_eq!(app.keeper.get(key, None).unwrap().unwrap().bytes, [1; 64]);
+    }
+
+    /// The system ended the app behind the folder picker, so this one never asked.
+    #[test]
+    fn a_folder_for_a_forgotten_disc_changes_nothing() {
+        let (mut app, data, shell) = app_with_folders("bios-ended");
+        let both = bios_folder(&data, "both", b"EU");
+        app.desk.settings.set_raw(BIOS_FOLDERS[0].1, Some("us"));
+        app.event(Event::Picked { tag: PICK_BIOS, place: Some(both.clone()) });
+        assert_eq!(app.bios_folders(), [(Console::Overseas, "us".to_string())]);
+        assert_eq!(shell.forgotten(), [both]);
+        assert_eq!(app.desk.facts.list.line, "Start the disc again to choose its BIOS folder.");
+    }
+
+    /// Another app started the disc, and it was found before the system gave the app a screen.
+    #[test]
+    fn a_line_said_before_there_is_a_screen_is_shown_over_the_game() {
+        let (mut app, _) = app("early-line");
+        (app.menus, app.notes, app.laid_out, app.sizes) = (None, None, None, [None; 2]);
+        let (send, news) = channel();
+        app.news = news;
+        let ticket = app.new_ticket();
+        send.send(News::Found(ticket, Ok(found(cartridge())))).unwrap();
+        send.send(News::Said(mdprogram::saves::OTHER_BIOS.into())).unwrap();
+        app.event(Event::Woken);
+        assert!(app.play.is_some() && app.desk.facts.list.line.is_empty());
+        app.event(Event::Screen { screen: Screen::Main, size: Some(Size { width: 1280, height: 960, per_mm: 14.0 }) });
+        assert_eq!(app.tick_notes(), None, "the app is not in front");
+        app.awake = true;
+        assert_eq!(app.tick_notes(), None, "nothing is drawn yet");
+        app.fresh = false;
+        assert!(app.tick_notes().is_some_and(|until| until > app.now() + 5000));
+    }
+
+    #[test]
+    fn android_rom_grants_are_additive() {
+        let (mut app, _, shell) = app_with_folders("rom-trees");
+        let a = "content://provider/tree/card%3AA";
+        let b = "content://provider/tree/card%3AB";
+        for root in [a, b, a] {
+            app.event(Event::Picked { tag: PICK_ROMS, place: Some(root.into()) });
+        }
+        app.forget(b);
+        assert!(shell.forgotten().is_empty());
+        assert!(app.keeper.flush(PATIENCE));
+        let (saved, _) = Settings::load(&app.keeper.store());
+        assert_eq!(rom_folders(&saved), [a, b]);
+    }
+
+    #[test]
+    fn a_failed_folder_write_never_exposes_its_slot_to_imports() {
+        let (mut app, data, shell) = app_with_folders("folder-write");
+        let [a, b, c] = ["first", "failed", "second"].map(|name| {
+            let root = data.join(name);
+            std::fs::create_dir_all(&root).unwrap();
+            std::fs::write(root.join("Game.md"), cartridge()).unwrap();
+            root.to_string_lossy().into_owned()
+        });
+        let import = |app: &mut App, root: &str| {
+            app.picked(PICK_ROMS, Some(root.into()));
+            wait_for(app, "folder scan", |app| !app.desk.facts.folder.reading);
+            let file = app.desk.facts.folder.files.iter().find(|f| f.fresh).unwrap();
+            app.roms.add(vec![file.path.clone()]);
+            wait_for(app, "import report", |app| !app.desk.facts.folder.report.is_empty());
+            assert!(app.keeper.flush(PATIENCE));
+        };
+        import(&mut app, &a);
+        assert!(app.desk.facts.folder.report[0].1);
+        // Block only the temporary settings file. Library writes can still succeed.
+        let blocked = shell.settings.with_extension(format!("json.{}.tmp", std::process::id()));
+        std::fs::create_dir(&blocked).unwrap();
+        app.picked(PICK_ROMS, Some(b));
+        assert!(!app.desk.facts.folder.reading);
+        assert!(!app.desk.facts.folder.report[0].1);
+        assert_eq!(rom_folders(&app.desk.settings), [a.clone()]);
+        std::fs::rename(&blocked, data.join("unblocked")).unwrap();
+        import(&mut app, &c);
+        assert_eq!(app.desk.facts.folder.report[0].0, "No games added.");
+        let store = app.keeper.store();
+        assert_eq!(rom_folders(&Settings::load(&store).0), [a, c]);
+        let saved = library::Library::load(&store);
+        assert_eq!(saved.games().len(), 1);
+        assert!(saved.holds("picked:Game.md") && saved.holds("picked:/1/Game.md"));
+    }
+
+    #[test]
+    fn a_folder_is_given_up_only_when_no_setting_names_it() {
+        let (mut app, _, shell) = app_with_folders("bios-forget");
+        for key in [ROM_FOLDER, SAVES_FOLDER, BIOS_FOLDERS[0].1] {
+            app.desk.settings.set_raw(key, Some("one"));
+        }
+        let bios_in = |app: &mut App, place: &str| {
+            let (number, looked) = (app.bios.checks, Default::default());
+            app.bios_checked(crate::roms::Checked { number, place: place.into(), console: None, looked, sets: vec![Console::Overseas] });
+        };
+        app.share(None);
+        app.event(Event::Picked { tag: PICK_ROMS, place: Some("two".into()) });
+        assert!(shell.forgotten().is_empty());
+        bios_in(&mut app, "three");
+        assert_eq!(shell.forgotten(), ["one"]);
+        assert!(shell.forgotten.lock().unwrap()[0].1.contains("three"), "given up before the new choice was written");
+        app.event(Event::Picked { tag: PICK_ROMS, place: Some("three".into()) });
+        bios_in(&mut app, "four");
+        assert_eq!(shell.forgotten(), ["one", "two"]);
+    }
+
+    #[test]
+    fn without_a_picker_the_question_names_the_folder() {
+        let (mut app, _) = app("bios-no-picker");
+        app.bios.offered = false;
+        app.name_folder();
+        assert!(app.desk.facts.folder.bios.is_none());
+        app.desk.facts.folder.name = "MD Companion/roms".into();
+        let none = crate::bios::NoBios { console: Console::Europe, title: "Disc".into(), roms_unread: false, looked: Default::default() };
+        app.no_bios(1, none, crate::roms::Again::File(Wanted::Name("Disc.cue".into())));
+        app.settle();
+        let text = "This disc needs the European BIOS (128 KB .bin, unzipped). No matching BIOS found. Put it in MD Companion/roms, then start the game again.";
+        assert_eq!(bios_question(&mut app), text);
+    }
+
+    #[test]
+    fn a_save_left_alone_in_the_folder_is_not_called_up_to_date() {
+        let (mut app, _) = app("differ");
+        app.synced(Ok(mdprogram::shared_folder::Synced { failed: 1, differ: 2, ..Default::default() }));
+        let said = "Couldn't sync 1 save. Check folder access and free space. 2 saves not copied to the folder: it holds different saves for those games. Nothing was replaced.";
+        assert_eq!(app.desk.facts.carry.said, said);
+        app.synced(Ok(mdprogram::shared_folder::Synced { differ: 1, ..Default::default() }));
+        let said = "1 save not copied to the folder: it holds a different save for that game. Nothing was replaced.";
+        assert_eq!(app.desk.facts.carry.said, said);
+        app.synced(Ok(mdprogram::shared_folder::Synced { taken: 1, sent: 1, sizes: true, ..Default::default() }));
+        let said = "Synced 1 from the folder and 1 to it. In-game saves of different sizes are kept side by side.";
+        assert_eq!(app.desk.facts.carry.said, said);
+    }
+
+    #[test]
+    fn only_the_latest_folder_selection_ends_the_wait_for_its_list() {
+        let (mut app, _) = app("picked-folder");
+        let (send, news) = channel();
+        app.news = news;
+        app.folder_pick = 2;
+        app.desk.facts.folder.reading = true;
+        send.send(News::Files(vec![])).unwrap();
+        send.send(News::Games(String::new())).unwrap();
+        send.send(News::FolderRead(1)).unwrap();
+        app.take_news();
+        assert!(app.desk.facts.folder.reading);
+
+        send.send(News::Files(vec![])).unwrap();
+        send.send(News::Games("Can't read the folder.".into())).unwrap();
+        send.send(News::FolderRead(2)).unwrap();
+        app.take_news();
+        assert!(!app.desk.facts.folder.reading);
+        assert_eq!(app.desk.facts.list.line, "Can't read the folder.");
+    }
+
+    #[test]
+    fn a_game_known_since_an_update_starts_with_the_slot_the_player_had() {
+        let (mut app, _) = app("new-known");
+        let mut found = found(cartridge());
+        app.desk.settings.set_raw(&format!("sfp.{}.slot", found.copy.id), Some("5"));
+        found.copy.id = "made-up".into();
+        app.start(found, Begin::Usual);
+        assert_eq!((app.play.as_ref().unwrap().slot(), app.desk.get("slot").as_str()), (5, "5"));
+    }
+
+    #[test]
+    fn scan_progress_leaves_hidden_rows_alone_until_the_list_opens() {
+        let (mut app, _) = app("scan-progress");
+        app.start(found(cartridge()), Begin::Usual);
+        app.awake = true;
+        app.fresh = false;
+        let (send, news) = channel();
+        app.news = news;
+        app.desk.facts.list.copies.push(("old".into(), vec![]));
+        send.send(News::Games("Reading games".into())).unwrap();
+        app.take_news();
+        assert_eq!(app.desk.facts.list.line, "Reading games");
+        assert_eq!(app.desk.facts.list.copies.len(), 1);
+
+        app.open_list(true);
+        assert!(app.desk.facts.list.copies.is_empty());
+        app.desk.facts.list.copies.push(("old".into(), vec![]));
+        send.send(News::Games("Reading more games".into())).unwrap();
+        app.take_news();
+        assert!(app.desk.facts.list.copies.is_empty());
+    }
+
+    #[test]
+    fn coming_back_to_the_window_finds_new_files_but_not_during_a_game() {
+        let (mut app, data) = app("front");
+        let put = |name: &str| std::fs::write(data.join("roms").join(name), cartridge()).unwrap();
+        put("a.md");
+        app.event(Event::Front);
+        let begun = Instant::now();
+        while app.desk.facts.list.games.is_empty() {
+            assert!(begun.elapsed() < Duration::from_secs(30), "the file is not found");
+            std::thread::sleep(Duration::from_millis(5));
+            app.event(Event::Woken);
+        }
+
+        app.start(found(cartridge()), Begin::Usual);
+        put("b.md");
+        app.event(Event::Front);
+        std::thread::sleep(Duration::from_millis(300));
+        app.event(Event::Woken);
+        assert_eq!(app.desk.facts.folder.files.len(), 1);
+    }
+
+    #[test]
+    fn the_line_about_a_fault_goes_with_the_first_game_and_about_keeps_it() {
+        let (mut app, _) = app_on("fault", Arc::new(AfterFault));
+        let (send, news) = channel();
+        app.news = news;
+        send.send(News::Games("Reading games".into())).unwrap();
+        app.take_news();
+        assert_eq!(app.desk.facts.list.line, STOPPED);
+        app.carry_out(Chosen::Play("any".into(), 0));
+        assert_eq!(app.desk.facts.list.line, "Starting ");
+        send.send(News::Found(app.coming.unwrap(), Ok(found(cartridge())))).unwrap();
+        app.take_news();
+        assert!(app.play.is_some() && app.desk.facts.list.line.is_empty());
+        assert_eq!(app.desk.facts.device.stopped, STOPPED);
+    }
+
+    #[test]
+    fn trouble_with_a_sync_or_a_file_joins_the_line_of_the_start() {
+        let (mut app, _) = app_on("fault-sync", Arc::new(AfterFault));
+        let failed = || Ok(mdprogram::shared_folder::Synced { failed: 1, ..Default::default() });
+        let both = format!("{STOPPED} Couldn't sync 1 save. Check folder access and free space.");
+        app.synced(failed());
+        assert_eq!(app.desk.facts.list.line, both);
+        // The same trouble again is not told twice.
+        app.synced(Ok(Default::default()));
+        app.synced(failed());
+        assert_eq!(app.desk.facts.list.line, both);
+
+        let (send, news) = channel();
+        app.news = news;
+        let ticket = app.new_ticket();
+        send.send(News::Found(ticket, Err("Not a game.".into()))).unwrap();
+        app.take_news();
+        assert_eq!(app.desk.facts.list.line, format!("{STOPPED} Not a game."));
+
+        // The player who picks a game has seen it.
+        app.carry_out(Chosen::Play("any".into(), 0));
+        app.say("Later.");
+        assert_eq!(app.desk.facts.list.line, "Later.");
     }
 
     #[test]

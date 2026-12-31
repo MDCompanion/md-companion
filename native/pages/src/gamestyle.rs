@@ -2,6 +2,7 @@
 //! A game's own look, read from the running console: the font of its windows, their frame and their colours.
 
 use crate::console::{colour, tile, Console};
+use crate::keep::Kept;
 use mdengine::vdp::Vdp;
 use mdui::{Colour, Look};
 use std::collections::HashMap;
@@ -34,6 +35,8 @@ pub struct StyleFacts {
     pub still_lines: &'static [usize],
     /// The font has capitals only: they stand for the small letters too.
     pub capitals: bool,
+    /// Characters the font has no tile for, each with the character whose tile the game uses in its place.
+    pub stand_ins: &'static [(char, char)],
     /// The game's own check of a look before it is used.
     pub accept: fn(&Look) -> bool,
 }
@@ -56,6 +59,7 @@ impl StyleFacts {
             accents: &[],
             still_lines: &[],
             capitals: false,
+            stand_ins: &[],
             accept: |_| true,
         }
     }
@@ -95,6 +99,15 @@ impl StyleWatch {
                 self.look = Some(look);
             }
         }
+    }
+}
+
+/// For a cartridge whose frame is only seen in play: puts the frame of the last time, with the colours it was read with,
+/// on this cartridge's own letters. Only for a look that the cartridge itself gave, never for another copy.
+pub fn recall_frame(look: &mut Look, kept: &Kept) {
+    let Some(last) = kept.get("look").and_then(Look::read) else { return };
+    if readable(&last) && last.frame.iter().any(|&n| n != 0) {
+        (look.text, look.back, look.palette, look.frame) = (last.text, last.back, last.palette, last.frame);
     }
 }
 
@@ -160,6 +173,7 @@ pub fn read_from(facts: &StyleFacts, vdp: &Source) -> Option<Look> {
         if facts.capitals && letter.is_ascii_uppercase() {
             letters.push((letter.to_ascii_lowercase(), rows));
         }
+        letters.extend(facts.stand_ins.iter().filter(|stand_in| stand_in.1 == letter).map(|stand_in| (stand_in.0, rows)));
     }
     let line = &vdp.cram[line * 16..][..16];
     let clear = |i: usize| i == 0 || facts.fill.is_some_and(|fill| usize::from(fill) == i);
@@ -174,7 +188,9 @@ pub fn read_from(facts: &StyleFacts, vdp: &Source) -> Option<Look> {
         frame,
         accents,
         letters,
+        wide: Vec::new(),
         tall: facts.lower_tile.is_some(),
+        slant: [0; 8],
     })
 }
 
@@ -276,8 +292,40 @@ pub fn write(look: &Look) -> String {
     for (name, c) in &look.accents {
         out += &format!("accent {name} {}\n", shade(*c));
     }
+    if look.slant != [0; 8] {
+        out += &format!("slant {}\n", hex(&look.slant));
+    }
     for (letter, rows) in &look.letters {
         out += &format!("letter {} {}\n", *letter as u32, hex(&rows[..if look.tall { 16 } else { 8 }]));
     }
+    for (letter, rows, advance) in &look.wide {
+        let bits: String = rows.iter().map(|row| format!("{row:04x}")).collect();
+        out += &format!("wide {} {advance} {bits}\n", *letter as u32);
+    }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_kept_frame_comes_back_on_the_cartridges_letters() {
+        let cartridge = Look {
+            text: [255; 4], back: [0, 0, 0, 255], palette: [[0; 4]; 16], frame: vec![0; 24 * 24], accents: Vec::new(),
+            letters: vec![('A', [0x18; 16])], wide: Vec::new(), tall: false, slant: [0; 8],
+        };
+        let (mut kept, mut look) = (Kept::default(), cartridge.clone());
+        // A kept look without a frame changes nothing.
+        let mut last = cartridge.clone();
+        (last.text, last.letters) = ([238, 238, 0, 255], Vec::new());
+        kept.set("look", &write(&last));
+        recall_frame(&mut look, &kept);
+        assert_eq!(look, cartridge);
+        (last.frame[0], last.palette[1]) = (1, [0, 238, 0, 255]);
+        kept.set("look", &write(&last));
+        recall_frame(&mut look, &kept);
+        assert_eq!((look.text, look.palette, &look.frame), (last.text, last.palette, &last.frame));
+        assert_eq!(look.letters, cartridge.letters);
+    }
 }

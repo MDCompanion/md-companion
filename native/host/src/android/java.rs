@@ -56,10 +56,19 @@ pub enum Method {
     Make,
     Rename,
     Remove,
+    Package,
+    Get,
+    More,
+    Digest,
+    Allowed,
+    Allow,
+    Install,
+    Stop,
+    Stopped,
 }
 
 impl Method {
-    const COUNT: usize = 6;
+    const COUNT: usize = 15;
     const ALL: [(&'static CStr, &'static CStr); Method::COUNT] = [
         (c"ask", c"(II[B[B)V"),
         (c"list", c"([B)[B"),
@@ -67,6 +76,15 @@ impl Method {
         (c"make", c"([B[BZ)[B"),
         (c"rename", c"([B[B)[B"),
         (c"remove", c"([B)Z"),
+        (c"describe", c"([B)[B"),
+        (c"get", c"([B)[B"),
+        (c"more", c"()[B"),
+        (c"digest", c"([B)[B"),
+        (c"allowed", c"()Z"),
+        (c"allow", c"()V"),
+        (c"install", c"([B[B)I"),
+        (c"stop", c"()V"),
+        (c"stopped", c"([B)[B"),
     ];
 }
 

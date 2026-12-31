@@ -81,7 +81,7 @@ static STEPS: &[Step] = &[
         aim: "Find the ring hidden in Peak Cave",
         how: &[
             "Buy a sword in Wyclif and wear it. The man outside the church has a map of the road south.",
-            "Bring candles. Left at the first fork is a chest with the cave's map: Open, then Take.",
+            "Bring candles. Use Show signs to find the map chest. Face west. Open, then Take.",
             "The old man with the ring stands in the northwest, behind a door you open from the south.",
         ],
         at: PEAK,

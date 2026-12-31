@@ -214,6 +214,73 @@ pub fn actors(l: &Level) -> impl Iterator<Item = i32> {
     (ACTORS..l.at.actors_end).step_by(ACTOR)
 }
 
+fn actor_mark(r: &[u8], a: i32, kind: Kind) -> Mark {
+    let middle = |at: i32, side: i32| r.s16(a + at) + ((r.s16(a + side) + r.s16(a + side + 4)) >> 1);
+    Mark { kind, x: middle(4, 0x78), y: middle(8, 0x7a) }
+}
+
+fn prisoner(l: &Level, n: i32) -> Mark {
+    Mark { kind: Kind::Prisoner, x: n / l.height * 16 + 12, y: n % l.height * 16 - 30 }
+}
+
+/// Arrow targets belong to this stretch of play only. The placement, not a reusable actor slot
+/// or a remembered patch of ground, identifies a prisoner.
+#[derive(Default)]
+pub(crate) struct Sightings {
+    next: Option<(u64, i32, i32)>,
+    known: Vec<(i32, Mark)>,
+    current: Vec<(i32, Mark)>,
+}
+
+impl Sightings {
+    pub fn knows(&self, mark: &Mark) -> bool {
+        self.known.iter().any(|(_, m)| m == mark)
+    }
+
+    /// Run even between map samples so a rescue cannot leave a cached arrow behind.
+    pub fn update(&mut self, l: &Level, r: &[u8], frame: u64) {
+        if self.next != Some((frame, l.number, l.layer)) {
+            self.known.clear();
+        }
+        self.next = Some((frame.saturating_add(1), l.number, l.layer));
+        if decimal(r.u8(0x811)).unwrap_or(0) == 0 {
+            self.known.clear();
+            return;
+        }
+        self.current.clear();
+        let [cx, cy] = CAMERA.map(|at| r.u16(at));
+        let shift = if l.number >= 17 { 4 } else { 0 };
+        for a in actors(l) {
+            // Active, still captive and eligible for the game's ordinary sprite builder.
+            let flags = r.u16(a + 2);
+            if flags & 0x1051 != 1 || flags & 0x100 == 0 || r.u32(a + 0x44) != l.at.prisoner {
+                continue;
+            }
+            // The loader keeps the original placement pointer and flag at +$8A and +$8E.
+            let n = r.u16(a + 0x8c) - l.at.flags;
+            if !(0..l.width * l.height).contains(&n) || r.u8(a + 0x8e) & 63 != (l.layer | 11) {
+                continue;
+            }
+            if r.s16(a + 4) != n / l.height * 16 || r.s16(a + 8) != n % l.height * 16 - 52 {
+                continue;
+            }
+            let mark = actor_mark(r, a, Kind::Prisoner);
+            let in_camera = (0..320).contains(&(mark.x - cx)) && (0..224).contains(&(mark.y - cy - shift));
+            if in_camera || self.known.iter().any(|(place, _)| *place == n) {
+                self.current.push((n, mark));
+            }
+        }
+        // When an actor sleeps the game can put its placement back. Only carry an
+        // existing sighting across that change. A rescue leaves neither form.
+        for &(n, _) in &self.known {
+            if l.flag(r, n) & 63 == (l.layer | 11) && !self.current.iter().any(|(place, _)| *place == n) {
+                self.current.push((n, prisoner(l, n)));
+            }
+        }
+        std::mem::swap(&mut self.known, &mut self.current);
+    }
+}
+
 /// Prisoners still to free, pick-ups still to take and the level's exit.
 ///
 /// A prisoner or pick-up waits as its code in the block flags until $CDEA turns it into an actor near the screen and clears
@@ -226,14 +293,13 @@ pub fn marks(l: &Level, r: &[u8]) -> Vec<Mark> {
         let code = l.flag(r, n) & 31;
         let (x, y) = (n / l.height * 16, n % l.height * 16);
         match code {
-            11 => out.push(Mark { kind: Kind::Prisoner, x: x + 12, y: y - 30 }),
+            11 => out.push(prisoner(l, n)),
             12..=17 => out.push(Mark { kind: KINDS[code as usize - 10], x: x + 8, y }),
             _ => {}
         }
     }
     for a in actors(l).filter(|a| r.u8(a + 3) & 1 != 0) {
         let (touch, flags, r#type) = (r.u32(a + 0x44), r.u16(a + 2), r.u16(a + 0x56));
-        let middle = |at: i32, side: i32| r.s16(a + at) + ((r.s16(a + side) + r.s16(a + side + 4)) >> 1);
         let kind = if touch == l.at.prisoner && flags & 0x100 != 0 {
             Kind::Prisoner
         } else if touch == l.at.pickup && flags & 0x400 != 0 && r#type & 15 < 6 {
@@ -243,7 +309,7 @@ pub fn marks(l: &Level, r: &[u8]) -> Vec<Mark> {
         } else {
             continue;
         };
-        out.push(Mark { kind, x: middle(4, 0x78), y: middle(8, 0x7a) });
+        out.push(actor_mark(r, a, kind));
     }
     out
 }
@@ -269,6 +335,61 @@ pub mod tests {
         ram[REV01.flags as usize + 6 * 30 + 7] = 16;
         let marks = marks(&level, &ram);
         assert_eq!(marks, [Mark { kind: Kind::Prisoner, x: 92, y: 82 }, Mark { kind: Kind::Aid, x: 104, y: 112 }]);
+    }
+
+    #[test]
+    fn arrows_need_a_live_sighting_in_this_play() {
+        use crate::status::Reader;
+        use shared::View;
+
+        let (mut ram, l) = level();
+        let mut sightings = Sightings::default();
+        let n = 5 * l.height + 7;
+        let place = (l.at.flags + n) as usize;
+        let mark = prisoner(&l, n);
+        ram[0x811] = 2;
+        ram[place] = 11;
+        sightings.update(&l, &ram, 0);
+        let mut reader = Reader { hidden: false, scene: Some(l.number), ..Reader::default() };
+        let shown = reader.read(&[], &ram, 0);
+        assert_eq!(shown.marks, [mark]);
+        assert!(!shown.marks.iter().any(|m| sightings.knows(m)));
+        reader.hidden = true;
+        assert_eq!(reader.read(&[], &ram, 1).marks, [mark]);
+        assert!(!sightings.knows(&mark));
+
+        let a = ACTORS as usize;
+        ram[place] = 0;
+        ram[a + 2..a + 4].copy_from_slice(&[1, 1]);
+        ram[a + 5] = 80;
+        ram[a + 9] = 60;
+        ram[a + 0x44..a + 0x48].copy_from_slice(&l.at.prisoner.to_be_bytes());
+        ram[a + 0x7d] = 24;
+        ram[a + 0x7f] = 44;
+        ram[a + 0x8c..a + 0x8e].copy_from_slice(&(place as u16).to_be_bytes());
+        ram[a + 0x8e] = 11;
+        ram[CAMERA[0] as usize + 1] = 100;
+        sightings.update(&l, &ram, 1);
+        assert!(!sightings.knows(&mark));
+        ram[CAMERA[0] as usize + 1] = 0;
+        sightings.update(&l, &ram, 2);
+        assert!(sightings.knows(&mark));
+        ram[CAMERA[0] as usize + 1] = 100;
+        sightings.update(&l, &ram, 3);
+        assert!(sightings.knows(&mark));
+        ram[a + 2] = 0;
+        sightings.update(&l, &ram, 4);
+        assert!(!sightings.knows(&mark));
+
+        ram[a + 2] = 1;
+        ram[CAMERA[0] as usize + 1] = 0;
+        sightings.update(&l, &ram, 5);
+        ram[a + 3] = 0;
+        ram[place] = 11;
+        sightings.update(&l, &ram, 6);
+        assert!(sightings.knows(&mark));
+        sightings.update(&l, &ram, 2);
+        assert!(!sightings.knows(&mark));
     }
 
     #[test]

@@ -145,6 +145,8 @@ pub struct Companion {
     pub recap: Option<Recap>,
     pub live: Live,
     pub shown: Shown,
+    /// A loaded moment can have the same turn or shop cursor as the one we left.
+    pub(crate) reset_picks: bool,
     /// Work RAM as the pages read it last.
     pub ram: Vec<u8>,
     tracker: Tracker,
@@ -195,6 +197,7 @@ impl Companion {
             recap: None,
             live: Live::default(),
             shown: Shown::default(),
+            reset_picks: false,
             ram: vec![0; 0x10000],
             tracker: Tracker::default(),
             on_show: None,
@@ -290,6 +293,11 @@ impl Companion {
     pub fn set_secrets(&mut self, rom: &[u8], on: bool) {
         let label = if on { "on" } else { "" }.into();
         self.add(rom, None, self.here(), Event::LabelSet { what: "secrets".into(), index: 0, label });
+    }
+
+    /// The game's lines of text can be read from this copy.
+    pub fn hears(&self) -> bool {
+        !self.letters.is_empty()
     }
 
     /// Milliseconds since 1970 by the player's clock.
@@ -393,18 +401,21 @@ impl Companion {
             return;
         }
         let title = self.at_title == Some(true);
+        let used = battery[SAVES_USED];
         self.since_title = if title { 0 } else { self.since_title.saturating_add(EVERY) };
         let first = self.slot_hash[0].is_empty();
         if first || self.frames % 32 == 0 {
             for slot in 0..2 {
+                // An empty slot is nobody's: the game begun in it next is not the one that was saved there.
+                if title && used != 0xff && used >> slot & 1 == 0 && self.slots.remove(&slot).is_some() {
+                    self.keep_slots();
+                }
                 let hash = hash_bytes(battery[SAVES[slot]..][..SAVE_BYTES].iter().copied());
                 if hash != self.slot_hash[slot] {
                     self.slot_hash[slot] = hash;
                     if !first && self.playing {
                         self.slots.insert(slot, self.name.clone());
-                        if let Ok(bytes) = serde_json::to_vec(&self.slots) {
-                            self.notes.keep_note(SLOTS, bytes);
-                        }
+                        self.keep_slots();
                         self.add(rom, None, self.here(), Event::GameSaved { slot });
                     }
                 }
@@ -413,7 +424,6 @@ impl Companion {
         // The saved block in work RAM becomes a copy of the save. One the game does not mark as in use can equal blank memory.
         self.load_seen &= !title || self.since_title > 0;
         if !self.load_seen && self.since_title <= LOAD_WINDOW {
-            let used = battery[SAVES_USED];
             let block = hash_bytes(ram[ram::SAVED as usize..][..SAVE_BYTES].iter().copied());
             let same = |&slot: &usize| used != 0xff && used >> slot & 1 != 0 && self.slot_hash[slot] == block;
             if let Some(slot) = (0..2).find(same) {
@@ -424,6 +434,12 @@ impl Companion {
                     self.loaded = Some(slot);
                 }
             }
+        }
+    }
+
+    fn keep_slots(&mut self) {
+        if let Ok(bytes) = serde_json::to_vec(&self.slots) {
+            self.notes.keep_note(SLOTS, bytes);
         }
     }
 
@@ -461,6 +477,8 @@ impl Companion {
         };
         // The list's memory is used for other lists while a buyer is chosen; the shop's own stays on show.
         if is("shop", "buy list") || is("shop", "deals list") {
+            // Back at the goods, the previous buyer no longer applies.
+            self.marked = None;
             let items = shop_list(ram).1;
             let at = ram.u16(SHOP_PAGE) * 6 + ram.u16(SHOP_PLACE);
             self.shop = Some(LiveShop { chosen: items.get(at as usize).copied(), items, deals: scene.detail == "deals list" });
@@ -524,7 +542,10 @@ impl Companion {
             u.sprite = if u.is_enemy() { enemy_sprite(rom, u.kind) } else { member_sprite(rom, u.combatant, u.kind) };
         }
         let place = b.turn.map(|t| t.0);
-        let order = self.tracker.order.as_deref().unwrap_or_default().iter().enumerate().map(|(i, &combatant)| Turn {
+        // The tracker keeps the last complete list while the game builds the next one.
+        // Only attach it to a position in that same list, including during a replayed attack.
+        let current = self.tracker.order.as_deref().filter(|&order| place.is_some() && order == b.order.as_slice());
+        let order = current.unwrap_or_default().iter().enumerate().map(|(i, &combatant)| Turn {
             combatant,
             done: place.is_some_and(|p| i < p),
             fallen: b.unit(combatant).is_none_or(|u| u.hp == 0),
@@ -534,7 +555,7 @@ impl Companion {
             area: b.area,
             units,
             order: order.collect(),
-            order_known: self.tracker.order.is_some(),
+            order_known: current.is_some(),
             round: self.tracker.round,
             turn: b.turn.map(|t| t.1).filter(|&c| b.unit(c).is_some()),
             acting,
@@ -578,9 +599,12 @@ impl Companion {
     }
 
     fn jumped(&mut self, name: &str) {
+        self.reset_picks = true;
         (self.tracker.jump, self.loaded, self.at_title) = (Some("saved_state"), None, None);
         (self.load_seen, self.attacking, self.shop, self.marked) = (true, 0, None, None);
         self.since_title = u64::MAX;
+        // The saves came back with that moment: read anew, or they would count as made now.
+        self.slot_hash = Default::default();
         self.on_show = None;
         self.before.clear();
         if self.name != name {
@@ -625,5 +649,32 @@ impl Follow for Reader {
             c.now = now;
             c.write();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::log::tests::Memory;
+
+    /// The pages show "waiting" exactly while this says no game is under way.
+    #[test]
+    fn a_game_stays_under_way_until_the_title() {
+        let around = Around { notes: Box::new(Memory::default()), random: Box::new(|_: &mut [u8]| {}) };
+        let mut c = Companion::open(&[], 0, around);
+        c.playthrough(&[], true);
+        assert!(!c.playing);
+        for _ in 0..SETTLE {
+            c.playthrough(&[], false);
+        }
+        assert!(c.playing);
+        // A saved state of the same playthrough.
+        c.jumped(&c.name.clone());
+        assert!(c.playing);
+        c.playthrough(&[], false);
+        assert!(c.playing);
+        // A reset.
+        c.playthrough(&[], true);
+        assert!(!c.playing);
     }
 }

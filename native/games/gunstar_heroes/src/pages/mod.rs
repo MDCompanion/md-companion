@@ -8,13 +8,15 @@ mod foes;
 
 use crate::map::Ground;
 use crate::status::{Reader, Seen};
-use crate::weapons::FIRE_WITH;
+use crate::weapons::{known_shots, FIRE_WITH};
+use crate::wideview::{ACTIVE, SCENE, STAGE_PLAY};
 use art::{Land, LookWatch};
 use mdpages::artmap::{Builder, Pace};
 use mdpages::map::{Folding, Follow, Map, MapView, Open};
 use mdpages::ui::{self, Colour, Gesture, Look, Page};
-use mdpages::{Act, Console, Entry, Game, Kept, Room, Style, Wanted, Wish};
+use mdpages::{Act, Console, Entry, Game, Kept, Now, Room, Style, Wanted, Wish};
 use shared::watched::Watched;
+use shared::Bytes;
 use std::sync::Arc;
 
 /// What can be pressed.
@@ -49,8 +51,9 @@ const STYLE: &str = "
 
 const LOOK: &str = "
 .look { frame: none; }
-.themed .pp-list button.on { color: #ffd84a; }
-.look .gunstar strong, .look .gunstar b { font-size: var(--gs-large); }
+.themed .pp-list button.on { color: var(--gs-back); background: var(--gs-text); }
+.look .gunstar strong, .look .gunstar b { color: var(--gs-text); font-size: var(--gs-large); }
+.look .gunstar strong.now { color: var(--gs-back); background: var(--gs-text); }
 .look .ground .key { font-size: var(--gs-body); }
 ";
 
@@ -64,6 +67,9 @@ pub struct Pages {
     shot: Option<usize>,
     square: Option<usize>,
     wish: Option<Wish>,
+    /// The cartridge has the code the weapons and the guardians are read by.
+    known: bool,
+    wanted: Option<Wanted>,
 }
 
 type P<'a> = Page<'a, Act<Ask>>;
@@ -77,6 +83,12 @@ pub fn earlier(record: &mut dyn FnMut(&str) -> Option<Vec<u8>>, kept: &mut Kept)
 }
 
 impl Pages {
+    fn clear_partner(&mut self) {
+        if let Some(arms) = self.watched.seen_mut().and_then(|v| v.arms.as_mut()) {
+            arms.partner = None;
+        }
+    }
+
     /// `ratio` is that of the screen; `run` any number, another one each time the program runs.
     pub fn new(kept: &Kept, ratio: f32, run: u32) -> Pages {
         Pages {
@@ -89,14 +101,23 @@ impl Pages {
             shot: None,
             square: None,
             wish: None,
+            known: false,
+            wanted: None,
         }
+    }
+
+    /// The game's look from its cartridge, so that already the first words wear it.
+    pub fn with_rom(mut self, rom: &[u8]) -> Pages {
+        self.look.start_with(rom);
+        self.known = known_shots(rom);
+        self
     }
 
     fn map<'a>(&'a self, p: &mut P<'a>, v: &'a Seen, room: Room<'a>) {
         if let Some(palace) = &v.palace {
             let picked = self.square.filter(|_| self.squares);
             let asks = std::iter::once(Ask::Squares).chain((0..palace.squares.len()).map(Ask::Square));
-            return p.board(&["board"], asks.map(Act::Do), move |pen| foes::palace(pen, palace, self.squares, picked, room.unit));
+            return p.board(&["board"], asks.map(Act::Do), move |pen| foes::palace(pen, palace, self.squares, picked, room.unit, room.look));
         }
         let Some(ground) = &v.ground else {
             let why = match v.player.as_ref().map(|p| p.stage) {
@@ -143,6 +164,26 @@ impl Pages {
     }
 }
 
+/// The page this look calls for.
+fn page_for(v: &Seen) -> Option<&'static str> {
+    if v.guardian.is_some() {
+        Some("guardian")
+    } else if v.palace.is_some() {
+        Some("map")
+    } else {
+        // While there is something to choose: before the first stage, and with a weapon on the ground.
+        v.arms.as_ref().filter(|a| a.room.is_some() || a.lies != 0).map(|_| "weapons")
+    }
+}
+
+/// What to ask for after `last`. A weapon on the ground is no scene of its own: the weapons stay when it is gone.
+fn next_wanted(last: Option<Wanted>, page: Option<&'static str>) -> Option<Wanted> {
+    match page {
+        Some(page) => Some(Wanted { page, scene: "" }),
+        None => last.filter(|w| *w == Wanted::STAY || w.page == "weapons").map(|_| Wanted::STAY),
+    }
+}
+
 fn note(p: &mut P, words: &str) {
     p.say("div", &["gunstar"], words);
 }
@@ -183,7 +224,8 @@ fn goals(p: &mut P, v: &Seen) {
     p.el("div", &["gunstar"], |p| {
         p.say("strong", &[], "Stage bosses");
         for (n, boss) in (1..).zip(FINISHES) {
-            p.say(if n == stage { "strong" } else { "div" }, &[], &format!("{n} {boss}"));
+            let (tag, class): (_, &[&str]) = if n == stage { ("strong", &["now"]) } else { ("div", &[]) };
+            p.say(tag, class, &format!("{n} {boss}"));
         }
     });
 }
@@ -196,11 +238,28 @@ impl Game for Pages {
     fn after_frame(&mut self, c: &Console, _kept: &mut Kept) {
         self.look.after_frame(c);
         self.ground.after_frame(c);
-        self.watched.after_frame(c);
+        let looked = self.watched.after_frame(c);
+        if looked {
+            self.wanted = next_wanted(self.wanted, self.watched.seen().and_then(page_for));
+        }
+        if !looked && (c.ram.u8(ACTIVE) & 3 != 3 || c.ram.u16(SCENE) != STAGE_PLAY) {
+            self.clear_partner();
+        }
     }
 
     fn look(&self) -> Option<&Look> {
         self.look.look()
+    }
+
+    fn added_now(&self, key: &str) -> Now {
+        let chosen = |on: bool| Now::Chosen(if on { "On" } else { "Off" }.into());
+        match key {
+            "panel-status" | "panel-map" | "panel-goals" | "map-return" => Now::Unknown,
+            _ if !self.known => Now::Absent,
+            "how" => chosen(self.how),
+            "squares" => chosen(self.squares),
+            _ => Now::Unknown,
+        }
     }
 
     fn entries(&self) -> Vec<Entry> {
@@ -209,16 +268,7 @@ impl Game for Pages {
     }
 
     fn wanted(&self) -> Option<Wanted> {
-        let v = self.watched.seen()?;
-        let page = if v.guardian.is_some() {
-            "guardian"
-        } else if v.palace.is_some() {
-            "map"
-        } else {
-            // While there is something to choose: before the first stage, and with a weapon on the ground.
-            v.arms.as_ref().filter(|a| a.room.is_some() || a.lies != 0).map(|_| "weapons")?
-        };
-        Some(Wanted { page, scene: "" })
+        self.wanted
     }
 
     fn page<'a>(&'a self, id: &str, room: Room<'a>, p: &mut P<'a>) {
@@ -231,12 +281,12 @@ impl Game for Pages {
                 Some(arms) if !v.figures.is_empty() => {
                     let fire = [1, 2, 3].map(Ask::Fire);
                     let asks = fire.into_iter().chain((0..v.figures.len()).map(Ask::Shot));
-                    p.board(&["board"], asks.map(Act::Do), move |pen| arms::weapons(pen, arms, &v.figures, self.shot, unit));
+                    p.board(&["board"], asks.map(Act::Do), move |pen| arms::weapons(pen, arms, &v.figures, self.shot, unit, room.look));
                 }
-                _ => note(p, "Your weapons show here in a stage."),
+                _ => note(p, "This panel shows Player 1's weapons."),
             },
             "guardian" => match &v.guardian {
-                Some(g) => p.board(&["board"], [Act::Do(Ask::How)], move |pen| foes::guardian(pen, g, v, self.how, unit)),
+                Some(g) => p.board(&["board"], [Act::Do(Ask::How)], move |pen| foes::guardian(pen, g, v, self.how, unit, room.look)),
                 None => note(p, "A guardian’s strength shows here while you fight one."),
             },
             _ => status(p, v),
@@ -268,9 +318,43 @@ impl Game for Pages {
 
     fn set_state(&mut self, _state: &str, _frame: u64) {
         self.ground.reset();
+        self.clear_partner();
     }
 
     fn moving(&self, now: f64) -> bool {
         self.view.moving(now)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mdpages::nav::Nav;
+
+    #[test]
+    fn the_weapons_stay_and_a_guardian_goes_again() {
+        let entries = || ["status", "map", "goals", "weapons", "guardian"].map(|id| Entry::new(id, id)).to_vec();
+        let mut nav = Nav::default();
+        nav.start("goals", "", entries());
+        let mut wanted = None;
+        let mut look = |page: Option<&'static str>, times: usize| {
+            for _ in 0..times {
+                wanted = next_wanted(wanted, page);
+                nav.update(entries(), wanted, 1.0);
+            }
+            nav.shown()
+        };
+        assert_eq!(look(Some("guardian"), 1), "guardian");
+        assert_eq!(look(None, 9), "goals");
+        assert_eq!(look(Some("weapons"), 1), "weapons");
+        assert_eq!(look(None, 9), "weapons");
+        assert_eq!(look(Some("map"), 1), "map");
+        assert_eq!(look(None, 9), "weapons");
+        assert_eq!(look(Some("weapons"), 1), "weapons");
+        assert_eq!(look(None, 9), "weapons");
+        // The player goes to the map; the next weapon does not take it away at once.
+        assert!(nav.open("map", 2.0));
+        nav.update(entries(), next_wanted(wanted, Some("weapons")), 3.0);
+        assert_eq!(nav.shown(), "map");
     }
 }

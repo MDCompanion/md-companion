@@ -21,9 +21,9 @@ const BAR_SPLIT: i32 = 108;
 /// The bar's ground repeats every two columns, as its first two show.
 const PATTERN: i32 = 2;
 /// The scene being shown ($69EE sets it while the screen is black).
-const SCENE: i32 = 0x0014;
+pub(super) const SCENE: i32 = 0x0014;
 /// The stages. The other scenes (title, story, the card between islands) are drawn for the console's picture.
-const STAGES: [i32; 17] = [10, 11, 13, 14, 15, 17, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30];
+pub(super) const STAGES: [i32; 17] = [10, 11, 13, 14, 15, 17, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30];
 /// How far the camera may go: left and right.
 const LIMIT_LEFT: i32 = 0x08ac;
 const LIMIT_RIGHT: i32 = 0x08b0;

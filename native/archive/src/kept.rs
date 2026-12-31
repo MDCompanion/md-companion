@@ -48,7 +48,8 @@ pub fn names_state(key: &str) -> bool {
     name == "exit" || numbered("state") || numbered("auto")
 }
 
-/// Refuses a save that is certainly damaged. A battery save has no format of its own, so only an empty one is refused.
+/// Refuses a save that is certainly damaged. A battery save has no format of its own, so only an empty one is refused, and
+/// one whose name (`battery-<size>.bin`) says another size.
 /// A state of another version passes: a backup may hold one.
 pub fn check(key: &str, bytes: &[u8]) -> Result<()> {
     if !key.starts_with("save/") || !key.ends_with(".bin") {
@@ -56,6 +57,11 @@ pub fn check(key: &str, bytes: &[u8]) -> Result<()> {
     }
     if bytes.is_empty() {
         return damaged(format!("{key} is empty"));
+    }
+    let size = key.rsplit('/').next().and_then(|name| name.strip_prefix("battery-")?.strip_suffix(".bin"));
+    let is_number = |size: &str| !size.is_empty() && size.bytes().all(|b| b.is_ascii_digit());
+    if size.is_some_and(|size| is_number(size) && size != bytes.len().to_string()) {
+        return damaged(format!("{key} has {} bytes", bytes.len()));
     }
     if names_state(key) && state::is_state(bytes) {
         match State::read(bytes) {
@@ -103,5 +109,9 @@ mod tests {
         assert!(check("save/a/state1.bin", &made(9, "", b"")).is_ok());
         assert!(check("save/a/battery.bin", &[]).is_err());
         assert!(check("save/a/battery.bin", b"SFRS").is_ok());
+        assert!(check("save/a/battery-4.bin", b"SFRS").is_ok());
+        for other in ["save/a/battery-8.bin", "save/a/battery-04.bin", "save/a/earlier/battery-8.bin"] {
+            assert!(check(other, b"SFRS").is_err(), "{other}");
+        }
     }
 }

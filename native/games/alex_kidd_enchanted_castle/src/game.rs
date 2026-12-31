@@ -12,7 +12,7 @@ pub static GAME: Game = Game {
     right_stick: Table(&[]),
     title_buttons: &[],
     buttons_help: None,
-    pad: Table(&[("A", &["0"]), ("B", &["2"])]),
+    pad: Table(&[]),
     keys: Table(&[]),
     settings: Table(&[]),
     save: None,

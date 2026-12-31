@@ -5,6 +5,7 @@
 //!
 //! SPOILERS: the tables hold every errand of the quest.
 
+pub mod added;
 pub mod figures;
 pub mod game;
 pub mod journey;
@@ -35,7 +36,7 @@ static PAGES: Pages = Pages {
     rows: &[THEME],
     squares: Squares { left: false, top: false },
     open: |with| {
-        let game = pages::Pages::new(with.screen.ratio);
+        let game = pages::Pages::new(with.screen.ratio).with_rom(with.rom);
         with.show(game)
     },
     earlier: None,

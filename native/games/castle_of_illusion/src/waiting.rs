@@ -15,6 +15,7 @@
 
 use crate::pieces::{Reach, MOST, OBJECTS, OBJECTS_END};
 use crate::wideview::{CAMERA_X, CAMERA_Y, PHASE, PLAYED, ROOM, UPSIDE_DOWN};
+use mdengine::state::{Keep, Stream};
 use shared::twin::Twin;
 use shared::Bytes;
 use std::collections::HashMap;
@@ -128,8 +129,7 @@ pub struct Waiting {
     held: Vec<bool>,
     poses: HashMap<(i32, bool), Vec<Sprite>>,
     room: Option<i32>,
-    /// The room is being set up, or another moment was loaded: nobody knows what was beaten, so the squares round the camera
-    /// count as asked for.
+    /// The room is being set up, or an older state lacked the history of this room.
     first: bool,
     square: (i32, i32),
     copies: Option<Copies>,
@@ -147,13 +147,34 @@ impl Waiting {
         *self = Waiting { copies: Copies::new(rom), ..Waiting::default() };
     }
 
-    pub fn jumped(&mut self) {
-        self.first = true;
+    /// The game clears the same flag for a beaten enemy and one it has yet to start. Keep the distinction, and
+    /// the camera square that determines which column or row the game will ask for next, with each moment.
+    pub fn keep(&mut self, s: &mut Stream) {
+        let mut room = self.room.unwrap_or(-1);
+        let mut square = [self.square.0, self.square.1];
+        let known = s.spare_field("waiting", |s| {
+            s.field("room", |s| room.keep(s));
+            s.field("square", |s| square.keep(s));
+            s.field("first", |s| self.first.keep(s));
+            s.field("held", |s| self.held.keep(s));
+        });
+        if s.reading() {
+            self.poses.clear();
+            if known && (0..=0xffff).contains(&room) {
+                self.room = Some(room);
+                self.square = (square[0], square[1]);
+            } else {
+                // Start as for a fresh view. Never carry marks back from a later visit to the same room.
+                self.room = None;
+                self.first = true;
+                self.square = (0, 0);
+                self.held.fill(false);
+            }
+        }
     }
 
-    /// Called before every frame but those in which the game is still busy with the last one. Adds sprites to `out` where
-    /// there is a `view`.
-    pub fn add(&mut self, ram: &[u8], view: Option<Reach>, out: &mut Vec<Sprite>) {
+    /// Follow the list even while the picture is waiting to grow. Build sprites only when it is shown.
+    pub fn add(&mut self, ram: &[u8], see: Reach, mut out: Option<&mut Vec<Sprite>>) {
         let phase = ram.u16(PHASE);
         let first = self.first;
         let room = Some(ram.u16(ROOM));
@@ -176,7 +197,6 @@ impl Waiting {
         let camera = (ram.s16(CAMERA_X), ram.s16(CAMERA_Y));
         let square = (camera.0 >> 7, camera.1 >> 7);
         let from = std::mem::replace(&mut self.square, square);
-        let see = view.unwrap_or(Reach { left: 0, right: 320, top: 0, bottom: 224 });
         let turned = ram.u8(UPSIDE_DOWN) != 0;
         for (column, row) in (0..height).flat_map(|row| (0..width).map(move |column| (column, row))) {
             let id = ram.u8(GRID + 2 + row * width + column);
@@ -201,9 +221,10 @@ impl Waiting {
                 let born = ram.u8(p + 3) & 1 != 0;
                 let held = &mut self.held[(p - LIST) as usize];
                 *held = born || asked || *held && in_view;
-                if view.is_none() || !in_view {
+                if !in_view {
                     continue;
                 }
+                let Some(out) = out.as_deref_mut() else { continue };
                 if born {
                     if !unborn(ram, p) {
                         continue;

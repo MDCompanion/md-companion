@@ -124,7 +124,13 @@ pub fn game() -> Game {
     };
     Game {
         title: "Made-up Quest".into(),
-        traits: GameTraits { id: "made-up".into(), wide: true, squares: true, ..Default::default() },
+        traits: GameTraits {
+            id: "made-up".into(),
+            wide: true,
+            squares: true,
+            defaults: vec![("rightStick".into(), "tabs".into())],
+            ..Default::default()
+        },
         has: vec![
             When::OwnSizes, When::Unexplored, When::PanelAtRight, When::MovesPanels, When::WorldMap, When::TitleReady, When::Typing, When::Dashboard,
             When::TallTable,
@@ -160,8 +166,10 @@ pub fn games() -> Vec<Entry> {
             _ => String::new(),
         },
         level: level(n).into(),
+        disc: false,
         time: if n % 3 == 0 { format!("{}:{:02}", n, n * 7 % 60) } else { String::new() },
         left_out: false,
+        was: Vec::new(),
     };
     names.into_iter().enumerate().map(entry).collect()
 }

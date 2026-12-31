@@ -112,7 +112,7 @@ function lay(
   const open = views.on ? openBook(tools, views.world) : null;
   page.note.hidden = !!open;
   page.canvas.hidden = !open;
-  page.note.textContent = views.on ? "Unrolling the map…" : "Start a game to see its map, your hero and the bag here.";
+  page.note.textContent = views.on ? "Unrolling the map…" : "Start a game.";
   if (!open) return null;
   page.dpr = globalThis.devicePixelRatio || 1;
   const w = Math.max(1, Math.floor(size.width * page.dpr)),

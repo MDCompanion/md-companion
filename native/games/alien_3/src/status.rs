@@ -93,6 +93,14 @@ fn ground(ram: &[u8], l: &Level, cells: Option<&Cells>, hidden: bool) -> Ground 
     Ground { columns: columns as usize, rows: rows as usize, blocks: blocks.map(|n| l.block(ram, n) as u8).collect(), seen }
 }
 
+impl Reader {
+    pub(crate) fn observe(&mut self, m: &Machine) -> Option<Level> {
+        let shown = Level::read(m.rom, m.ram).filter(|l| !is_dark(m.vdp) && playing(m, l));
+        self.scene = shown.map(|l| l.number);
+        shown
+    }
+}
+
 impl View for Reader {
     type Seen = Seen;
 
@@ -134,8 +142,7 @@ impl View for Reader {
     }
 
     fn after_frame(&mut self, m: &Machine) {
-        let shown = Level::read(m.rom, m.ram).filter(|l| !is_dark(m.vdp) && playing(m, l));
-        self.scene = shown.map(|l| l.number);
+        self.observe(m);
     }
 }
 

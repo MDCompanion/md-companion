@@ -3,6 +3,7 @@
 //! on the running game; those of lives and stars also stand in public cheat lists (almarsguides.com).
 
 mod actors;
+pub mod added;
 mod area;
 mod art;
 pub mod game;
@@ -37,7 +38,7 @@ static PAGES: Pages = Pages {
     // The lives are at the right end of the strip.
     squares: Squares { left: false, top: true },
     open: |with| {
-        let game = pages::Pages::new(&with.kept, with.screen.ratio);
+        let game = pages::Pages::new(&with.kept, with.screen.ratio).with_rom(with.rom);
         with.show(game)
     },
     earlier: Some(pages::earlier),

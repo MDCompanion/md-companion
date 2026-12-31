@@ -3,13 +3,15 @@
 
 use crate::disk::safe;
 use crate::keeper::Keeper;
+use crate::proof;
 use crate::saves::Place;
 use crate::settings::Settings;
 use crate::store::{beside, game, mark, Brought, Kept, Store, Trouble};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use std::io::Write;
 
-const PARTS: [&str; 3] = ["save/", "companion/", "log/"];
+pub(crate) const PARTS: [&str; 3] = ["save/", "companion/", "log/"];
 /// Version 1 is the format before this program. Its readers cannot use this program's states, and refuse a later version
 /// instead of overwriting their own.
 const BACKUP_VERSION: u32 = 2;
@@ -184,19 +186,29 @@ impl From<Trouble> for Stopped {
 pub struct Coming {
     saves: Vec<Save>,
     newer: Vec<String>,
+    /// The keys that the file's saves go to, also of those that are here already.
+    places: BTreeSet<String>,
 }
 
 impl Coming {
     pub fn begin(store: &mut Store) -> Result<Coming, Trouble> {
         recover(store)?;
-        Ok(Coming { saves: Vec::new(), newer: Vec::new() })
+        Ok(Coming { saves: Vec::new(), newer: Vec::new(), places: BTreeSet::new() })
     }
 
-    /// `time` is when it was saved, or 0 if unknown.
+    /// `time` is when it was saved, or 0 if unknown. A cartridge's save of another size than the one here goes to a key of its
+    /// own.
     pub fn add(&mut self, store: &mut Store, key: &str, bytes: &[u8], time: u64) -> Result<(), Trouble> {
         if !travels(key) {
             return Ok(());
         }
+        let mut place = store.place_of(key, bytes.len())?;
+        // The file can hold two of one size, which are apart there. The second waits for a free slot.
+        while proof::is_cartridge(&place) && self.places.contains(&place) {
+            place = beside(&place);
+        }
+        self.places.insert(place.clone());
+        let key = place.as_str();
         let here = whole(store, key)?;
         if here.as_ref().is_some_and(|here| here.bytes == bytes) {
             return Ok(());
@@ -219,19 +231,25 @@ impl Coming {
     }
 
     /// With `replace`, the player agreed to replace the newer saves here too; without it they stay. A save that changed here
-    /// since it was added stays in any case. Returns how many saves were written.
-    pub fn take_in(mut self, store: &mut Store, replace: bool) -> Result<usize, Stopped> {
-        let mut going = Vec::new();
+    /// since it was added stays in any case. Returns how many saves were written, and the keys of those that stayed only because
+    /// they changed.
+    pub fn take_in(mut self, store: &mut Store, replace: bool) -> Result<(usize, Vec<String>), Stopped> {
+        let (mut going, mut changed) = (Vec::new(), Vec::new());
         for save in self.saves {
             let here = whole(store, &save.key)?.map(|here| mark(&here.bytes));
-            if here == save.was && (replace || !self.newer.contains(&save.key)) {
+            if !replace && self.newer.contains(&save.key) {
+                continue;
+            }
+            if here == save.was {
                 going.push(save);
+            } else if here != Some(save.mark) {
+                changed.push(save.key);
             }
         }
         self.saves = going;
         if self.saves.is_empty() {
             let _ = sweep(store, NEW);
-            return Ok(0);
+            return Ok((0, changed));
         }
         // In order of time, so that the newest also gets the highest number.
         self.saves.sort_by_key(|save| save.time);
@@ -249,7 +267,7 @@ impl Coming {
             Err(Stopped::Unchanged(_)) => sweep(store, here),
             Err(Stopped::HalfWay(_)) => Ok(()),
         };
-        done.map(|()| self.saves.len())
+        done.map(|()| (self.saves.len(), changed))
     }
 
     fn copy_what_is_here(&self, store: &mut Store, now: &mut Journal) -> Result<(), Trouble> {
@@ -369,7 +387,7 @@ pub fn undo_import(store: &mut Store) -> Result<Undone, Trouble> {
         if here == change.was {
             continue;
         }
-        let state = key.rsplit('/').next().is_some_and(|name| name == "battery.bin" || Place::all().any(|place| place.name() == name));
+        let state = proof::is_cartridge(key) || key.rsplit('/').next().is_some_and(|name| Place::all().any(|place| place.name() == name));
         if here.is_none() || here == Some(change.is) {
             store.set_proved(key, &old.bytes, None, Some(time))?;
             out.back += 1;

@@ -4,7 +4,7 @@
 use crate::beside::Helper;
 use crate::explored::Cells;
 use crate::nav::Nav;
-use crate::surface::{Act, Extra, Game, Surface, Wish, HELPER, THEME};
+use crate::surface::{Act, Extra, Game, Now, Surface, Wish, HELPER, THEME};
 use crate::textbox::{Key, Question, TextBox};
 use crate::{Console, Kept};
 use mdui::{Atlas, Did, List, Look, Screen, Way};
@@ -31,10 +31,18 @@ pub struct Came {
 pub trait Shown {
     /// Called after every frame that is played; `now` is in seconds.
     fn after_frame(&mut self, console: &Console, now: f64);
+    /// As `Game::beside`.
+    fn beside(&mut self, sides: [i32; 2], figures: &[i32]);
     /// As `Game::save_written`, `Game::HIDES_UNSEEN` and `Game::seen`.
     fn save_written(&mut self);
+    /// As `Game::choices_changed`; `now` is in seconds.
+    fn choices_changed(&mut self, console: &Console, now: f64);
     fn hides_unseen(&self) -> bool;
     fn seen(&self) -> Option<&Cells>;
+    /// As `Surface::status_shown`.
+    fn status_shown(&self) -> u8;
+    /// As `Game::added_now`.
+    fn added_now(&self, key: &str) -> Now;
     /// Whether the pages may look different since the last call.
     fn changed(&mut self) -> bool;
     /// Whether they look different a moment later though the game does nothing.
@@ -104,14 +112,26 @@ impl<G: Game> Shown for Surface<G> {
     fn after_frame(&mut self, console: &Console, now: f64) {
         self.after_frame(console, now);
     }
+    fn beside(&mut self, sides: [i32; 2], figures: &[i32]) {
+        self.game.beside(sides, figures);
+    }
     fn save_written(&mut self) {
         self.game.save_written();
+    }
+    fn choices_changed(&mut self, console: &Console, now: f64) {
+        self.choices_changed(console, now);
     }
     fn hides_unseen(&self) -> bool {
         G::HIDES_UNSEEN
     }
     fn seen(&self) -> Option<&Cells> {
         self.game.seen()
+    }
+    fn status_shown(&self) -> u8 {
+        self.status_shown()
+    }
+    fn added_now(&self, key: &str) -> Now {
+        self.game.added_now(key)
     }
     fn changed(&mut self) -> bool {
         self.changed()

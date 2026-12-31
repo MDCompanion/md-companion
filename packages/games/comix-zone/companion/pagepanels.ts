@@ -584,7 +584,7 @@ export function movesParts(view: Card): PlainPart[] {
 }
 
 export function healthParts(view: Card): PlainPart[] {
-  if (!view.playing) return [{ head: "Health" }, { note: "Start a game to see your health, continues and items." }];
+  if (!view.playing) return [{ head: "Health" }, { note: "Start a game." }];
   const percent = Math.round((view.health / view.full) * 100);
   return [
     { row: ["Health", `${percent}%`] },

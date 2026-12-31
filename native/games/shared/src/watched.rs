@@ -5,7 +5,7 @@ use crate::View;
 use mdpages::Console;
 
 /// Frames from one read of the memory to the next.
-const EVERY: u64 = 4;
+pub(crate) const EVERY: u64 = 4;
 
 pub struct Watched<V: View> {
     pub view: V,

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Speedball 2: Brutal Deluxe (The Bitmap Brothers, Virgin, 1991). Addresses are those of the US cartridge.
 
+pub mod added;
 pub mod compare;
 pub mod facts;
 pub mod game;
@@ -10,7 +11,7 @@ pub mod screen;
 pub mod view;
 pub mod wideview;
 
-use shared::pages::{Follows, Pages, Squares};
+use shared::pages::{Follows, Pages, Squares, THEME};
 use shared::Module;
 use widescreen::Wide;
 
@@ -27,7 +28,7 @@ pub static MODULE: Module = Module {
 };
 
 static PAGES: Pages = Pages {
-    rows: &[],
+    rows: &[THEME],
     squares: Squares { left: false, top: false },
     open: |with| {
         let game = pages::TeamPages::new(with.rom, with.run);

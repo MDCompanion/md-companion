@@ -7,11 +7,17 @@ pub static GAME: Game = Game {
     six_button: false,
     speed_steps: false,
     tall_table: false,
-    button_names: Table(&[]),
+    button_names: Table(&[
+        ("A", "Use magic"),
+        ("B", "Attack"),
+        ("C", "Jump"),
+        // "+": the app's own button, which the game never reads.
+        ("X", "+Run"),
+    ]),
     touch_names: Table(&[]),
     right_stick: Table(&[]),
     title_buttons: &[],
-    buttons_help: None,
+    buttons_help: Some("The game's own options can change these buttons."),
     pad: Table(&[]),
     keys: Table(&[]),
     settings: Table(&[]),
@@ -130,5 +136,25 @@ pub static TWEAKS: &[Tweak] = &[
                 moves: false,
             },
         ],
+    },
+    Tweak {
+        id: "one-button-run",
+        label: "One-button running",
+        normal: "Off",
+        hint: "Choose a button for Run in Controls, then hold it with left or right. Player 1 only.",
+        six_button: false,
+        pad: Table(&[]),
+        keys: Table(&[]),
+        choices: &[Choice {
+            value: "on",
+            label: "On",
+            suggest: None,
+            // Only the mark that the button helper looks for.
+            patch: Patch {
+                id: "one-button-run",
+                edits: &[Edit { at: crate::buttons::MARK as u32, expect: &[0x20, 0x20], put: &crate::buttons::ON }],
+            },
+            moves: false,
+        }],
     },
 ];

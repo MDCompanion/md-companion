@@ -64,6 +64,8 @@ struct Panel {
 impl Panel {
     /// Destroys the surface, if there is one.
     fn destroy_surface(&self) {
+        // Removing the active framebuffer disables the CRTC. The next surface needs a modeset.
+        self.on.set(false);
         for (_, id) in self.framebuffers.take() {
             // SAFETY: made by `framebuffer`, and removed here only.
             unsafe { drmModeRmFB(self.card.fd(), id) };
@@ -128,7 +130,7 @@ impl Panel {
         }
     }
 
-    /// Shows the buffer just rendered. False when the driver gave none.
+    /// Shows the buffer just rendered. False asks the renderer to rebuild the surface and redraw.
     fn swapped(&self) -> bool {
         // SAFETY: `eglSwapBuffers` was called just now, and the buffers live as long as the surface.
         let buffer = unsafe {
@@ -151,8 +153,15 @@ impl Panel {
             }
         }
         // The first buffer, or a failed flip. Setting the mode takes effect at once.
-        if !framebuffer.is_some_and(|id| self.set_mode(Some(id))) && !self.logged.replace(true) {
-            note(&format!("panel {}: a picture could not be shown: {}", self.index, Error::last_os_error()));
+        if !framebuffer.is_some_and(|id| self.set_mode(Some(id))) {
+            if !self.logged.replace(true) {
+                note(&format!("panel {}: a picture could not be shown: {}", self.index, Error::last_os_error()));
+            }
+            // The previous buffer can still be on screen. Keep it locked until teardown.
+            self.pending.set(null_mut());
+            // SAFETY: we just locked this buffer and the display never accepted it.
+            unsafe { gbm_surface_release_buffer(self.surface.get(), buffer) };
+            return false;
         }
         self.flipped();
         true

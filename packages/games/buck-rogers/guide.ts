@@ -23,8 +23,7 @@ export const DISPLAY_SETTINGS: readonly PanelDisplaySetting[] = [
       { value: "explored", label: "Explored" },
       { value: "full", label: "Full layout" },
     ],
-    hint: () =>
-      "Explored: the squares your team has walked. Full layout shows the whole floor you are on, where it has been checked; it never counts as walked.",
+    hint: () => "Explored tracks your steps. Full layout reveals the current floor where available, without marking it visited.",
     changed: (v) => {
       choices.map = v === "full" ? "full" : "explored";
     },
@@ -39,7 +38,7 @@ export const DISPLAY_SETTINGS: readonly PanelDisplaySetting[] = [
       { value: "hints", label: "Hints" },
       { value: "full", label: "Full (spoilers)" },
     ],
-    hint: () => "Seen: notes on places you have reached. Hints: a nudge about the rest, too. Full: what is where, and what to do.",
+    hint: () => "Seen covers places you visited. Choose Hints for clues elsewhere or Full for locations and solutions.",
     changed: (v) => {
       choices.notes = v === "seen" || v === "hints" || v === "full" ? v : "off";
     },

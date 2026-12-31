@@ -11,7 +11,7 @@ pub static GAME: Game = Game {
     touch_names: Table(&[]),
     right_stick: Table(&[]),
     title_buttons: &[],
-    buttons_help: None,
+    buttons_help: Some("Drag the map to look around. Tap it to return to Junior at the same zoom."),
     pad: Table(&[]),
     keys: Table(&[]),
     settings: Table(&[]),

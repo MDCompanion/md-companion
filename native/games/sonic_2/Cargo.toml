@@ -10,3 +10,6 @@ mdpages = { path = "../../pages" }
 say = { path = "../../tools/say" }
 shared = { path = "../shared" }
 widescreen = { path = "../../widescreen" }
+
+[dev-dependencies]
+mdengine = { path = "../../engine" }

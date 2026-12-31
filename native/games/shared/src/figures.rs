@@ -55,6 +55,16 @@ pub struct FigureCode {
     pub list_at: i32,
     /// The count that ends the list at 80 pieces.
     pub room: Room,
+    pub whose: Whose,
+}
+
+/// How it is known whose pieces a list has: by the figures' records in work RAM.
+pub enum Whose {
+    /// This address register holds the record as a piece is written at the first of `writes`; the others are sparks and
+    /// shadows.
+    Register(usize),
+    /// Gives the records of those that the routine draws, from work RAM as it begins.
+    Records(fn(ram: &[u8]) -> Vec<i32>),
 }
 
 pub struct Room {
@@ -77,6 +87,20 @@ pub const NOWHERE: Place = Place::Round(Sprite { x: 0, y: 0x4000, size: 0, attr:
 /// A piece as the sprite table has it: y, size, attribute, x.
 type Piece = [i32; 4];
 
+#[derive(Clone, Default)]
+struct List {
+    pieces: Vec<Piece>,
+    /// The records of the figures they belong to.
+    whose: Vec<i32>,
+}
+
+impl List {
+    fn clear(&mut self) {
+        self.pieces.clear();
+        self.whose.clear();
+    }
+}
+
 /// Whether every test of the three games lets a piece through.
 fn is_kept([y, _, _, x]: &Piece) -> bool {
     (0x60..0x1c0).contains(x) && (0x60..0x170).contains(y)
@@ -91,8 +115,9 @@ fn find(rom: &[u8], hex: &str) -> Vec<usize> {
 struct Routine {
     code: &'static FigureCode,
     start: u32,
-    /// The register that holds a piece's place across, by the address of the instruction that writes it.
-    writes: Vec<(u32, usize)>,
+    /// By the address of the instruction that writes a piece's place across: the register that holds it, and whether it is
+    /// at the first of `FigureCode::writes`.
+    writes: Vec<(u32, usize, bool)>,
     twin: Twin,
 }
 
@@ -103,12 +128,12 @@ impl Routine {
         let &[start] = &find(rom, code.start)[..] else { return None };
         let mut rom = rom.to_vec();
         let mut writes = Vec::new();
-        for w in code.writes {
+        for (n, w) in code.writes.iter().enumerate() {
             let at = find(&rom, w.bytes);
             if at.len() != w.count {
                 return None;
             }
-            writes.extend(at.iter().map(|at| ((at + w.offset) as u32, w.from)));
+            writes.extend(at.iter().map(|at| ((at + w.offset) as u32, w.from, n == 0)));
         }
         for test in code.tests {
             let at = find(&rom, test.bytes);
@@ -123,9 +148,12 @@ impl Routine {
     }
 
     /// The game is about to build its list: builds the whole one from the same memory into `built`.
-    fn build(&mut self, live: &M68k, ram: &[u8; 0x10000], built: &mut Vec<Piece>) {
+    fn build(&mut self, live: &M68k, ram: &[u8; 0x10000], built: &mut List) {
         let Routine { code, start, writes, twin } = self;
         built.clear();
+        if let Whose::Records(read) = code.whose {
+            built.whose = read(ram);
+        }
         twin.ram_mut().copy_from_slice(ram);
         // The way back is to address 0, from a stack below the game's.
         let stack = ((live.r[15] & 0xffff).wrapping_sub(0x40) & 0xfffe).min(0xfffc);
@@ -141,11 +169,17 @@ impl Routine {
             if twin.cpu.halted || twin.strayed() {
                 break;
             }
-            if let Some(&(_, from)) = writes.iter().find(|(at, _)| *at == twin.cpu.pc) {
+            if let Some(&(_, from, first)) = writes.iter().find(|(at, ..)| *at == twin.cpu.pc) {
                 let at = twin.cpu.r[list] as i32 & 0xffff;
-                if built.len() < MOST {
+                if built.pieces.len() < MOST {
                     let ram = &twin.ram()[..];
-                    built.push([ram.u16(at - 6), ram.u8(at - 4) & 15, ram.u16(at - 2), twin.cpu.r[from] as i32 & 0xffff]);
+                    built.pieces.push([ram.u16(at - 6), ram.u8(at - 4) & 15, ram.u16(at - 2), twin.cpu.r[from] as i32 & 0xffff]);
+                    if let Whose::Register(n) = code.whose {
+                        let record = twin.cpu.r[8 + n] as i32 & 0xffff;
+                        if first && built.whose.last() != Some(&record) {
+                            built.whose.push(record);
+                        }
+                    }
                 }
                 // Each piece goes over the last: the list never fills, and never runs into what follows it.
                 twin.cpu.r[list] = 0xffff_0000 | (code.list_at + 6) as u32;
@@ -216,16 +250,18 @@ pub fn ends(line: &mut Line, round: &Round, street: Range<i32>, figures: bool) {
 #[derive(Default)]
 pub struct Figures {
     routine: Option<Routine>,
-    lists: VecDeque<Vec<Piece>>,
+    lists: VecDeque<List>,
     /// The list last shown: a game may build others before the VDP gets a new one.
-    last: Vec<Piece>,
+    last: List,
+    /// Its figures; empty while no list fits the picture.
+    drawn: Vec<i32>,
     wanted: bool,
 }
 
 impl Figures {
     pub fn power_on(&mut self, mem: &Mem, watches: &mut Watches, code: &'static FigureCode) {
         self.routine = Routine::new(mem.rom(), code);
-        self.lists = vec![Vec::new(); KEPT].into();
+        self.lists = vec![List::default(); KEPT].into();
         self.last.clear();
         if let Some(routine) = &self.routine {
             watches.code(routine.start);
@@ -239,7 +275,7 @@ impl Figures {
 
     /// A saved state was loaded, or a rewind ended: what was just built does not belong to it.
     pub fn forget(&mut self) {
-        self.lists.iter_mut().for_each(Vec::clear);
+        self.lists.iter_mut().for_each(List::clear);
         self.last.clear();
     }
 
@@ -280,19 +316,26 @@ impl Figures {
         (used >= 79 || !list[next..].iter().any(is_kept)).then_some(in_table)
     }
 
+    /// The records of the figures around the console's picture and in it, as the last `place` found them.
+    pub fn drawn(&self) -> &[i32] {
+        &self.drawn
+    }
+
     /// As a picture starts: puts the pieces into `round.extras`, the first in front, in place of the VDP's own entries
     /// around the console's picture. Without a list that fits it leaves that to the VDP.
     pub fn place(&mut self, vdp: &Vdp, round: &mut Round) {
         round.extras.clear();
-        let fits = |list: &Vec<Piece>| Some((list.clone(), Self::shown(vdp, list)?));
+        self.drawn.clear();
+        let fits = |list: &List| Some((list.clone(), Self::shown(vdp, &list.pieces)?));
         let found = self.lists.iter().find_map(fits).or_else(|| fits(&self.last));
         let Some((list, in_table)) = found else { return };
         for (place, _) in round.sprites.iter_mut().zip(in_table).filter(|(_, there)| *there) {
             *place = NOWHERE;
         }
         let side = (round.asked.width - PICTURE) >> 1;
-        let pieces = list.iter().map(|&[y, size, attr, x]| Sprite { x: x as i16 as i32 - 128, y: y - 128, size, attr, bank: false });
+        let pieces = list.pieces.iter().map(|&[y, size, attr, x]| Sprite { x: x as i16 as i32 - 128, y: y - 128, size, attr, bank: false });
         round.extras.extend(pieces.filter(|s| s.x > -side - 32 && s.x < PICTURE + side + 1));
+        self.drawn.clone_from(&list.whose);
         self.last = list;
     }
 }
@@ -312,6 +355,7 @@ mod tests {
         list: 2,
         list_at: 0xda00,
         room: Room { at: 0xfa03, bytes: 1, empty: 0x4f },
+        whose: Whose::Register(0),
     };
 
     #[test]
@@ -321,10 +365,30 @@ mod tests {
         rom.splice(0x100..0x110, program.into_iter().flat_map(u16::to_be_bytes));
         let mut routine = Routine::new(&rom, &CODE).unwrap();
         let mut live = M68k::new();
-        (live.r[0], live.r[1], live.r[10], live.r[15]) = (0x20, 0x90, 0xffff_da00, 0xffff_ff00);
-        let mut built = Vec::new();
+        (live.r[0], live.r[1], live.r[8], live.r[10], live.r[15]) = (0x20, 0x90, 0xffff_b900, 0xffff_da00, 0xffff_ff00);
+        let mut built = List::default();
         routine.build(&live, &[0; 0x10000], &mut built);
-        assert_eq!(built, [[0x90, 0, 0x90, 0x20]]);
+        assert_eq!((&built.pieces[..], &built.whose[..]), (&[[0x90, 0, 0x90, 0x20]][..], &[0xb900][..]));
         assert!(Routine::new(&rom[..0x100], &CODE).is_none());
+    }
+
+    #[test]
+    fn only_a_list_that_the_picture_shows_tells_who_is_drawn() {
+        let mut vdp = Box::new(Vdp::new(false));
+        // The console keeps the first piece; the second stands to the right of its picture.
+        let kept = [0x100, 0, 0x90, 0x120];
+        for (n, value) in kept.into_iter().enumerate() {
+            vdp.vram[n * 2..][..2].copy_from_slice(&(value as u16).to_be_bytes());
+        }
+        let list = List { pieces: vec![kept, [0x100, 0, 0x90, 0x1d0]], whose: vec![0xb800, 0xb900] };
+        let mut figures = Figures { lists: vec![list].into(), ..Figures::default() };
+        let mut round = Round::default();
+        round.asked = widescreen::Asked { width: 480, height: 224, ..Default::default() };
+        figures.place(&vdp, &mut round);
+        assert_eq!((figures.drawn(), round.extras.len()), (&[0xb800, 0xb900][..], 2));
+        // The first frame after a jump shows only what the console has in its table.
+        figures.forget();
+        figures.place(&vdp, &mut round);
+        assert_eq!((figures.drawn(), round.extras.len()), (&[][..], 0));
     }
 }

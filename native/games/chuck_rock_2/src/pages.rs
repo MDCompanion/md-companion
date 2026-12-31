@@ -4,7 +4,7 @@
 
 use crate::map::{same_code, signed, word, Ground, CAMERA_X, CAMERA_Y, DARK, EDGE, FAR_SHIFT};
 use mdpages::artmap::Facts;
-use mdpages::ui::{Gesture, Page};
+use mdpages::ui::{contrast, Gesture, Look, Page};
 use mdpages::{Act, Console, Entry, Game, Kept, Room, Style};
 use shared::stagemap::{self, StageMap};
 use shared::watched::Watched;
@@ -119,7 +119,7 @@ impl Facts for Land {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Ask {
-    /// The map is dragged or pinched.
+    /// Drag or pinch to look around, tap to return to Junior.
     Map,
     /// Shows and hides the map of the dark cave.
     Cave,
@@ -134,14 +134,16 @@ fn lamp(p: &mut P, lit: bool) {
 
 pub struct Pages {
     pub watched: Watched<Reader>,
+    pub(crate) code_matches: bool,
     map: StageMap<Land>,
+    look: Option<Look>,
 }
 
 impl Pages {
     /// `ratio` is that of the screen; `run` any number, another one each time the program runs.
     pub fn new(kept: &Kept, ratio: f32, run: u32) -> Pages {
         let reader = Reader { lit: kept.is_on(LIT, false) };
-        Pages { watched: Watched::new(reader), map: StageMap::new(Land::default(), ratio, run) }
+        Pages { watched: Watched::new(reader), code_matches: false, map: StageMap::new(Land::default(), ratio, run), look: None }
     }
 }
 
@@ -155,11 +157,31 @@ pub fn earlier(record: &mut dyn FnMut(&str) -> Option<Vec<u8>>, kept: &mut Kept)
 impl Game for Pages {
     type Ask = Ask;
 
-    const STYLE: Style = Style { sheets: &[stagemap::STYLE, STYLE], letters: [5.2, 6.4], look: &[] };
+    const STYLE: Style = Style { sheets: &[stagemap::STYLE, STYLE], letters: [5.2, 6.4], look: &[crate::look::STYLE] };
+
+    fn look(&self) -> Option<&Look> {
+        self.look.as_ref()
+    }
 
     fn after_frame(&mut self, c: &Console, _kept: &mut Kept) {
         self.map.after_frame(c);
         self.watched.after_frame(c);
+        // The card fades in and out: the clearest reading of it stays.
+        if let Some(new) = self.code_matches.then(|| crate::look::card(c.vdp, c.rom)).flatten() {
+            if self.look.as_ref().is_none_or(|old| contrast(new.text, new.back) > contrast(old.text, old.back)) {
+                self.look = Some(new);
+            }
+        }
+    }
+
+    fn added_now(&self, key: &str) -> mdpages::Now {
+        if !self.code_matches {
+            return mdpages::Now::Absent;
+        }
+        match key {
+            "dark-cave" => mdpages::Now::Chosen(if self.watched.view.lit { "On" } else { "Off" }.into()),
+            _ => mdpages::Now::Unknown,
+        }
     }
 
     fn entries(&self) -> Vec<Entry> {
@@ -169,14 +191,14 @@ impl Game for Pages {
     fn page<'a>(&'a self, _id: &str, room: Room<'a>, p: &mut P<'a>) {
         let Some(seen) = self.watched.seen() else { return };
         p.el("div", &["cr2"], |p| {
-            let Some(at) = &seen.shown else { return p.say("div", &["wait"], "Start a game to see the map of the stage.") };
+            let Some(at) = &seen.shown else { return p.say("div", &["wait"], "Enter a stage.") };
             if self.map.picture(&at.key).is_none() {
                 return p.say("div", &["wait"], "Drawing the stage…");
             }
             let dark = seen.at.as_ref().is_some_and(|at| at.dark);
             if dark && !seen.lit {
                 return p.el("div", &["wait"], |p| {
-                    p.say("p", &[], "This cave is dark: the game shows only what is round Chuck Junior.");
+                    p.say("p", &[], "Dark cave. Only the area around Chuck Junior is visible.");
                     lamp(p, false);
                 });
             }
@@ -188,13 +210,16 @@ impl Game for Pages {
     }
 
     fn ask(&mut self, ask: Ask, kept: &mut Kept) -> Option<&'static str> {
-        if ask == Ask::Cave {
-            let lit = !self.watched.view.lit;
-            self.watched.view.lit = lit;
-            if let Some(seen) = self.watched.seen_mut() {
-                seen.lit = lit;
+        match ask {
+            Ask::Map => self.map.view().centre(),
+            Ask::Cave => {
+                let lit = !self.watched.view.lit;
+                self.watched.view.lit = lit;
+                if let Some(seen) = self.watched.seen_mut() {
+                    seen.lit = lit;
+                }
+                kept.turn(LIT, lit);
             }
-            kept.turn(LIT, lit);
         }
         None
     }

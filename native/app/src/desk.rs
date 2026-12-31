@@ -34,7 +34,7 @@ impl Desk {
     pub fn read_buttons(&mut self, (keys, pad): &(Places, Places)) {
         self.keys = Keymap::keys(self.facts.game.six_button, keys);
         self.keys.load(self.settings.raw(KEPT_KEYS));
-        self.pad = Keymap::pad(self.facts.device.starting.a_right, pad);
+        self.pad = Keymap::pad_on(self.facts.device.starting, pad);
         self.pad.load(self.settings.raw(KEPT_PAD));
     }
 

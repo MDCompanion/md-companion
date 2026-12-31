@@ -6,12 +6,12 @@
 
 mod map;
 
-use crate::maze::{self, MazeView, Status, SQUARE};
+use crate::maze::{self, MazeView, Status};
 use mdpages::artmap::{Builder, Pace};
 use mdpages::gamestyle::{StyleFacts, StyleWatch};
 use mdpages::map::MapView;
 use mdpages::ui::{Gesture, Land, Look};
-use mdpages::{Act, Console, Entry, Game, Kept, Room, Style};
+use mdpages::{Act, Console, Entry, Game, Kept, Now, Room, Style};
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -69,9 +69,6 @@ const LOOK_SHEET: &str = "
 .look .g4s .health span { color: var(--gs-text); font-size: calc(var(--mm) * 5.2); }
 ";
 
-/// Pixels of the art map along a square's side.
-const ART_SQUARE: f32 = SQUARE as f32;
-
 type P<'a> = mdpages::ui::Page<'a, Act<Ask>>;
 
 /// What the pages show.
@@ -96,6 +93,7 @@ pub struct Pages {
     flat: Option<(String, Arc<Land>)>,
     /// The name of the art picture that fits the maze as it stands.
     stamp: String,
+    wraps: [bool; 2],
     map: MapView,
     simple: bool,
     track: bool,
@@ -111,10 +109,31 @@ impl Pages {
             art: Builder::new(map::Art, Pace { rows: 16, ..Pace::default() }, run),
             flat: None,
             stamp: String::new(),
+            wraps: [false; 2],
             map: MapView::new(ratio),
             simple: kept.get(LOOK_NAME) == Some("simple"),
             track: kept.is_on(TRACK, true),
         }
+    }
+
+    /// The status tiles are stored consecutively from the blank through Z.
+    /// Start in the colours of the last time, or else in white on black with grey controls, until the live palette settles.
+    pub(crate) fn with_rom(mut self, rom: &[u8], kept: &Kept) -> Self {
+        const FONT: usize = 0x46d76;
+        if let Some(sheet) = rom.get(FONT..FONT + CODES.len() * 32) {
+            let line = sheet.len();
+            let mut source = sheet.to_vec();
+            source.resize(line + 32, 0);
+            source[line + 4..line + 6].copy_from_slice(&0x0eeeu16.to_be_bytes());
+            source[line + 28..line + 30].copy_from_slice(&0x0888u16.to_be_bytes());
+            if let Some(mut look) = mdpages::gamestyle::from_rom(&LOOK, &source, 0, line) {
+                if let Some(last) = kept.get("look").and_then(Look::read).filter(LOOK.accept) {
+                    (look.text, look.back, look.palette, look.accents) = (last.text, last.back, last.palette, last.accents);
+                }
+                self.look.start_with(look);
+            }
+        }
+        self
     }
 
     pub fn views(&self) -> Option<&Views> {
@@ -134,14 +153,16 @@ impl Game for Pages {
         self.art.after_frame(c);
         let jumped = c.frame != self.frame + 1;
         self.frame = c.frame;
-        if !jumped && c.frame % EVERY != EVERY - 1 {
+        if self.views.is_some() && !jumped && c.frame % EVERY != EVERY - 1 {
             return;
         }
         let views = Views::read(c.ram);
         if views.maze.on {
             self.stamp = map::name(c.ram);
-            if self.flat.as_ref().is_none_or(|f| f.0 != views.maze.squares) {
-                self.flat = map::flat(&views.maze).map(|land| (views.maze.squares.clone(), Arc::new(land)));
+            let wraps = maze::wraps(c.ram);
+            if self.wraps != wraps || self.flat.as_ref().is_none_or(|f| f.0 != views.maze.squares) {
+                self.wraps = wraps;
+                self.flat = map::flat(&views.maze, wraps).map(|land| (views.maze.squares.clone(), Arc::new(land)));
             }
         }
         self.views = Some(views);
@@ -151,12 +172,22 @@ impl Game for Pages {
         self.look.look()
     }
 
+    fn added_now(&self, key: &str) -> Now {
+        match key {
+            "look" => Now::Chosen(if self.simple { "Simple" } else { "Game art" }.into()),
+            "track" => Now::Chosen(if self.track { "On" } else { "Off" }.into()),
+            _ => Now::Unknown,
+        }
+    }
+
     fn entries(&self) -> Vec<Entry> {
         vec![Entry::new("maze", "Map"), Entry::new("status", "Status")]
     }
 
     fn page<'a>(&'a self, id: &str, room: Room<'a>, p: &mut P<'a>) {
-        let Some(views) = &self.views else { return };
+        let Some(views) = &self.views else {
+            return p.say("div", &["g4s"], "Waiting for a maze.");
+        };
         match id {
             "status" => status(p, views.status.as_ref()),
             _ => map::page(p, self, &views.maze, room),
@@ -186,6 +217,7 @@ impl Game for Pages {
 
     fn set_state(&mut self, _state: &str, _frame: u64) {
         self.art.reset();
+        self.views = None;
     }
 
     fn moving(&self, now: f64) -> bool {

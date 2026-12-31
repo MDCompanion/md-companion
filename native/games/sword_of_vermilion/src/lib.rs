@@ -3,6 +3,7 @@
 //!
 //! There is no widescreen picture: the road and the caves are seen in first person, through a window with nothing beside it.
 
+pub mod added;
 pub mod atlas;
 pub mod automap;
 pub mod books;
@@ -40,7 +41,7 @@ static PAGES: Pages = Pages {
     rows: &[THEME, HELPER],
     squares: Squares { left: false, top: false },
     open: |with| {
-        let game = pages::Pages::new(&with.kept, with.screen.ratio);
+        let game = pages::Pages::new(&with.kept, with.screen.ratio).with_rom(with.rom);
         with.show(game)
     },
     earlier: None,

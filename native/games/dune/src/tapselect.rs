@@ -74,6 +74,8 @@ struct Tap {
     at_pass: Option<i32>,
     /// A jump was made inside the last frame, and the planes are still to draw.
     planes: bool,
+    /// The factory request ended after the camera moved. Finish its redraw without selecting.
+    redraw_only: bool,
     /// The cursor is placed, and A is due.
     press: bool,
 }
@@ -102,6 +104,14 @@ impl TapSelector {
         self.0 = None;
     }
 
+    pub(crate) fn cancel_opening(&mut self) {
+        if let Some(p) = self.0.as_mut().filter(|p| p.planes) {
+            p.redraw_only = true;
+        } else {
+            self.cancel();
+        }
+    }
+
     /// Between two frames: the changes for the tap waiting, when they may be made; the buttons to press this frame, or why it
     /// was given up.
     pub fn frame(&mut self, now: &Moment, changes: &mut Vec<Change>) -> Step {
@@ -112,6 +122,9 @@ impl TapSelector {
         let ram = now.m.ram;
         if p.planes {
             draw_planes(&now.m, ram.u16(CAMERA_X), ram.u16(CAMERA_Y), changes);
+            if p.redraw_only {
+                return Ok(0);
+            }
             p.planes = false;
         } else if let Some(why) = tap_refusal(&now.m) {
             return Err(why.into());

@@ -116,6 +116,22 @@ fn unpack(rom: &[u8], routine: i32, from: i32) -> Option<Vec<u8>> {
     (cpu.pc == 0).then_some(bench.ram)
 }
 
+/// The first graphics transfer puts the packed window tiles at the start of video memory.
+/// Use the portrait unpacker once, before any of the windows have been drawn.
+pub(crate) fn window(rom: &[u8], facts: &mdpages::gamestyle::StyleFacts) -> Option<mdpages::ui::Look> {
+    const TILES: i32 = 0x1ee028;
+    if !fits(rom) || rom.len() < TILES as usize + 4 {
+        return None;
+    }
+    let at = rom.address(TILES);
+    rom.get(at as usize)?;
+    let mut tiles = unpack(rom, UNPACK_STACK, at)?;
+    tiles.truncate(0x2000);
+    let palette = tiles.len();
+    tiles.extend_from_slice(rom.get(WINDOW_PALETTE as usize..)?.get(..32)?);
+    mdpages::gamestyle::from_rom(facts, &tiles, facts.font_tile * 32, palette)
+}
+
 fn colours_at(rom: &[u8], at: i32) -> [Colour; 16] {
     std::array::from_fn(|i| if i == 0 { [0; 4] } else { colour(rom.u16(at + i as i32 * 2) as u16) })
 }

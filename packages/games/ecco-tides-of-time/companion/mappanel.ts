@@ -55,7 +55,7 @@ export const MARKS_DISPLAY: PanelDisplaySetting = {
   ],
   normal: "met",
   hint: () =>
-    "What Ecco has met: the map keeps the glyphs that have been on the picture, shows a barrier once it has pushed Ecco back and when it has opened, the glyph that gave a key song, his last breath when air runs low and your own mark. Every glyph: all key and barrier glyphs of the level at once, a hint. Off: the map alone.",
+    "What Ecco has met keeps glyphs you've seen, barriers hit or opened, key song sources and your mark. It shows Ecco's last breath when air runs low. Every glyph reveals all key and barrier glyphs. Off hides marks.",
   changed: (value) => {
     fallback = marksMode(value);
     try {

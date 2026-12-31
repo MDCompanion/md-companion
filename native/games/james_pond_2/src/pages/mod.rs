@@ -5,12 +5,13 @@
 mod art;
 mod draw;
 
-use crate::view::{Door, Place, Reader};
+use crate::level::same_code;
+use crate::view::{refills, refills_known, Door, Place, Reader};
 use art::Art;
 use mdpages::artmap::{Builder, Pace};
-use mdpages::map::{Folding, Follow, Map, MapView, Open};
-use mdpages::ui::{Gesture, Page};
-use mdpages::{Act, Console, Entry, Game, Kept, Room, Style, Wanted};
+use mdpages::map::{Folding, Follow, Map, MapView, Open, Point};
+use mdpages::ui::{Gesture, Look, Page};
+use mdpages::{Act, Console, Entry, Game, Kept, Now, Room, Style, Wanted};
 use shared::watched::Watched;
 
 /// The name under which the button is kept.
@@ -21,6 +22,7 @@ const SEAM: [u8; 4] = [0x4a, 0x5a, 0xa8, 0xff];
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Ask {
     Show,
+    Energy,
     /// The map: dragged and pinched.
     Map,
 }
@@ -36,19 +38,34 @@ pub fn earlier(record: &mut dyn FnMut(&str) -> Option<Vec<u8>>, kept: &mut Kept)
 
 pub struct Pages {
     pub watched: Watched<Reader>,
+    look: Option<Look>,
     art: Builder<Art>,
     view: MapView,
     show: bool,
+    show_energy: bool,
+    refills: Vec<Point>,
+    /// Whether the copy has the code the map reads by, and the energy pickups.
+    tables: Option<(bool, bool)>,
 }
 
 impl Pages {
     pub fn new(kept: &Kept, ratio: f32, run: u32) -> Pages {
         Pages {
             watched: Watched::new(Reader),
+            look: None,
             art: Builder::new(Art::default(), Pace::default(), run),
             view: MapView::new(ratio),
             show: kept.is_on(SHOW, false),
+            show_energy: false,
+            refills: Vec::new(),
+            tables: None,
         }
+    }
+
+    /// The opening letters are already available for the first draw, even on a saved level.
+    pub fn with_rom(mut self, rom: &[u8]) -> Self {
+        self.look = art::look(rom);
+        self
     }
 
     /// The words beside the map: what is left to do, the button, and once asked for the key to the marks. Outside the
@@ -69,7 +86,8 @@ impl Pages {
                 });
             });
         }
-        p.el("div", &["jp2-row"], |p| {
+        let row: &[&str] = if self.refills.is_empty() { &["jp2-row"] } else { &["jp2-row", "pickups"] };
+        p.el("div", row, |p| {
             let left = draw::count(at);
             if at.doors.is_empty() && !left.is_empty() {
                 p.say("div", &["jp2-count"], &left);
@@ -82,6 +100,14 @@ impl Pages {
                 };
                 let (names, verb): (&[&str], _) = if self.show { (&["jp2-button", "on"], "Hide") } else { (&["jp2-button"], "Show") };
                 p.button(names, Act::Do(Ask::Show), |p| p.text(&format!("{verb} {what}")));
+            }
+            if !self.refills.is_empty() {
+                let (names, words): (&[&str], _) = if self.show_energy {
+                    (&["jp2-button", "energy"], "Hide energy pickups")
+                } else {
+                    (&["jp2-button"], "Show energy pickups")
+                };
+                p.button(names, Act::Do(Ask::Energy), |p| p.text(words));
             }
         });
         if !self.show {
@@ -108,11 +134,34 @@ pub fn door_colour(door: &Door) -> [[u8; 4]; 2] {
 impl Game for Pages {
     type Ask = Ask;
 
-    const STYLE: Style = Style { sheets: &[draw::STYLE], letters: [5.2, 6.0], look: &[] };
+    const STYLE: Style = Style { sheets: &[draw::STYLE], letters: [5.2, 6.4], look: &[draw::LOOK] };
+
+    fn look(&self) -> Option<&Look> {
+        self.look.as_ref()
+    }
 
     fn after_frame(&mut self, c: &Console, _kept: &mut Kept) {
+        self.tables.get_or_insert_with(|| (same_code(c.rom), refills_known(c.rom)));
         self.art.after_frame(c);
-        self.watched.after_frame(c);
+        if self.watched.after_frame(c) {
+            if self.watched.seen().is_some_and(|s| s.at.is_some()) {
+                refills(c.rom, c.ram, &mut self.refills);
+            } else {
+                self.refills.clear();
+            }
+        }
+    }
+
+    fn added_now(&self, key: &str) -> Now {
+        let chosen = |on: bool| Now::Chosen(if on { "On" } else { "Off" }.into());
+        let (map, energy) = self.tables.unwrap_or_default();
+        match key {
+            "energy" if !energy => Now::Absent,
+            _ if !map => Now::Absent,
+            "exits" | "hidden-door" => chosen(self.show),
+            "energy" => chosen(self.show_energy),
+            _ => Now::Unknown,
+        }
     }
 
     fn entries(&self) -> Vec<Entry> {
@@ -126,9 +175,11 @@ impl Game for Pages {
 
     fn page<'a>(&'a self, _id: &str, room: Room<'a>, p: &mut P<'a>) {
         let wait = |p: &mut P<'a>, words| p.el("div", &["jp2"], |p| p.say("div", &["jp2-wait"], words));
-        let Some(at) = self.watched.seen().and_then(|v| v.at.as_ref()) else { return wait(p, "Start the game to see the map.") };
+        let Some(at) = self.watched.seen().and_then(|v| v.at.as_ref()) else { return wait(p, "Enter a level.") };
         let level = format!("level {}#", at.level);
-        let Some(made) = self.art.picture().filter(|made| made.key.starts_with(&level)) else { return wait(p, "Drawing the level…") };
+        let Some(made) = self.art.picture().filter(|made| made.key.starts_with(&level)) else {
+            return wait(p, if room.look.is_some() { "Drawing the level..." } else { "Drawing the level…" });
+        };
         // The doors stand beside the factory where the page is wide enough for both.
         let beside = !at.doors.is_empty() && room.width > room.height;
         let names: &[&str] = if beside { &["jp2", "beside"] } else { &["jp2"] };
@@ -144,7 +195,8 @@ impl Game for Pages {
                         seam: SEAM,
                         ..Map::new(&made.key, &made.land, Some(target), Open::Fit)
                     };
-                    self.view.draw(pen, room.now, &map, |pen, on| draw::marks(pen, on, room, at, self.show, target));
+                    let energy = if self.show_energy { self.refills.as_slice() } else { &[] };
+                    self.view.draw(pen, room.now, &map, |pen, on| draw::marks(pen, on, room, at, self.show, energy, &map));
                 });
             });
             p.el("div", &["jp2-words"], |p| self.words(p, at));
@@ -155,6 +207,8 @@ impl Game for Pages {
         if ask == Ask::Show {
             self.show ^= true;
             kept.turn(SHOW, self.show);
+        } else if ask == Ask::Energy {
+            self.show_energy ^= true;
         }
         None
     }
@@ -164,6 +218,7 @@ impl Game for Pages {
     }
 
     fn set_state(&mut self, _state: &str, _frame: u64) {
+        self.refills.clear();
         self.art.reset();
     }
 

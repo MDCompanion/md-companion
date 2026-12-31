@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! How the pages look: plain, and in the gold capitals on black of the game's opening and story screens, which lie in the
-//! cartridge uncompressed. The game draws no boxes, so buttons are outlined in the darkest gold. Names and headings are in
-//! the game's letters, sentences and figures in the plain ones.
+//! cartridge uncompressed. The game draws no boxes, so buttons are outlined in the darkest gold. The text uses the game's
+//! letters with plain digits for legibility.
 
 use mdpages::gamestyle::StyleFacts;
 
@@ -19,15 +19,14 @@ pub const STYLE: &str = "
 .al .rows b.bad { color: #e08a8a; }
 .al .note { font-size: calc(var(--mm) * 5); line-height: calc(var(--mm) * 6.2); color: #e6e9ef; }
 .al-map { gap: 0; }
-.al-top { flex: none; display: flex; justify-content: space-between; align-items: center; gap: calc(var(--mm) * 2); padding-bottom: calc(var(--mm) * 1); }
-.al-top span { white-space: nowrap; }
+.al-top { flex: none; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: calc(var(--mm) * 2); padding-bottom: calc(var(--mm) * 1); }
 .al-room { flex: 1; min-height: 0; font-family: plain; font-weight: bold; }
 .al-taps { flex: none; display: flex; gap: calc(var(--mm) * 2); padding-top: calc(var(--mm) * 1.5); }
 .al .al-tap { flex: none; min-height: calc(var(--mm) * 11); box-sizing: border-box; padding: 0 calc(var(--mm) * 2); white-space: nowrap; background: #2b1d08; border: 2px solid #b07828; border-radius: 4px; }
 .al .al-taps .al-tap { flex: 1; }
 .al .al-tap.on { color: #5dff8a; border-color: #5dff8a; }
 .al-key { flex: none; display: grid; grid-template-columns: 1fr 1fr; gap: calc(var(--mm) * 0.6) calc(var(--mm) * 3); padding-top: calc(var(--mm) * 1.2); }
-.al-key .line { display: flex; align-items: center; gap: calc(var(--mm) * 1.5); white-space: nowrap; }
+.al-key .line { display: flex; align-items: center; gap: calc(var(--mm) * 1.5); }
 .al-key img, .al-foes img { display: block; flex: none; background: #46587c; }
 .al-key b { flex: none; width: calc(var(--mm) * 6); background: #ffa35c; color: #000; text-align: center; font-size: calc(var(--mm) * 4.8); line-height: 1.25; font-family: plain; }
 .al-foes { display: grid; grid-template-columns: calc(var(--mm) * 17) 1fr auto auto; gap: calc(var(--mm) * 1.5) calc(var(--mm) * 4); align-items: center; }
@@ -59,8 +58,8 @@ pub const LOOK: &str = "
 .look .al .rows b { font-size: var(--gs-large); line-height: 1.35; color: var(--gs-text); }
 .look .al .rows b.bad { color: #e08a8a; }
 .look .al .al-tap, .look .al .al-key span, .look .al p, .look .al-top span, .look .al-foes, .look .al-shop { line-height: 1.2; }
-.look .al p, .look .al .note, .look .al .huge, .look .al-top span, .look .al .al-key span, .look .al-foes .tip, .look .al-foes b, .look .al-shop b, .look .al .rows b { font-family: plain; }
-.look .al .al-room { font-weight: bold; }
+.look .al .al-key b { font-family: game; }
+.look .al .al-room { font-family: game; font-weight: bold; }
 .look .al .al-tap { border-color: var(--gs-bronze); }
 .look .al .al-tap.on { border-color: #5dff8a; }
 .look .al-shop { align-items: center; }

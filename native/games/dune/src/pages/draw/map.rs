@@ -111,7 +111,7 @@ fn key(p: &mut P) {
     };
     row("Yours", Some([MARKS[0], MARKS[2]]));
     row("Others'", Some([MARKS[1], MARKS[3]]));
-    row("Top screen", None);
+    row("Original view", None);
 }
 
 fn controls(p: &mut P, pages: &Pages) {

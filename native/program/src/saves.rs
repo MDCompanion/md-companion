@@ -3,8 +3,10 @@
 //! companion's records of each playthrough. The console's part of a state is opaque here.
 
 use crate::keeper::Keeper;
+use crate::proof::{self, SHARED};
+use crate::rom::copy_mark;
 use crate::shared_folder;
-use crate::store::{beside, Brought, Kept, Proof, Trouble};
+use crate::store::{beside, plays_shared, Brought, Kept, Proof, Trouble, SAME_MOMENT_MS};
 use mdstate::{Kind, Refusal};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -14,38 +16,42 @@ pub const SLOTS: u8 = 12;
 pub const AUTOS: u8 = 3;
 /// Minimum play time since the last autosave before opening the menu or leaving the app triggers another.
 const LEAST_PLAY_MS: u64 = 5000;
-/// Saves without numbers whose times are this close count as made at the same moment.
-const SAME_MOMENT_MS: u64 = 5000;
 const RETRY_MS: u64 = 5000;
 /// Shortest time between two "Autosaved" notes.
 const NOTE_MS: u64 = 60_000;
 
 pub const NOT_SAVED: &str = "Could not save the state. Check free space, then try again.";
 /// A file of a newer version is in the way. It is never replaced.
-const NEWER_IN_SLOT: &str = "Not saved: a newer version of MD Companion made the state in this slot. Use another slot, or update the app.";
-const NEWER_IN_WAY: &str = "Not everything could be saved: a newer version of MD Companion made this game's files. Update the app.";
-const STILL_SAVING: &str = "The state is still being saved. Try again in a moment.";
+const NEWER_IN_SLOT: &str = "Not saved. A newer version used this slot. Choose another slot or update the app.";
+const NEWER_IN_WAY: &str = "Save incomplete. A newer version created these files. Update the app.";
+const STILL_SAVING: &str = "Still saving. Try again shortly.";
 const NOT_READ: &str = "Could not read the saved state. Check storage and try again.";
-const MADE_BY_NEWER: &str = "A newer version of MD Companion made this saved state. Update the app to load it.";
+const MADE_BY_NEWER: &str = "A newer version saved this state. Update the app to load it.";
 /// The state was read, but the console rejects it.
-pub const NOT_TAKEN: &str = "This saved state does not work with this version. It is kept as it is.";
+pub const NOT_TAKEN: &str = "Incompatible save state. File unchanged.";
 pub const OTHER_COPY_TAG: &str = "Other version";
 /// Title, text, yes and no of the question before another version's state is loaded.
 pub const OTHER_COPY_ASK: [&str; 4] = [
     "Load this save state?",
-    "This save is from another version of the game and would probably break it.",
+    "Different game version. Loading this state is likely to break the game.",
     "Load anyway",
     "Don't load",
 ];
+pub const OTHER_DISC: &str = "This state belongs to another disc or BIOS.";
+/// At the start of a disc whose latest state needs a BIOS that is not there.
+pub const OTHER_BIOS: &str =
+    "This disc's newest state needs the BIOS it was made with. Put that BIOS back before you play on: new autosaves and a new Exit state can replace the old ones.";
 pub const OTHER_COPY_LOADED: &str = "Autosave is off until you save a state.";
-pub const OTHER_COPY_PAUSED: &str = "Paused: you loaded a save from another version. Save a state to go on.";
+pub const OTHER_COPY_PAUSED: &str = "Autosave paused for another version's save. Save a state to resume.";
 pub const OTHER_COPY_EXIT: &str =
-    "The Exit state is from another version of the game, so it was not loaded: it is in All states until you leave the game.";
+    "Skipped another version's exit state. Find it in All states until you exit.";
 pub const EXIT_IS_OLD: &str =
-    "Your latest save is newer than the Exit state, which was not loaded: it is in All states until you leave the game.";
+    "Skipped an older exit state. Find it in All states until you exit.";
 /// When the cartridge's save cannot be read. Nothing is written until the player chooses.
-pub const UNREADABLE: &str = "This game's save can't be read. Nothing has been changed.";
-pub const DAMAGED: &str = "This game's save is damaged and can't be read. Nothing has been changed.";
+pub const UNREADABLE: &str = "Can't read this game's save. File unchanged.";
+pub const DAMAGED: &str = "Can't read this damaged save. File unchanged.";
+/// The save here has another size than this copy's memory, as another version's has.
+const OTHER_SIZE: &str = "The in-game save here doesn't fit this copy of the game, which starts without one. File unchanged.";
 
 /// The line for a state that could not be read.
 pub fn not_read(why: &Trouble) -> &'static str {
@@ -155,6 +161,8 @@ pub struct Playing {
     /// The plain ROM image and its `rom::copy_mark`.
     pub rom: Arc<Vec<u8>>,
     pub copy: String,
+    /// It is a disc: its states go on in the middle of what they read from it, so only the same disc and BIOS will do.
+    pub disc: bool,
     /// The game's own check of its save, where known.
     pub proof: Option<Proof>,
     /// True if a Tweak could have written this word at this address.
@@ -179,7 +187,7 @@ pub struct Now {
     pub ms: u64,
     pub at_title: bool,
     pub rewinding: bool,
-    /// The 68000 has stopped.
+    /// The 68000 has stopped, or the game has gone on without a part of its disc.
     pub stopped: bool,
 }
 
@@ -200,7 +208,7 @@ pub enum Read {
     Ready(Box<Moment>),
     /// Of another copy of the game: ask `OTHER_COPY_ASK` before loading it.
     Ask(Box<Moment>),
-    /// There is no state; the line to show.
+    /// There is no state, or none for this disc; the line to show.
     Nothing(String),
 }
 
@@ -243,6 +251,25 @@ pub fn other_copy(copy: &str, mark: &str, rom: &[u8], tweaked: &dyn Fn(u32, u16)
     here.is_some_and(|w| u16::from_be_bytes([w[0], w[1]]) != word) && !tweaked(at, word)
 }
 
+/// `Playing::copy` for a disc: the disc's mark, then the one of its BIOS.
+pub fn disc_copy(disc: &str, bios: &[u8]) -> String {
+    format!("{disc}-{}", copy_mark(bios))
+}
+
+/// What the states of this disc name as `disc_copy`, the latest state first. `id` is the game's, `disc` the disc's mark.
+/// The times decide: a state from another device got its number only when it came here.
+pub fn disc_copies(keeper: &Keeper, id: &str, disc: &str) -> Vec<String> {
+    let latest = crate::disk::now() + SAME_MOMENT_MS;
+    let look = |place: Place| {
+        let kept = keeper.get(&format!("save/{id}/{}", place.name()), None).ok()??;
+        let copy = mdstate::read(&kept.bytes).ok()?.copy;
+        copy.strip_prefix(disc)?.starts_with('-').then(|| ((kept.time <= latest, kept.time, kept.number), copy.to_string()))
+    };
+    let mut found: Vec<_> = Place::all().filter_map(look).collect();
+    found.sort_by(|a, b| b.0.cmp(&a.0));
+    found.into_iter().map(|(_, copy)| copy).collect()
+}
+
 pub struct Saves {
     keeper: Arc<Keeper>,
     game: Playing,
@@ -256,6 +283,11 @@ pub struct Saves {
     /// Set while a state of another copy is played: the cartridge's save when it was loaded.
     foreign: Option<Option<Vec<u8>>>,
     battery: Option<Vec<u8>>,
+    /// The name of the cartridge's save, and the size of its memory once that is known (`cartridge_of`).
+    own: String,
+    size: Option<usize>,
+    /// There is no save for this memory, only one of another size.
+    other_size: bool,
     /// Nothing is written: the cartridge's save cannot be read, or the player chose to play without saving.
     without_saving: bool,
     play_ms: u64,
@@ -315,6 +347,9 @@ impl Saves {
             last: None,
             foreign: None,
             battery: None,
+            own: SHARED.into(),
+            size: None,
+            other_size: false,
             without_saving: false,
             play_ms: 0,
             touched: false,
@@ -329,11 +364,64 @@ impl Saves {
         format!("save/{}/{name}", self.game.id)
     }
 
-    /// The cartridge's save. After an error, ask the player: nothing of the game is written until this is called again
+    /// The cartridge's save, for memory of `size` bytes. A save under the shared name that can be another edition's whole one is
+    /// left alone, and this edition keeps its own beside it (`other_size`). One of a size that no edition can have is
+    /// returned as it is: ask the player. After an error as well: nothing of the game is written until this is called again
     /// and succeeds.
+    pub fn cartridge_of(&mut self, size: usize) -> Result<Option<Kept>, Trouble> {
+        self.size = Some(size);
+        self.cartridge()
+    }
+
+    /// The line for a game that starts without a save beside one of another size.
+    pub fn other_size(&self) -> Option<&'static str> {
+        self.other_size.then_some(OTHER_SIZE)
+    }
+
+    /// The key of the cartridge's save that is in use.
+    pub fn cartridge_key(&self) -> String {
+        self.key(&self.own)
+    }
+
+    /// Reads the cartridge's save and sets `own` to the name it has, also when it cannot be read.
+    fn find(&mut self) -> Result<Option<Kept>, Trouble> {
+        let (shared, proof) = (self.key(SHARED), self.game.proof);
+        self.other_size = false;
+        if let Some(size) = self.size {
+            self.own = proof::sized(size);
+            let own = self.cartridge_key();
+            let in_own = self.keeper.get(&own, proof)?;
+            let in_shared = self.keeper.get(&shared, proof);
+            if in_own.is_some() {
+                let in_shared = in_shared.ok().flatten();
+                if plays_shared(in_shared.as_ref(), in_own.as_ref(), size) {
+                    self.own = SHARED.into();
+                    return Ok(in_shared);
+                }
+                return Ok(in_own);
+            }
+            // Half of a longer save can have such a size too. Nothing tells the two apart, so it stays in any case.
+            let is_others = |kept: &Kept| kept.bytes.len() != size && proof::can_be_whole(&shared, kept.bytes.len());
+            if matches!(&in_shared, Ok(Some(kept)) if is_others(kept)) {
+                let mut store = self.keeper.store();
+                // A sync of an earlier version may have laid the other's save over this one. The next would replace it.
+                let covered = store.of_length(&shared, size)?;
+                if let Some(kept) = &covered {
+                    let _ = store.bring(&own, &kept.bytes, Some(kept.time));
+                }
+                // A cartridge without save memory misses nothing.
+                self.other_size = covered.is_none() && size > 0;
+                return Ok(covered);
+            }
+        }
+        self.own = SHARED.into();
+        self.keeper.get(&shared, proof)
+    }
+
+    /// The same for memory of the size told last, or of any size.
     pub fn cartridge(&mut self) -> Result<Option<Kept>, Trouble> {
         self.without_saving = true;
-        let kept = self.keeper.get(&self.key("battery.bin"), self.game.proof)?;
+        let kept = self.find()?;
         self.without_saving = false;
         self.battery = kept.as_ref().map(|k| k.bytes.clone());
         Ok(kept)
@@ -345,11 +433,14 @@ impl Saves {
     }
 
     /// Puts a damaged save aside at the player's request, so that the game starts without one. `size` is that of the
-    /// cartridge's memory: a save of another size counts as damaged.
+    /// cartridge's memory: a save of another size counts as damaged, unless it can be another edition's.
     pub fn put_cartridge_aside(&mut self, size: usize) -> Result<Option<Kept>, Trouble> {
-        let key = self.key("battery.bin");
-        // What is played now does not follow the save in the shared folder.
+        // Finds out which of the files it is.
+        let _ = self.cartridge_of(size);
+        let key = self.cartridge_key();
+        // What is played now does not follow the save in the shared folder, whichever name that has there.
         shared_folder::forget(&self.keeper, &key)?;
+        shared_folder::forget(&self.keeper, &self.key(&proof::sized(size)))?;
         self.keeper.store().put_aside(&key, |bytes| bytes.len() == size)?;
         self.cartridge()
     }
@@ -363,7 +454,7 @@ impl Saves {
             return;
         }
         self.battery = Some(memory.to_vec());
-        self.keeper.keep(&self.key("battery.bin"), memory.to_vec(), self.game.proof);
+        self.keeper.keep(&self.cartridge_key(), memory.to_vec(), self.game.proof);
     }
 
     /// The explored map that goes with the cartridge's own saves, as older versions kept it.
@@ -386,6 +477,9 @@ impl Saves {
     }
 
     fn is_other(&self, copy: &str) -> bool {
+        if self.game.disc {
+            return copy != self.game.copy;
+        }
         other_copy(copy, &self.game.copy, &self.game.rom, &self.game.tweaked)
     }
 
@@ -397,15 +491,30 @@ impl Saves {
     /// Moves saves that wait under `store::beside` into free slots, each once. They come from an older version, a shared
     /// folder or an undone import. The cartridge's save becomes a state of a freshly started game with that save in it:
     /// `begin` makes its console part, or returns `None` if the save does not fit. Returns a line for the player if any
-    /// were moved. Saves without a free slot keep waiting. Call `refresh` afterwards.
+    /// were moved, or if a cartridge's save found no slot. Saves without a free slot keep waiting. Call `refresh` afterwards.
     pub fn place_earlier(&self, begin: impl Fn(&[u8]) -> Option<Vec<u8>>) -> Option<String> {
         if self.without_saving {
             return None;
         }
         let mut store = self.keeper.store();
+        let mut waits = Vec::new();
+        // The other name can hold a save for this memory too, for example one from another device. It is the earlier one and
+        // not played, so it is offered.
+        let other = if self.own == SHARED { self.size.map(proof::sized) } else { Some(SHARED.to_string()) };
+        if let Some(other) = other.map(|name| self.key(&name)) {
+            if let Ok(Some(kept)) = store.get(&other) {
+                if Some(kept.bytes.len()) == self.size && self.battery.as_ref() != Some(&kept.bytes) {
+                    let laid = store.bring(&beside(&self.cartridge_key()), &kept.bytes, Some(kept.time));
+                    if !matches!(laid, Ok(Brought::Laid | Brought::Same)) {
+                        waits.push(other);
+                    }
+                }
+            }
+        }
         let mut said = Vec::new();
-        for place in [None].into_iter().chain(Place::all().map(Some)) {
-            let from = beside(&self.key(&place.map_or("battery.bin".into(), Place::name)));
+        let own = [Some(SHARED.into()), self.size.map(proof::sized)].into_iter().flatten().map(|name| (name, None));
+        for (name, place) in own.chain(Place::all().map(|place| (place.name(), Some(place)))) {
+            let from = beside(&self.key(&name));
             let Ok(Some(kept)) = store.get(&from) else { continue };
             let (what, bytes) = match place {
                 None => {
@@ -420,7 +529,12 @@ impl Saves {
             // From the last slot down, because the player's next save most likely goes to one of the first.
             let mut free = (0..SLOTS).rev().map(Place::Slot);
             let laid = |to: &Place| matches!(store.bring(&self.key(&to.name()), &bytes, Some(kept.time)), Ok(Brought::Laid | Brought::Same));
-            let Some(to) = free.find(laid) else { continue };
+            let Some(to) = free.find(laid) else {
+                if place.is_none() {
+                    waits.push(from);
+                }
+                continue;
+            };
             if let Some(picture) = place.map(|place| beside(&self.key(&place.picture()))) {
                 if let Ok(Some(kept)) = store.get(&picture) {
                     let _ = store.bring(&self.key(&to.picture()), &kept.bytes, Some(kept.time));
@@ -432,7 +546,15 @@ impl Saves {
             let Place::Slot(n) = to else { continue };
             said.push(format!("{what} in slot {n}"));
         }
-        (!said.is_empty()).then(|| format!("Your older saves are here too: {}.", said.join(", ")))
+        let mut lines = Vec::new();
+        if !said.is_empty() {
+            lines.push(format!("Earlier saves: {}.", said.join(", ")));
+        }
+        if !waits.is_empty() {
+            let places = waits.join(" and ");
+            lines.push(format!("An earlier in-game save has no slot yet. It is kept, and an export of your saves holds it as {places}."));
+        }
+        (!lines.is_empty()).then(|| lines.join(" "))
     }
 
     fn look(&self, place: Place) -> Option<Shown> {
@@ -490,12 +612,16 @@ impl Saves {
         let Some(kept) = self.keeper.get(&self.key(&place.name()), None)? else {
             return Ok(Read::Nothing(match place {
                 Place::Slot(n) => format!("Slot {n} is empty"),
-                Place::Auto(_) => "That autosave is no longer there.".into(),
+                Place::Auto(_) => "Autosave no longer available.".into(),
                 Place::Exit => String::new(),
             }));
         };
         let moment = Box::new(self.open(&kept)?);
-        Ok(if self.is_other(&moment.copy) { Read::Ask(moment) } else { Read::Ready(moment) })
+        Ok(match self.is_other(&moment.copy) {
+            true if self.game.disc => Read::Nothing(OTHER_DISC.into()),
+            true => Read::Ask(moment),
+            false => Read::Ready(moment),
+        })
     }
 
     /// Call after the console has loaded a state. `before` is the state it replaced. Returns the line to show.
@@ -517,7 +643,7 @@ impl Saves {
         if other && !already {
             // The other copy may write a cartridge save that this one cannot use.
             if let Some(battery) = &self.battery {
-                let key = self.key("battery.bin");
+                let key = self.cartridge_key();
                 let mut store = self.keeper.store();
                 // `place_earlier` offers it at the next start, unless an earlier one still waits there.
                 if !matches!(store.bring(&beside(&key), battery, None), Ok(Brought::Laid | Brought::Same)) {
@@ -648,13 +774,13 @@ impl Saves {
             Ok(None) => return Ok(None),
             Err(why) => return Err(not_read(&why).into()),
         };
-        let battery = self.keeper.get(&self.key("battery.bin"), None).ok().flatten().map(|k| (k.number, k.time));
+        let battery = self.keeper.get(&self.cartridge_key(), None).ok().flatten().map(|k| (k.number, k.time));
         let states = self.shown.iter().filter(|s| s.place != Place::Exit).map(|s| (s.number, s.time));
         if states.chain(battery).any(|other| after(other, (exit.number, exit.time), wall_clock)) {
             return Err(EXIT_IS_OLD.into());
         }
         match self.open(&exit) {
-            Ok(moment) if self.is_other(&moment.copy) => Err(OTHER_COPY_EXIT.into()),
+            Ok(moment) if self.is_other(&moment.copy) => Err(if self.game.disc { OTHER_DISC } else { OTHER_COPY_EXIT }.into()),
             Ok(moment) => Ok(Some(moment)),
             Err(why) => Err(not_read(&why).into()),
         }

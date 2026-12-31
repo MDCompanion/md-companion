@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Sonic the Hedgehog Spinball (Sega, 1993), US release. Addresses in work RAM and in the cartridge.
 
+pub mod added;
 mod far;
 pub mod flippers;
 pub mod game;
+mod look;
 pub mod pages;
 pub mod status;
 pub mod table;
 pub mod wideview;
 
-use shared::pages::{Follows, Pages, Squares};
+use shared::pages::{Follows, Pages, Row, Squares, THEME};
 use shared::Module;
 
 pub static MODULE: Module = Module {
@@ -25,7 +27,7 @@ pub static MODULE: Module = Module {
 };
 
 static PAGES: Pages = Pages {
-    rows: &[],
+    rows: &[Row { hint: "The game's letters and colours, once a table has been played; Standard is the app's own look.", ..THEME }],
     squares: Squares { left: false, top: false },
     open: |with| {
         let game = pages::Pages::new(with.screen.ratio, with.run);

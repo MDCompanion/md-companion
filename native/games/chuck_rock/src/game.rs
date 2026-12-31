@@ -7,7 +7,11 @@ pub static GAME: Game = Game {
     six_button: false,
     speed_steps: false,
     tall_table: false,
-    button_names: Table(&[("B", "Belly-butt, throw; with Down, lift"), ("C", "Jump")]),
+    button_names: Table(&[
+        ("A", "Does nothing in this game"),
+        ("B", "Belly-butt, throw; with Down, lift"),
+        ("C", "Jump"),
+    ]),
     touch_names: Table(&[("B", "Butt"), ("C", "Jump")]),
     right_stick: Table(&[]),
     title_buttons: &[],

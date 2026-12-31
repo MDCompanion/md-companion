@@ -41,6 +41,8 @@ enum Kind {
     Vdp { masks: bool },
     /// The game covers the columns of `Round::hidden_left` with it.
     HidesColumns,
+    /// Not drawn (`Round::left_out`), but one at position 0 after it still hides the rest.
+    LeftOut,
     /// Placed by the scene.
     Placed,
     Moved,
@@ -118,9 +120,15 @@ impl Sprites {
                 attr: word(vdp, at + 4),
                 bank: false,
             };
-            let place = if map { round.sprites[index as usize] } else { Place::Game };
+            let mut place = if map { round.sprites[index as usize] } else { Place::Game };
+            if round.left_out.contains(&[word_x & 0x1ff, y, own.size, own.attr]) {
+                if place == Place::Game {
+                    self.entries.push(Entry { s: own, parts: MIDDLE | ROUND, kind: Kind::LeftOut });
+                }
+                place = Place::OwnSize;
+            }
             // A sprite the game put away must not appear in the bigger picture.
-            if !matches!(place, Place::Moved(_)) && (word_x >= PUT_AWAY_BELOW || y >= PUT_AWAY_BELOW) {
+            if !matches!(place, Place::Moved(_) | Place::OwnSize) && (word_x >= PUT_AWAY_BELOW || y >= PUT_AWAY_BELOW) {
                 let hides = map && own.x >= 0 && own.x + own.width() <= round.hidden_left;
                 let kind = Kind::Vdp { masks: word_x & 0x1ff == 0 };
                 let parked = map && round.parked == Some(y);
@@ -134,7 +142,7 @@ impl Sprites {
                 }
             }
             match place {
-                Place::Game => {}
+                Place::Game | Place::OwnSize => {}
                 Place::Round(s) => self.entries.push(Entry { s, parts: ROUND, kind: Kind::Placed }),
                 Place::Moved(s) => {
                     let (dx, dy) = round.shift[index as usize];
@@ -188,6 +196,10 @@ impl Sprites {
                         continue;
                     }
                     Kind::HidesColumns if inside => continue,
+                    Kind::LeftOut => {
+                        seen = true;
+                        continue;
+                    }
                     Kind::Vdp { masks: true } | Kind::Extra => {}
                     // A moved display is no longer in the console's own list.
                     Kind::Moved if part == MIDDLE => {}

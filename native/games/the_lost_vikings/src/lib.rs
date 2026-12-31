@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! The Lost Vikings (Silicon & Synapse, 1993), US and European releases.
 
+pub mod added;
 mod far;
 pub mod game;
 mod level;
+mod look;
 pub mod pages;
 pub mod wideview;
 
 use shared::follow::Follow;
-use shared::pages::{Follows, Pages, Squares};
+use shared::pages::{Follows, Pages, Squares, THEME};
 use shared::{Module, View};
 
 pub static MODULE: Module = Module {
@@ -24,11 +26,11 @@ pub static MODULE: Module = Module {
 };
 
 static PAGES: Pages = Pages {
-    rows: &[],
+    rows: &[THEME],
     // Clear of the bags at the top.
     squares: Squares { left: false, top: false },
     open: |with| {
-        let game = pages::Pages::new(with.screen.ratio, with.run);
+        let game = pages::Pages::new(with.screen.ratio, with.run).with_rom(with.rom).with_kept(&with.kept);
         with.show(game)
     },
     earlier: None,

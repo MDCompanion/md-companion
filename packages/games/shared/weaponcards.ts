@@ -34,7 +34,7 @@ export function drawWeapons(root: HTMLElement, arms: Arms | null, size: PanelSiz
   }
   if (drewAlready(box, arms, size)) return;
   if (!arms) {
-    box.replaceChildren(el("div", "", "Enter a stage to see your weapons."));
+    box.replaceChildren(el("div", "", "Enter a stage."));
     return;
   }
   const grid = el("div", "wpn-cards");

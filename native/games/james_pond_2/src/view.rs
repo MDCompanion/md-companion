@@ -4,7 +4,7 @@
 //! shut.
 
 use crate::level::*;
-use crate::things::{ASLEEP, CREATURES};
+use crate::things::{ASLEEP, CREATURES, PLACES};
 use shared::{Bytes, View};
 
 /// Where each level's description begins ($703C): its size, then runs of a step and what stands there ($78CA).
@@ -165,7 +165,7 @@ fn place(rom: &[u8], ram: &[u8]) -> Option<Place> {
         add(x * 16 + 8, y * 16 + 8, kind, to >= 0xff00 && penguins > 0);
     }
     let mut at = ASLEEP;
-    for _ in 0..84 {
+    for _ in 0..PLACES {
         if ram.u8(at) & 0x80 != 0 {
             break;
         }
@@ -195,6 +195,49 @@ fn place(rom: &[u8], ram: &[u8]) -> Option<Place> {
         spots,
         doors: if level == 0 { doors(rom, ram) } else { Vec::new() },
     })
+}
+
+/// The US/Europe header, the two bounds on the pickup number and the increment of energy.
+pub(crate) fn refills_known(rom: &[u8]) -> bool {
+    rom.len() == 0x80000 && &rom[0x180..0x18e] == b"GM T-50296 -00"
+        && rom.u16(0x18e) == 0x1887 && rom.u8(0x1f0) == i32::from(b'U')
+        && rom.u32(0x90a6) == 0xb03c004d && rom.u32(0x90ae) == 0xb03c0051
+        && rom.u32(0x90b2) == 0x650000ca && rom.u32(0x9186) == 0x5278b3fc
+}
+
+/// Direct energy pickups in the live level. The factory has its own cropped map.
+pub(crate) fn refills(rom: &[u8], ram: &[u8], points: &mut Vec<[f32; 2]>) {
+    points.clear();
+    // The map reader has checked the level and object routines.
+    if ram.u16(LEVEL) == 0 || !refills_known(rom) {
+        return;
+    }
+    let Some([across, down]) = level_size(ram) else { return };
+    let over = turned_over(ram);
+    let mut pickup = |kind: i32, x: i32, y: i32| {
+        // $9094 dispatches on the low byte. $917E adds one, up to five.
+        if !(0xe000..0xf000).contains(&kind) || !(0x4d..0x51).contains(&(kind & 0xff)) {
+            return;
+        }
+        // Centre of the 16-pixel contact box ($899C, $68F0), independent of a bouncing picture.
+        let (x, y) = (x + 8, y + 8);
+        if (0..across * 16).contains(&x) && (0..down * 16).contains(&y) {
+            points.push([x as f32, (if over { down * 16 - y } else { y }) as f32]);
+        }
+    };
+    // Waking sets the sleeping kind to $FFFF ($63F4). Scrolling away restores
+    // it ($8F9C), but collection clears only the active slot ($913E).
+    for n in 0..PLACES {
+        let at = ASLEEP + n * 6;
+        if ram.s16(at) < 0 {
+            break;
+        }
+        pickup(ram.u16(at + 4), ram.u16(at), ram.u16(at + 2));
+    }
+    for n in 0..LOOSE_COUNT {
+        let at = LOOSE + n * LOOSE_SIZE;
+        pickup(ram.u16(at), ram.s16(at + 2), ram.s16(at + 6));
+    }
 }
 
 #[derive(Clone, Default)]

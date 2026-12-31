@@ -56,6 +56,8 @@ pub struct Device {
     pub own_pad: bool,
     /// That controller is the only input in use: no keyboard, no mouse.
     pub pad_only: bool,
+    /// A Retroid Pocket Duo: texts name its face buttons by the letters printed on them (`keys::pad_name`).
+    pub duo_letters: bool,
     /// Shape of the screen the game is on.
     pub shape: Shape,
     /// The panels can have a window of their own.
@@ -65,12 +67,16 @@ pub struct Device {
     pub types: bool,
     /// The system lets the player pick files and folders.
     pub picks: bool,
+    /// The app can look for a newer version of itself.
+    pub updates: bool,
     /// Keys of settings that do nothing on this device, whose rows are hidden. "fullScreen" stands for that row, and
     /// "beside" for the column beside the game.
     pub without: &'static [&'static str],
     /// The PC program's folders of ROMs, saves and settings, and the file that names them.
     pub places: Option<[String; 4]>,
     pub version: String,
+    /// The line about a fault that ended the app last time, for About. Empty for none.
+    pub stopped: String,
 }
 
 impl Default for Device {
@@ -81,14 +87,17 @@ impl Default for Device {
             touch: false,
             own_pad: false,
             pad_only: false,
+            duo_letters: false,
             shape: Shape::Monitor,
             windows: false,
             full_screen: false,
             types: false,
             picks: true,
+            updates: false,
             without: &[],
             places: None,
             version: String::new(),
+            stopped: String::new(),
         }
     }
 }
@@ -114,16 +123,58 @@ pub struct Game {
     pub six_button: bool,
     /// What some of the console's buttons do in it: button and description.
     pub button_names: Vec<(&'static str, String)>,
+    /// The named buttons that are the app's own here: the game does not know them, or has another job on them.
+    pub app_buttons: Vec<&'static str>,
     /// One sentence on its buttons.
     pub buttons_help: String,
-    /// Directions of the right stick that also press a console button: "up" to "right", and the button.
+    /// Directions of the right stick that also press a console button or go to another tab: "up" to "right", and the action.
     pub right_stick: Vec<(&'static str, &'static str)>,
     /// Its panels: id and title.
     pub panels: Vec<(String, String)>,
+    /// What the game says of the panels this copy can have, in the order of its list. Some may not be up yet.
+    pub panel_lines: Vec<PanelLine>,
     /// The panel of its one-press view.
     pub quick_panel: Option<String>,
     /// It has a map over the picture, with a button of its own.
     pub map: bool,
+    /// What its pages do by themselves, as far as this copy has it.
+    pub added: Vec<AddedRow>,
+}
+
+impl Game {
+    /// Takes the names as a game lists them: a "+" before one says that the button is the app's own. It is not shown.
+    pub fn name_buttons(&mut self, listed: &[(&'static str, &str)]) {
+        (self.button_names, self.app_buttons) = Default::default();
+        for &(button, does) in listed {
+            let own = does.strip_prefix('+');
+            self.app_buttons.extend(own.map(|_| button));
+            self.button_names.push((button, own.unwrap_or(does).into()));
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct PanelLine {
+    /// The panel's page id.
+    pub id: String,
+    pub label: String,
+    /// One sentence on what it is good for.
+    pub what: String,
+    /// The condition.
+    pub when: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct AddedRow {
+    /// Its stable name in the game.
+    pub key: &'static str,
+    pub label: String,
+    /// One sentence on what the player sees.
+    pub what: String,
+    /// The condition.
+    pub when: String,
+    /// The present choice, where the pages can tell it.
+    pub chosen: Option<String>,
 }
 
 /// What changes during play.
@@ -212,6 +263,8 @@ pub struct List {
 pub struct Folder {
     /// Its name for the player; empty while none is chosen.
     pub name: String,
+    /// Waiting for the first list after choosing a folder.
+    pub reading: bool,
     pub files: Vec<File>,
     /// While files are being added: how many are done, how many there are, and the name of the current one.
     pub adding: Option<(usize, usize, String)>,
@@ -219,6 +272,10 @@ pub struct Folder {
     pub report: Vec<(String, bool)>,
     /// A single game file can be opened without adding it.
     pub opens_files: bool,
+    /// The folders chosen for the BIOS of the Sega CD, in words. None where the player cannot choose one.
+    pub bios: Option<String>,
+    /// A BIOS search can finish while games are being added. Keep its result separate from the import.
+    pub bios_notice: Option<(String, bool)>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -235,6 +292,8 @@ pub struct File {
 /// Moving saves to other devices.
 #[derive(Clone, Debug, Default)]
 pub struct Carry {
+    /// Only the native Windows desktop can read an older installation.
+    pub older: bool,
     /// The folder that saves are also kept in: `None` where that is not offered, "" while it is off.
     pub folder: Option<String>,
     /// The result of the last export, import or sync.
@@ -284,16 +343,21 @@ pub enum Chosen {
     Play(String, usize),
     Remove { game: String, saves_too: bool },
     ChooseFolder,
+    /// Choose a folder for the BIOS of the Sega CD.
+    BiosFolder,
     /// Add games from these files of the ROM folder.
     Add(Vec<String>),
     StopAdding,
     PlayOnce,
     ExportSaves,
     ImportSaves,
+    #[cfg(windows)]
+    CopyOlder,
     /// Restore what the last import replaced.
     UndoImport,
     /// Also keep the saves in a folder, which the player then chooses, or stop doing so.
     SavesFolder(bool),
+    CheckUpdates,
     /// The answer to `Menus::ask`, with the number it was asked with.
     Answer(u32, bool),
 }

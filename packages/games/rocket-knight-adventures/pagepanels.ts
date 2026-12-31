@@ -87,7 +87,7 @@ export function drawStatus(s: Sheet, v: View, unit: number): Box | null {
   const h = v.hero;
   if (!h) {
     const all = { x: 0, y: 0, w: s.w, h: s.h };
-    s.closeCentred("Start a game to see this.", all, (s.h - GLYPH_H * k) >> 1, k, TEXT);
+    s.closeCentred("Start a game.", all, (s.h - GLYPH_H * k) >> 1, k, TEXT);
     return null;
   }
   const rimK = Math.max(1, k >> 1);
@@ -375,7 +375,7 @@ function picture(
   canvas.getContext("2d")?.putImageData(new ImageData(new Uint8ClampedArray(sheet.px.buffer), w, h), 0, 0);
 }
 const strange = (root: HTMLElement): void => {
-  root.replaceChildren(el("div", "rka-empty", "This copy of the game is not known, so there is nothing to show here."));
+  root.replaceChildren(el("div", "rka-empty", "Panels unavailable for this version."));
 };
 
 const status: PagePanel<View> = {
@@ -560,11 +560,7 @@ const map: PagePanel<View> = {
     if (v.release < 0) return strange(root);
     const { place, at, art: key } = v;
     if (!place || !at || !key) {
-      const why = !v.hero
-        ? "Start a game to see this."
-        : place
-          ? "Drawing this part"
-          : "This part has no map: the game keeps no land for it.";
+      const why = !v.hero ? "Start a game." : place ? "Drawing this part" : "This part has no map: the game keeps no land for it.";
       root.replaceChildren(el("div", "rka-empty", why));
       return;
     }

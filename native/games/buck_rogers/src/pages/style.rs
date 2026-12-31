@@ -3,12 +3,12 @@
 //!
 //! The font is in video memory at ASCII less $1A: the space is tile 6, '!' tile 7, '0' tile $16, 'A' tile $27 and 'Z'
 //! tile $40, capitals only. In play each letter is colour 1 on colour 2 (black); before play the same tiles stand on
-//! colour 0, so no look is read at the title. The game writes every box with these tiles and changes the palette line for
-//! meaning: line 0 is its ordinary yellow, line 1 red, line 2 the green of a name, line 3 the white of a heading. The
-//! boxes stand on the window plane, framed by tiles that never leave video memory: corners $46, $48, $4C and $4E, the
-//! band $50 above and below, the bar $4F at the sides, in the blues of line 0. Lines 0 and 1 hold still all through play,
-//! and so does colour 1 of line 2; line 3 is the picture's, and its colours change many times a minute, so nothing is
-//! read from it.
+//! colour 0, so no look is read at the title: until play begins the pages wear the one `font` makes from the cartridge.
+//! The game writes every box with these tiles and changes the palette line for meaning: line 0 is its ordinary yellow,
+//! line 1 red, line 2 the green of a name, line 3 the white of a heading. The boxes stand on the window plane, framed by
+//! tiles that never leave video memory: corners $46, $48, $4C and $4E, the band $50 above and below, the bar $4F at the
+//! sides, in the blues of line 0. Lines 0 and 1 hold still all through play, and so does colour 1 of line 2; line 3 is
+//! the picture's, and its colours change many times a minute, so nothing is read from it.
 
 use mdpages::gamestyle::StyleFacts;
 use mdpages::Style;
@@ -16,7 +16,7 @@ use mdpages::Style;
 /// Tile numbers have eleven bits, so this is $1A tiles before the first.
 const FONT_TILE: usize = 0x800 - 0x1a;
 const LAST_CODE: usize = 0x5a;
-const SPACE: u16 = 6;
+pub const SPACE: u16 = 6;
 
 pub const FACTS: StyleFacts = StyleFacts {
     text: 1,
@@ -35,7 +35,7 @@ const SHEET: &str = "
 .buck.map .chart { height: 62%; display: flex; }
 .buck.map .chart canvas { flex: 1; }
 .buck.map.wide { flex-direction: row; gap: calc(var(--mm) * 2.4); overflow: hidden; }
-.buck.map.wide .chart { width: 58%; height: 100%; }
+.buck.map.wide .chart { width: 52%; height: 100%; }
 .buck.map.wide .side { flex: 1 1 0; min-width: 0; height: 100%; box-sizing: border-box; padding-right: calc(var(--mm) * 1.5); overflow: auto; }
 .buck h3 { margin: 0; font-size: calc(var(--mm) * 6.2); line-height: calc(var(--mm) * 7.4); font-weight: 650; color: #ffdf5e; }
 .buck .sub { color: #a6b5c2; }
@@ -84,7 +84,7 @@ const LOOK: &str = "
 .look .buck section { border-bottom: 2px solid var(--gs-frame); }
 .look .buck .good { color: var(--gs-name); }
 .look .buck .warn, .look .buck .bad .state { color: var(--gs-warning); }
-.look .buck .bar { background: #1c1c1c; }
+.look .buck .bar { height: calc(var(--mm) * 1.6 + 4px); background: var(--gs-back); border: 2px solid var(--gs-frame); }
 .look .buck .bar .fill { background: var(--gs-name); }
 .look .buck .hurt .bar .fill { background: var(--gs-text); }
 .look .buck .bad .bar .fill { background: var(--gs-warning); }

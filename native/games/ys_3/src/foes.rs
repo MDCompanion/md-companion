@@ -116,6 +116,12 @@ impl say::Say for Line {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum AtZeroPower {
+    BlowsHalved,
+    Hit(i32),
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Guardian {
     pub kind: i32,
@@ -125,11 +131,12 @@ pub struct Guardian {
     pub blow: i32,
     pub thrust: i32,
     pub harm: Option<i32>,
+    pub at_zero: Option<AtZeroPower>,
 }
 
 impl say::Say for Guardian {
     fn say(&self, at: &str, out: &mut String) {
-        let Guardian { kind, hp, max, blow, thrust, harm } = self;
+        let Guardian { kind, hp, max, blow, thrust, harm, .. } = self;
         let all: [(&str, &dyn say::Say); 6] =
             [("type", kind), ("hp", hp), ("max", max), ("blow", blow), ("thrust", thrust), ("harm", harm)];
         say::named(all.into_iter().map(|(name, field)| (name.into(), field)).collect(), at, out);
@@ -176,7 +183,16 @@ pub fn foes(ram: &[u8], cart: &Cartridge) -> Foes {
             let above = if ram.u8(a + 3) & 8 != 0 { standing } else { (3 * standing) >> 1 };
             if guardian.as_ref().is_none_or(|g| hp > g.hp) {
                 let harm = harm_of(attack, 0);
-                guardian = Some(Guardian { kind, hp, max, blow: standing * times, thrust: above * times, harm });
+                let at_zero = match (ring, harm) {
+                    (POWER_RING, _) => Some(AtZeroPower::BlowsHalved),
+                    (SHIELD_RING | PROTECT_RING, Some(now)) => {
+                        // Halving rounds down, and even a shielded hit costs at least 1 HP.
+                        let plain = hit(attack, ram.u16(DEFENCE), false);
+                        (plain != now).then_some(AtZeroPower::Hit(plain))
+                    }
+                    _ => None,
+                };
+                guardian = Some(Guardian { kind, hp, max, blow: standing * times, thrust: above * times, harm, at_zero });
             }
             continue;
         }

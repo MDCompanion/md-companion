@@ -49,11 +49,7 @@ pub fn shop(p: &mut P, v: &Shop, narrow: bool) {
             p.say("div", &["t5"], &v.name);
             p.say("div", &["dim"], v.kind);
         },
-        |p| {
-            p.say("div", &["t5"], &format!("{} MST", thousands(v.price)));
-            let left = format!("{} held · {}", thousands(v.meseta), rest(v.meseta, v.price));
-            p.say("div", &[if v.affordable { "dim" } else { "red" }], &left);
-        },
+        |p| purse(p, v.meseta, v.price),
         |p| v.members.iter().for_each(|m| buyer(p, m)),
     );
 }
@@ -74,7 +70,7 @@ fn way(p: &mut P, option: &Way, next: bool) {
     p.el("div", &["shop-option", when(next, "next")], |p| {
         p.el("div", &[], |p| {
             p.say("b", &[], option.slot);
-            p.say("span", &["dim"], &format!(" · {}", option.replaces.join(" + ")));
+            p.say("span", &["dim"], &format!(": {}", option.replaces.join(" + ")));
         });
         p.el("div", &["shop-changes"], |p| {
             let mut any = false;

@@ -23,7 +23,8 @@ pub struct Game {
     pub button_names: Table<&'static str, &'static str>,
     /// Shorter words for the buttons on the screen.
     pub touch_names: Table<&'static str, &'static str>,
-    /// Console buttons tapped by a flick of the right stick.
+    /// What a flick of the right stick to a side does: it taps a button of the console, or goes to another tab ("panelPrev"
+    /// and "panelNext").
     pub right_stick: Table<&'static str, &'static str>,
     pub title_buttons: &'static [&'static str],
     /// One sentence on the buttons, with its marks.

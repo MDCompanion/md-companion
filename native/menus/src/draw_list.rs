@@ -2,7 +2,8 @@
 //! Draws the game list, the pages beside it and the dialogs over them.
 
 use crate::draw::{blocks, controls, icon, Act, Icon, Out};
-use crate::forms::{Does, Line, Sheet};
+use crate::facts::Chosen;
+use crate::forms::{Does, Form, Line, Sheet};
 use mdprogram::gamelist::{letter_key, letter_of, Entry, GameList, Mode, LETTER_LINES, SORTS};
 use mdui::{thousands, when, Own};
 
@@ -37,10 +38,14 @@ pub struct ShownList<'a> {
     pub desk: bool,
     /// Wide enough for all of those.
     pub wide: bool,
+    /// Give the category tabs their own wrapping row above the tools.
+    pub separate_tabs: bool,
     /// Width in pixels of the column with what the app adds to each game.
     pub adds: f32,
     pub tab_keys: Option<[&'static str; 2]>,
     pub line: &'a str,
+    /// A window so short that the line under the games gets one row. A press on it opens the menu, which has all of it.
+    pub cramped: bool,
     pub controls: Vec<(Vec<String>, String)>,
 }
 
@@ -53,12 +58,12 @@ impl ShownList<'_> {
             if block {
                 p.el("div", &["block"], |p| {
                     letters(p, list);
-                    p.say("p", &[], "Looks through all your games, whichever category is chosen.");
+                    p.say("p", &[], "Search covers all categories.");
                 });
             }
             let rows: Vec<&Entry> = list.rows().collect();
             if rows.is_empty() {
-                p.say("p", &["none", "gap"], if list.mode == Mode::List { "No games here." } else { "No game with that name." });
+                p.say("p", &["none", "gap"], if list.mode == Mode::List { "No games in this category." } else { "No matches. Try a shorter title." });
             } else {
                 p.el("div", &["rows", when(block, "finding"), when(self.desk && self.wide, "desk")], |p| {
                     self.window.draw(p, rows.len(), |p, n| self.game(p, n, rows[n]));
@@ -69,47 +74,68 @@ impl ShownList<'_> {
             }
         });
         if !self.line.is_empty() {
-            p.say("div", &["under"], self.line);
+            if self.cramped {
+                p.press("div", &["under", "cut"], Act::ListMenu, |p| p.text(self.line));
+            } else {
+                p.say("div", &["under"], self.line);
+            }
         }
         p.el("div", &["foot"], |p| controls(p, &self.controls));
     }
 
     fn top(&self, p: &mut Out) {
         let list = self.list;
+        let categories = list.categories();
         let finding = list.mode != Mode::List;
         let block = matches!(list.mode, Mode::Letters | Mode::Found);
-        p.el("div", &["top"], |p| {
+        let show_tabs = !finding || (self.desk && !block);
+        let separate = self.separate_tabs && categories.len() > 1;
+        let tabs = |p: &mut Out| {
             let key = |p: &mut Out, n: usize| {
-                if let Some(keys) = self.tab_keys.filter(|_| !finding) {
+                let keys = self.tab_keys.filter(|_| !finding);
+                if separate {
+                    // Keep hit targets still when a tap replaces controller input.
+                    p.el("div", &["tabkey"], |p| {
+                        if let Some(keys) = keys {
+                            p.say("div", &["kbd"], keys[n]);
+                        }
+                    });
+                } else if let Some(keys) = keys {
                     p.say("div", &["kbd"], keys[n]);
                 }
             };
             key(p, 0);
-            if !finding || (self.desk && !block) {
-                p.el("div", &["cats"], |p| {
-                    for (name, games) in list.categories() {
-                        let now = !finding && name == list.category();
-                        p.press("div", &["cat", when(now, "now")], Act::Category(name), |p| {
-                            p.text(name);
-                            p.say("i", &[], &thousands(games));
-                            if now {
-                                p.el("div", &["line"], |_| {});
-                            }
-                        });
-                    }
-                });
-            }
+            p.el("div", &["cats", when(!separate && categories.len() >= 4, "many")], |p| {
+                for &(name, games) in &categories {
+                    let now = !finding && name == list.category();
+                    p.press("div", &["cat", when(now, "now")], Act::Category(name), |p| {
+                        p.text(name);
+                        p.say("i", &[], &thousands(games));
+                        if now {
+                            p.el("div", &["line"], |_| {});
+                        }
+                    });
+                }
+            });
             key(p, 1);
+        };
+        if show_tabs && separate {
+            p.el("div", &["catbar"], tabs);
+        }
+        p.el("div", &["top"], |p| {
+            if show_tabs && !separate {
+                tabs(p);
+            }
             if block {
                 p.press("div", &["box", "typed", "said"], Act::Search, |p| {
                     p.say("div", &["words"], &list.query().to_uppercase());
                     p.el("div", &["caret"], |_| {});
                 });
             } else if self.desk || finding {
-                typed(p, list.query(), "Type a name", list.mode == Mode::Typing, Act::Search);
+                typed(p, list.query(), "Search games", list.mode == Mode::Typing, Act::Search);
             }
             if finding {
-                p.say("div", &["count"], &format!("{} of {} games", thousands(list.rows().len()), thousands(list.categories()[0].1)));
+                p.say("div", &["count"], &format!("{} of {} games", thousands(list.rows().len()), thousands(categories[0].1)));
             }
             p.el("div", &["gap"], |_| {});
             if self.desk && self.wide && !finding {
@@ -267,9 +293,14 @@ fn line(p: &mut Out, line: &Line, on: bool, act: Act) {
     if line.does == Does::Nothing {
         return p.say("div", &["said"], &line.label);
     }
-    p.press("div", &["press", when(on, "on")], act, |p| {
+    let folder = matches!(line.does, Does::Tell(Chosen::ChooseFolder | Chosen::BiosFolder | Chosen::SavesFolder(_)) | Does::Open(Form::StopSavesFolder));
+    p.press("div", &["press", when(on, "on"), when(folder, "location"), when(line.primary, "primary")], act, |p| {
         if let Some(ticked) = line.tick {
-            p.el("div", &["tickbox", when(ticked, "yes")], |_| {});
+            if ticked {
+                p.ornament(&["tickbox", "yes"], |pen| icon(pen, Icon::Tick));
+            } else {
+                p.el("div", &["tickbox"], |_| {});
+            }
         }
         p.say("div", &["t"], &line.label);
         if !line.note.is_empty() {

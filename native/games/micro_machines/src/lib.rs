@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Micro Machines (Codemasters, 1993).
 
+pub mod added;
 pub mod game;
 pub mod hand;
+pub mod look;
 pub mod pages;
 pub mod status;
 pub mod track;
 pub mod wideview;
 
-use shared::pages::{Follows, Pages, Squares};
+use shared::pages::{Follows, Pages, Row, Squares, THEME};
 use shared::Module;
 use widescreen::Wide;
 
@@ -25,10 +27,14 @@ pub static MODULE: Module = Module {
 };
 
 static PAGES: Pages = Pages {
-    rows: &[],
+    rows: &[Row {
+        hint: "Game gives the menu's tall letters (black-menu edition). Reach SELECT GAME to colour your car and the drivers who are out.",
+        ..THEME
+    }],
     squares: Squares { left: false, top: false },
     open: |with| {
-        let game = pages::RacePages::new(with.rom, with.screen.ratio, with.run);
+        let mut game = pages::RacePages::new(with.rom, with.screen.ratio, with.run).with_rom(with.rom);
+        game.recall(&with.kept);
         with.show(game)
     },
     earlier: None,

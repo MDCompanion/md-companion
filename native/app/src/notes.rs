@@ -3,10 +3,13 @@
 
 use crate::page::Brush;
 use mdmenus::ScreenSize;
+use mdprogram::saves::OTHER_BIOS;
 use mdui::{when, Atlas, List, Page, Screen, Ui};
 
 /// How long a line is shown, in milliseconds.
 const STANDS: u64 = 3200;
+/// The same for `OTHER_BIOS`, which is long and asks the player to do something first.
+const STANDS_LONG: u64 = 10_000;
 const MOST: usize = 3;
 
 const STYLE: &str = "
@@ -113,7 +116,8 @@ impl Notes {
         let before = self.lines.len();
         self.lines.retain(|(_, until)| until.is_none_or(|until| until > now));
         self.stale |= self.lines.len() != before;
-        self.lines.iter_mut().filter_map(|(_, until)| Some(*until.get_or_insert(now + STANDS))).min()
+        let stands = |line: &str| if line == OTHER_BIOS { STANDS_LONG } else { STANDS };
+        self.lines.iter_mut().map(|(line, until)| *until.get_or_insert(now + stands(line))).min()
     }
 
     pub fn stale(&self) -> bool {

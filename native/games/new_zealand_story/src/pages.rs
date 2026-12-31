@@ -4,12 +4,13 @@
 
 use crate::level::{holds_maze, known_cartridge, loaded_round, maze_entry, maze_size, shown_at};
 use crate::picture::{marks, words, words_width};
-use crate::status::{self, Status};
+use crate::status::{self, Point, Status};
 use mdpages::artmap::Facts;
 use mdpages::map::{Follow, Map, Open};
 use mdpages::sheet::Sheet;
-use mdpages::ui::{when, Gesture, Own, Page};
-use mdpages::{Act, Console, Entry, Game, Kept, Room, Style, Wanted};
+use mdpages::ui::{when, Gesture, Look, Own, Page};
+use mdpages::{Act, Console, Entry, Game, Kept, Now, Room, Style, Wanted};
+use shared::lookwatch::LookWatch;
 use shared::stagemap::StageMap;
 use shared::watched::Watched;
 use shared::View;
@@ -28,6 +29,15 @@ const STYLE: &str = "
 .nzs button { flex: none; height: calc(11 * var(--mm)); margin: 0 calc(1 * var(--mm)) calc(1 * var(--mm)); font-weight: bold; line-height: 1; color: #ffffff; background: #3b2470; border: 2px solid #c9a8ff; border-radius: .4em; }
 .nzs button.on { background: #1c4a2c; border-color: #5dff8a; }
 .nzs .wait { flex: 1; align-self: center; padding: 0 1em; text-align: center; }
+";
+
+// With the game's letters on, the page takes their colours.
+const LOOK: &str = "
+.look .nzs { color: var(--gs-text); background: var(--gs-back); }
+.look .nzs button { color: var(--gs-text); background: var(--gs-back); border-color: var(--gs-text); border-radius: 0; }
+.look .nzs button.on { color: var(--gs-back); background: var(--gs-text); }
+.look .nzs.walled button { border-color: transparent; frame: var(--gs-button-fw); }
+.look .nzs.walled button.on { frame: none; }
 ";
 
 fn key(number: i32) -> String {
@@ -93,13 +103,26 @@ type P<'a> = Page<'a, Act<Ask>>;
 pub struct Pages {
     pub watched: Watched<Reader>,
     map: StageMap<Land>,
+    enemies: Vec<Point>,
+    /// Whether the cartridge is one the page reads; None until it was seen.
+    known: Option<bool>,
+    watch: LookWatch,
+    /// The look an earlier run kept, the wall first seen, and the look worn now.
+    before: Option<Look>,
+    wall: Option<crate::look::Wall>,
+    dressed: Option<Look>,
 }
 
 impl Pages {
     /// `ratio` is that of the screen; `run` any number, another one each time the program runs.
     pub fn new(kept: &Kept, ratio: f32, run: u32) -> Pages {
         let reader = Reader { secrets: kept.is_on(SECRETS, false) };
-        Pages { watched: Watched::new(reader), map: StageMap::new(Land, ratio, run) }
+        // Only the player's own console is read: the letters come with its title and are kept from then on.
+        let watch = LookWatch::new(kept, crate::look::title, u32::MAX, &[]);
+        let before = kept.get("look").and_then(Look::read);
+        let wall = before.as_ref().and_then(crate::look::wall_of);
+        let (watched, map) = (Watched::new(reader), StageMap::new(Land, ratio, run));
+        Pages { watched, map, enemies: Vec::new(), known: None, watch, before, wall, dressed: None }
     }
 }
 
@@ -113,11 +136,38 @@ pub fn earlier(record: &mut dyn FnMut(&str) -> Option<Vec<u8>>, kept: &mut Kept)
 impl Game for Pages {
     type Ask = Ask;
 
-    const STYLE: Style = Style { sheets: &[STYLE], letters: [5.2, 6.4], look: &[] };
+    const STYLE: Style = Style { sheets: &[STYLE], letters: [5.2, 6.4], look: &[LOOK] };
+
+    fn look(&self) -> Option<&Look> {
+        self.dressed.as_ref()
+    }
 
     fn after_frame(&mut self, c: &Console, _kept: &mut Kept) {
+        if *self.known.get_or_insert_with(|| known_cartridge(c.rom)) {
+            self.watch.after_frame(c);
+            if c.frame % 30 == 0 {
+                self.wall = self.wall.take().or_else(|| crate::look::wall(c.vdp));
+                let letters = self.watch.look().or(self.before.as_ref());
+                self.dressed = letters.map(|look| crate::look::walled(look, self.wall.as_ref()));
+            }
+        }
         self.map.after_frame(c);
         self.watched.after_frame(c);
+        // A hit can free a slot between two reads of the slower status panel.
+        if let Some(game) = self.watched.seen().and_then(|seen| seen.game.as_ref()) {
+            status::enemies(c.ram, game.round, &mut self.enemies);
+        } else {
+            self.enemies.clear();
+        }
+    }
+
+    fn added_now(&self, key: &str) -> Now {
+        match key {
+            // The page draws nothing of a round for another cartridge.
+            _ if self.known != Some(true) => Now::Absent,
+            "secrets" => Now::Chosen(if self.watched.view.secrets { "On" } else { "Off" }.into()),
+            _ => Now::Unknown,
+        }
     }
 
     fn entries(&self) -> Vec<Entry> {
@@ -134,21 +184,27 @@ impl Game for Pages {
         let (w, h, unit) = (room.width, room.height, room.unit);
         // A page higher than wide has the words under the maze.
         let tall = w < h;
-        p.el("div", &["nzs", when(tall, "tall")], |p| {
-            let Some(game) = &seen.game else { return p.say("div", &["wait"], "Start a game to see the whole maze here.") };
-            let Some(picture) = self.map.built(&key(game.round)) else { return p.say("div", &["wait"], "The map comes up with the round.") };
+        let walled = room.look.and_then(crate::look::wall_of).is_some();
+        p.el("div", &["nzs", when(tall, "tall"), when(walled, "walled")], |p| {
+            let Some(game) = &seen.game else { return p.say("div", &["wait"], "Start a game to see the whole maze.") };
+            let round = key(game.round);
+            // The maze stays up between scenes, but enemy positions belong only to a live picture.
+            let live = self.map.picture(&round);
+            let enemies: &[Point] = if live.is_some() { &self.enemies } else { &[] };
+            let Some(picture) = live.or_else(|| self.map.built(&round)) else { return p.say("div", &["wait"], "Waiting for the round map.") };
             let size = [picture.land.width(), picture.land.height()];
             let wide = if tall { w } else { words_width(w, h, size, unit) };
             let high = if tall { h - (w * size[1] as f32 / size[0].max(1) as f32 + 0.5).floor().min((h / 2.0).floor()) } else { h };
             let secrets = seen.secrets;
+            let look = room.look;
             p.grip(&["maze"], Act::Do(Ask::Map), move |pen| {
                 let target = Some([game.you.x as f32, game.you.y as f32]);
                 // The whole maze to begin with; a pinch goes closer.
                 let map = Map { follow: Follow::After(HOLD), ..Map::new(&picture.key, &picture.land, target, Open::Fit) };
-                self.map.view().draw(pen, room.now, &map, |pen, to| marks(pen, to, game, secrets, unit));
+                self.map.view().draw(pen, room.now, &map, |pen, to| marks(pen, to, game, enemies, secrets, look, unit));
             });
             p.sized("div", &["side"], Own { width: Some(wide), height: Some(high), ..Own::default() }, |p| {
-                p.drawing(&["words"], move |pen| words(&mut Sheet::new(pen, 0), game, secrets, unit));
+                p.drawing(&["words"], move |pen| words(&mut Sheet::dressed(pen, 0, look), game, secrets, look, unit));
                 let label = if secrets { "Hide secrets" } else { "Show secrets" };
                 p.button(&[when(secrets, "on")], Act::Do(Ask::Secrets), |p| p.text(label));
             });
@@ -173,6 +229,11 @@ impl Game for Pages {
 
     fn set_state(&mut self, _state: &str, _frame: u64) {
         self.map.reset();
+        self.enemies.clear();
+        // A rewind can keep the maze but change the pickups before the next memory sample.
+        if let Some(game) = self.watched.seen_mut().and_then(|seen| seen.game.as_mut()) {
+            game.letters.clear();
+        }
     }
 
     fn moving(&self, now: f64) -> bool {

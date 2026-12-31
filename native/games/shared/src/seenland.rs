@@ -74,6 +74,11 @@ impl SaveSlots {
         fnv(bytes.chain(self.numbered.then_some(slot as u8)))
     }
 
+    /// The checksums of the saves in the cartridge now. That of an empty slot belongs to no record.
+    fn keys(&self, c: &Console) -> Vec<u32> {
+        (0..self.count).map(|slot| self.key(c, slot)).collect()
+    }
+
     fn after_frame(&self, watch: &mut Watch, c: &Console, written: bool) -> Option<Slot> {
         if c.battery.len() < self.count * self.bytes {
             return None;
@@ -159,7 +164,7 @@ impl SeenLand {
         let slot = self.slots.after_frame(&mut self.watch, c, std::mem::take(&mut self.written));
         self.fog.frame(c.frame, slot);
         match slot {
-            Some(Slot::Saved(_)) => kept.set(SAVES, &self.fog.keep()),
+            Some(Slot::Saved(_)) => kept.set(SAVES, &self.fog.keep(&self.slots.keys(c))),
             Some(Slot::Loaded(_)) => self.number = None,
             None => {}
         }
@@ -241,7 +246,7 @@ mod tests {
         let mut frame = 0;
         let mut step = |ram: &[u8], battery: &[u8], written: bool| {
             frame += 1;
-            SLOTS.after_frame(&mut watch, &Console { rom: &[], ram, vdp: &vdp, battery, frame }, written)
+            SLOTS.after_frame(&mut watch, &Console { rom: &[], ram, more: &[], vdp: &vdp, battery, frame }, written)
         };
         assert_eq!(step(&ram, &battery, false), None);
         battery[0x200..0x380].fill(7);
@@ -264,5 +269,64 @@ mod tests {
         ram[0x1000..0x1180].fill(7);
         assert_eq!(step(&ram, &battery, false), Some(Slot::Loaded(key)));
         assert_eq!(step(&ram, &battery, false), None);
+    }
+
+    const LAND: Layout = Layout {
+        on_map: |_| false,
+        map: |_| 1,
+        world_map: |_| false,
+        size: |_| [0; 2],
+        cameras: |_| [[0; 2]; 2],
+        layouts: [0; 2],
+        layout_bytes: 0,
+        blocks: 0,
+        block_bytes: 0,
+        stride: 0,
+        entries: 0,
+    };
+
+    /// The second slot's land, loaded after 33 saves in the first one, and how many records there are then. `record` is what
+    /// was kept for the second slot.
+    fn second_slot(record: &str) -> (Option<Cells>, usize) {
+        // The display is off, so that nothing is seen in between.
+        let vdp = Vdp::new(false);
+        let (mut ram, mut battery) = (vec![0u8; 0x10000], vec![0u8; 0x400]);
+        battery[0x200..0x380].fill(200);
+        battery[0x3ff] = 1;
+        let key = SLOTS.key(&Console { rom: &[], ram: &ram, more: &[], vdp: &vdp, battery: &battery, frame: 0 }, 1);
+        let mut kept = Kept::default();
+        kept.set(SAVES, &format!("{key:08x} {record}\n"));
+        let mut land = SeenLand::new(&LAND, &SLOTS, &kept);
+        let mut frame = 0;
+        let mut step = |ram: &[u8], battery: &[u8], written: bool| {
+            frame += 1;
+            if written {
+                land.save_written();
+            }
+            land.after_frame(&Console { rom: &[], ram, more: &[], vdp: &vdp, battery, frame }, &mut kept);
+        };
+        step(&ram, &battery, false);
+        for n in 1..=33 {
+            ram[0x1000..0x1180].fill(n);
+            battery[..0x180].fill(n);
+            battery[0x1ff] = 1;
+            step(&ram, &battery, true);
+            for _ in 0..20 {
+                step(&ram, &battery, false);
+            }
+        }
+        ram[0x1000..0x1180].fill(0);
+        step(&ram, &battery, false);
+        ram[0x1000..0x1180].fill(200);
+        step(&ram, &battery, false);
+        (land.seen().cloned(), kept.get(SAVES).unwrap_or("").lines().count())
+    }
+
+    #[test]
+    fn a_slot_keeps_its_land_while_another_is_saved_to() {
+        let (land, records) = second_slot("1;1:10:1:4,2");
+        assert!(land.is_some_and(|l| l.has(4, 0) && l.has(5, 0) && !l.has(3, 0)));
+        assert_eq!(records, 32);
+        assert_eq!(second_slot("rubbish"), (None, 32), "a damaged record tells nothing");
     }
 }

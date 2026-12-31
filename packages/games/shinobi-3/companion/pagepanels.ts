@@ -372,7 +372,7 @@ const trail: PagePanel<PanelsView> = {
     const b = box(root);
     if (drewAlready(b, [v.trail, v.camera], size)) return;
     if (!v.camera) {
-      b.textContent = "In a round, this page shows the map of the scene and where you went.";
+      b.textContent = "Start a round to see the map and your path.";
       return;
     }
     let canvas = b.querySelector("canvas");

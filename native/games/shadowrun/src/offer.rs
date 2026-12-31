@@ -713,7 +713,8 @@ impl At<'_> {
             };
             let why = if spurs { "The clinic does not add razors to spurs." } else { "The clinic will not fit it again." };
             let rows = vec![change("Essence", tenths(now), tenths(now), Plain, "same")];
-            return Some(Offer { name, rows, answer, why: why.into(), tone: Bad, ..self.blank() });
+            // The counter keeps the old quote after fitting. There is no second payment.
+            return Some(Offer { name, price: None, rows, answer, why: why.into(), tone: Bad, ..self.blank() });
         };
         // Spurs over razors cost a tenth less ($57376).
         let cost = self.rom.u8(ESSENCE_COST + bit) - i32::from(bit == 3 && implants & 4 != 0);

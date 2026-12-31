@@ -97,7 +97,7 @@ const statusPanel: PagePanel<PanelView> = {
     }
     if (drewAlready(box, [view, foes], size)) return;
     if (!view.on) {
-      box.replaceChildren(el("h3", "", "Not in a stage"), el("div", "note", "The status shows while a stage is played."));
+      box.replaceChildren(el("h3", "", "Not in a stage"), el("div", "note", "Enter one to see health and lives."));
       return;
     }
     const rows = el("div", "rows");
@@ -257,7 +257,7 @@ const mapPanel: PagePanel<PanelView> = {
     const { at, art, status } = view;
     if (!at) {
       maps.delete(root);
-      root.replaceChildren(el("div", "xm-empty", "The map of the whole part shows as you play a stage."));
+      root.replaceChildren(el("div", "xm-empty", "Enter a stage to see the current section."));
       return;
     }
     const s: MapState = maps.get(root) ?? { key: "", loading: "", picture: null, sheet: null, whole: false, map: null };
@@ -341,7 +341,7 @@ const heroesPanel: PagePanel<PanelView> = {
   tabLabel: undefined,
   draw(root, view, size, tools) {
     if (view.compare) return table.draw(root, view, size, tools);
-    root.replaceChildren(el("div", "xm-empty", "The X-Men beside each other. Comes up when you choose one."));
+    root.replaceChildren(el("div", "xm-empty", "Compare the X-Men on the character select screen."));
   },
 };
 

@@ -24,23 +24,50 @@ const THING: Colour = [0xff, 0xe2, 0x5b, 255];
 const WALL: Colour = [0xff, 0x6b, 0x5e, 255];
 const HERE: Colour = [0xff, 0xce, 0x39, 255];
 
-fn signs(pen: &mut Pen, at: &At, marks: &[Mark], letter: f32, ratio: f32) {
+fn signs(pen: &mut Pen, at: &At, marks: &[Mark], room: Room) {
+    let letter = LETTER * room.unit;
+    let ratio = room.ratio;
     let edge = 0.75 * letter;
     for m in marks {
         let [x, y] = at.to([m.x as f32, m.y as f32]);
         if x < -edge || y < -edge || x > pen.width + edge || y > pen.height + edge {
             continue;
         }
-        // A sign at the map's rim is kept whole on the page.
-        let (x, y) = (x.min(pen.width - edge).max(edge), y.min(pen.height - edge).max(edge));
         let (ring, thick) = if m.wall.is_some() { (WALL, 4.0 * ratio) } else { (BLACK, 2.0 * ratio) };
-        let radius = 0.72 * letter;
-        pen.circle(x, y, radius + thick / 2.0, radius + thick / 2.0, ring);
-        pen.circle(x, y, radius - thick / 2.0, radius - thick / 2.0, if m.sign.is_way() { WAY } else { THING });
         let words = m.sign.words().0;
-        let size = (letter * if words.len() > 1 { 0.8 } else { 1.0 }).round();
-        let long = pen.width_of(words, size);
-        pen.text(words, x - long / 2.0, y + size * 0.36, size, BLACK);
+        // The exit chevron has no menu tile. Only the game's letters and figures
+        // carry a trailing pixel and have the baseline below row seven.
+        let tile = room.look.is_some() && m.sign != Sign::Out;
+        let size = if tile {
+            // Keep the double figure compact, at most one whole step below the key.
+            if words.len() > 1 && pen.size > 30.0 { pen.size - 10.0 } else { pen.size }
+        } else {
+            (letter * if words.len() > 1 { 0.8 } else { 1.0 }).round()
+        };
+        let long = pen.width_of(words, size) - if tile { size * 0.1 } else { 0.0 };
+        let radius = 0.72 * letter;
+        let (radius, extra, rim) = if room.look.is_some() {
+            // The corners of a square with half-side 0.7 r lie inside the ring.
+            // Leave a pixel for rounding and extend only for the extra width.
+            let inner = (radius - thick / 2.0).max(size * 0.6 + 1.0);
+            let extra = (long / 2.0 - (inner - 1.0) * 0.7).max(0.0);
+            (inner + thick / 2.0, extra, edge.max(inner + thick + 1.0))
+        } else {
+            (radius, 0.0, edge)
+        };
+        // Keep the complete sign on the page without revealing more of the map.
+        let x = x.min(pen.width - (rim + extra)).max(rim + extra);
+        let y = y.min(pen.height - rim).max(rim);
+        let fill = if m.sign.is_way() { WAY } else { THING };
+        for (r, colour) in [(radius + thick / 2.0, ring), (radius - thick / 2.0, fill)] {
+            pen.circle(x - extra, y, r, r, colour);
+            if extra > 0.0 {
+                pen.fill(x - extra, y - r, 2.0 * extra, 2.0 * r, colour);
+                pen.circle(x + extra, y, r, r, colour);
+            }
+        }
+        let baseline = size * if tile { 0.3 } else { 0.36 };
+        pen.text(words, x - long / 2.0, y + baseline, size, BLACK);
     }
 }
 
@@ -62,7 +89,7 @@ fn key(p: &mut P, marks: &[Mark]) {
             none = false;
             p.el("span", &["line"], |p| {
                 let (letter, words) = sign.words();
-                p.say("b", &[when(sign.is_way(), "way")], letter);
+                p.say("b", &[when(sign.is_way(), "way"), when(sign != Sign::Out, "tile")], letter);
                 p.say("span", &[], words);
             });
         }
@@ -79,9 +106,9 @@ impl Pages {
     pub(super) fn map<'a>(&'a self, p: &mut P<'a>, v: &'a Seen, room: Room<'a>) {
         let (Some(part), Some(place)) = (&v.part, &v.at) else {
             return empty(p, if v.status.on {
-                "This part turns and moves on its own: it has no map."
+                "No map for this moving section."
             } else {
-                "The map of the whole part shows as you play a stage."
+                "Enter a stage to see the current section."
             });
         };
         let of = |key: &str| key.split('#').next() == Some(&art::key(part));
@@ -106,7 +133,7 @@ impl Pages {
                 let map = Map { follow: Follow::After(HOLD), fold, seam: SEAM, ..Map::new(&made.key, &made.land, Some(here), open) };
                 self.view.draw(pen, room.now, &map, |pen, at| {
                     if self.secrets {
-                        signs(pen, at, &v.marks, LETTER * room.unit, room.ratio);
+                        signs(pen, at, &v.marks, room);
                     }
                     hunter(pen, at, place, room.ratio);
                 });

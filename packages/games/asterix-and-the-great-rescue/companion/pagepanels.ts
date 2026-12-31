@@ -56,7 +56,7 @@ const map: PagePanel<MapView> = {
       root.replaceChildren(box);
     }
     if (!at || !art) {
-      box.replaceChildren(el("div", "wait", "The map shows here in a stage. A room of one screen has none."));
+      box.replaceChildren(el("div", "wait", "Stage maps skip single-screen rooms."));
       return;
     }
     const s: Shown = states.get(root) ?? { key: "", loading: "", picture: null, map: null, width: 0 };

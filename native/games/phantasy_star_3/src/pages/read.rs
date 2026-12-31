@@ -22,6 +22,7 @@ use explored::{leader, Ground, CORNER};
 use level::Levels;
 use mdpages::artmap::Picture;
 use mdpages::say;
+use mdpages::ui::Look;
 use shared::pages::PictureShown;
 use shared::starpages::marks::{Chest, Screen, Stands};
 use shared::starpages::{Area, Art, Enemy, Member, Scene};
@@ -76,6 +77,8 @@ pub struct Reader {
     pub picture: PictureShown,
     pub ground: Ground,
     pub levels: Levels,
+    /// The look the pages wear, none for the plain one.
+    pub worn: Option<Look>,
     /// Looked for once.
     cart: Option<Option<Cart>>,
     /// The world the party was last seen in: a menu, a counter and a battle belong to none.
@@ -114,11 +117,24 @@ impl Reader {
         self.ground.reset();
         self.levels.reset();
         self.world = None;
+        self.spot = None;
+        self.chests.clear();
+    }
+
+    /// Whether the copy's code is one the pages know, and whether the enemies' tables and the chests' list were found in
+    /// it. All true until the cartridge has been looked at.
+    pub fn tables(&self) -> [bool; 3] {
+        let found = |cart: &Option<Cart>| cart.as_ref().map_or([false; 3], |c| [true, c.foes.is_some(), c.chests.is_some()]);
+        self.cart.as_ref().map_or([true; 3], found)
     }
 
     /// `picture`: the last map made in the game's own tiles. `simple`, `hidden`: the player's choices on the map.
     pub fn look(&mut self, rom: &[u8], ram: &[u8], frame: u64, picture: Option<&Picture>, [simple, hidden]: [bool; 2], asked: Asked) -> Views {
-        let cart = self.cart.get_or_insert_with(|| Cart::find(rom)).as_ref();
+        let cart = self.cart.get_or_insert_with(|| Cart::find(rom));
+        if let Some(cart) = cart.as_mut().filter(|cart| cart.look != self.worn) {
+            cart.look.clone_from(&self.worn);
+        }
+        let cart = cart.as_ref();
         let japanese = crate::japanese::is_japanese(rom);
         let battle = in_battle(ram);
         let walking = (LAYOUT.on_map)(ram) && no_window(ram) && !battle;
@@ -146,9 +162,9 @@ impl Reader {
             places: Vec::new(),
         });
         Views {
-            party: party::party(ram, japanese),
+            party: party::party(ram, japanese, self.worn.as_ref()),
             scene: if battle { Scene::Battle } else if walking { Scene::Walking } else { Scene::Other },
-            enemies: battle.then(|| party::enemies(rom, ram, japanese)),
+            enemies: battle.then(|| party::enemies(rom, ram, japanese, self.worn.as_ref())),
             fight: cart.filter(|_| battle).and_then(|cart| battle::fight(rom, ram, cart)),
             family: cart.and_then(|cart| story::family(rom, ram, cart)),
             worlds: cart.and_then(|cart| story::worlds(rom, ram, cart, self.world.unwrap_or(-1))),

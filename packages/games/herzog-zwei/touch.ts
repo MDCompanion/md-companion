@@ -228,7 +228,7 @@ export class Pilot {
       case "release":
         return this.done(this.errand === "lift" ? "Lifted." : "Put down.");
       case "check":
-        if (this.errand === "drop") return this.done("The game will not put it down there: try open ground.");
+        if (this.errand === "drop") return this.done("Can't drop the unit here. Try open ground.");
         return this.done(me.form === ROBOT ? "Nothing of yours to lift there: the jet landed." : "Nothing of yours to lift there.");
     }
   }
@@ -336,7 +336,7 @@ export class Buyer {
       this.gap = 6;
       if (++this.presses > 40) {
         this.busy = false;
-        this.note = "The order menu did not answer.";
+        this.note = "Order menu didn't respond.";
         return 0;
       }
       return b;
@@ -345,7 +345,7 @@ export class Buyer {
       case "open":
         if (word(ram, M + FORM) === CARRYING) {
           this.busy = false;
-          this.note = "Put down the unit you carry first: the menu then re-orders it instead.";
+          this.note = "Put down your unit first or you'll change its orders.";
           return 0;
         }
         if (open && settled) {
@@ -393,13 +393,9 @@ export class Buyer {
         // Bought when the HQ starts building; refused when it is busy or the money is short.
         const state = ram[M + PROD_STATE];
         if (state === 1 && word(ram, M + MONEY) < this.money) return this.finish(`Bought: ${this.label}.`, ram);
-        if (state === 0xff) return this.finish(`Not enough money for ${this.label}. Nothing is on order: buy again once you have it.`, ram);
+        if (state === 0xff) return this.finish(`Not enough money for ${this.label}. No order placed. Try again later.`, ram);
         return this.finish(
-          state === 2
-            ? "Your HQ has a unit ready: collect it first."
-            : state === 1
-              ? "Your HQ is still building."
-              : `Not bought: ${this.label}.`,
+          state === 2 ? "Collect the unit at HQ first." : state === 1 ? "Your HQ is still building." : `Not bought: ${this.label}.`,
           ram,
         );
       }

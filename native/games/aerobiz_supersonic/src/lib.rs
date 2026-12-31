@@ -2,6 +2,7 @@
 //! Aerobiz Supersonic (Koei, 1994). Addresses are those of the US release. No widescreen: every screen is 256 pixels
 //! wide on planes one screen wide, so there is nothing beside the picture.
 
+pub mod added;
 pub mod game;
 pub mod pages;
 pub mod panels;
@@ -27,7 +28,7 @@ static PAGES: Pages = Pages {
     rows: &[THEME],
     squares: Squares { left: false, top: false },
     open: |with| {
-        let game = pages::Pages::new(with.screen.ratio);
+        let game = pages::Pages::new(with.screen.ratio).with_rom(with.rom);
         with.show(game)
     },
     earlier: None,

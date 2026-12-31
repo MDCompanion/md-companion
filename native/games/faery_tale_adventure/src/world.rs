@@ -14,7 +14,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-const SQUARE: i32 = 256;
+pub(crate) const SQUARE: i32 = 256;
 const ACROSS: i32 = 128;
 const OUTSIDE_ROWS: i32 = 128;
 const ROWS: i32 = 160;
@@ -44,7 +44,7 @@ const LETTERS: usize = 0x12ac2;
 const ICON_TABLE: i32 = 0x1a998;
 const ICON_TILES: usize = 0x13dc8;
 const ICON_TILE_COUNT: usize = 274;
-const ICON_PALETTE: i32 = 0x13be8;
+pub(crate) const ICON_PALETTE: i32 = 0x13be8;
 /// The square the game shows where the hidden city is until it can be entered.
 const SAND: u8 = 0xfe;
 /// The regions under a roof: houses and caves.
@@ -147,6 +147,17 @@ pub struct Place {
     pub ring: bool,
     /// The middle of its squares in pixels of the world, or none for a wide stretch of land.
     pub middle: Option<[i32; 2]>,
+}
+
+/// The rows of a letter of the game's own font in the cartridge, eight of them with a bit for each pixel. There is no
+/// capital O: the nought stands for it.
+pub(crate) fn letter(rom: &[u8], code: u8) -> [u8; 8] {
+    let index = match code {
+        b'O' => b'0' - 32,
+        80.. => code - 33,
+        _ => code.saturating_sub(32),
+    };
+    std::array::from_fn(|row| rom.get(LETTERS + usize::from(index) + row * 90).copied().unwrap_or(0))
 }
 
 pub struct World {
@@ -320,15 +331,9 @@ impl World {
         Some(place)
     }
 
-    /// The rows of a letter of the game's own font, eight of them with a bit for each pixel. There is no capital O: the
-    /// nought stands for it.
+    /// The rows of a letter of the game's own font.
     pub fn letter(&self, code: u8) -> [u8; 8] {
-        let index = match code {
-            b'O' => b'0' - 32,
-            80.. => code - 33,
-            _ => code.saturating_sub(32),
-        };
-        std::array::from_fn(|row| self.rom.get(LETTERS + usize::from(index) + row * 90).copied().unwrap_or(0))
+        letter(&self.rom, code)
     }
 
     /// One of the pictures of the game's menu by its number there.

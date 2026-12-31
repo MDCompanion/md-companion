@@ -68,6 +68,10 @@ impl<D: Device> Speaker<D> {
             }
             return;
         }
+        if self.silent > 0 {
+            // The device ran low because there was nothing to play, not because a frame was late.
+            self.reserve.resumed();
+        }
         self.silent = 0;
         self.state = match core::mem::replace(&mut self.state, State::Closed) {
             State::Closed if self.failed.is_some_and(|at| at.elapsed() < Duration::from_secs(1)) => State::Closed,

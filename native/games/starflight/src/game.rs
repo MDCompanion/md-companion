@@ -7,11 +7,18 @@ pub static GAME: Game = Game {
     six_button: false,
     speed_steps: false,
     tall_table: false,
-    button_names: Table(&[]),
+    button_names: Table(&[
+        ("A", "Choose, or thrust to land"),
+        ("C", "Go back, or open crew menu"),
+        ("Start", "Open save menu, or choose"),
+    ]),
     touch_names: Table(&[]),
     right_stick: Table(&[]),
     title_buttons: &["Start", "A"],
-    buttons_help: Some("In the game <b>A</b> chooses and <b>C</b> goes back; on the title screen <b>Start</b> works as <b>A</b>. In flight <b>Start</b> opens the menu with the game's two save slots."),
+    buttons_help: Some(
+        "In revision 01 of the game, <b>B</b> switches guns in space combat and digs for ore on a planet. \
+         In flight <b>Start</b> opens the menu with the game's two save slots.",
+    ),
     pad: Table(&[]),
     keys: Table(&[]),
     settings: Table(&[("view", "fill"), ("zoom", "4")]),

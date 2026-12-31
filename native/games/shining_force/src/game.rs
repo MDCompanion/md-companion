@@ -7,7 +7,11 @@ pub static GAME: Game = Game {
     six_button: false,
     speed_steps: false,
     tall_table: false,
-    button_names: Table(&[]),
+    button_names: Table(&[
+        ("A", "Choose or open the commands"),
+        ("B", "Go back"),
+        ("C", "Open the commands, or talk"),
+    ]),
     touch_names: Table(&[]),
     right_stick: Table(&[]),
     title_buttons: &[],
@@ -175,4 +179,96 @@ pub static TWEAKS: &[Tweak] = &[
             },
         ],
     },
+    Tweak {
+        id: "battle-scenes",
+        label: "Battle scenes",
+        normal: "Original",
+        hint: "Fast: attack scenes wait less on messages and pauses; your message speed still counts. While a spell is on screen the pace is the original's.",
+        six_button: false,
+        pad: Table(&[]),
+        keys: Table(&[]),
+        choices: &[
+            Choice {
+                value: "on",
+                label: "Fast",
+                suggest: None,
+                patch: Patch {
+                    id: "fast-battle-scenes",
+                    edits: &[
+                        // The scene's script pauses, then its three message waits and the last one.
+                        Edit {
+                            at: 0x1249d4,
+                            expect: &[0x30, 0x1e, 0x4e, 0xf9, 0x00, 0x00, 0x02, 0x44],
+                            put: &[0x4e, 0xf9, 0x00, 0x13, 0xf0, 0x20, 0x4e, 0x71],
+                        },
+                        Edit {
+                            at: 0x124e92,
+                            expect: &[0x72, 0x08, 0x92, 0x40, 0x42, 0x40, 0x03, 0xc0],
+                            put: &[0x4e, 0xb9, 0x00, 0x13, 0xf0, 0x40, 0x4e, 0x71],
+                        },
+                        Edit {
+                            at: 0x124eb0,
+                            expect: &[0x72, 0x08, 0x92, 0x40, 0x42, 0x40, 0x03, 0xc0],
+                            put: &[0x4e, 0xb9, 0x00, 0x13, 0xf0, 0x40, 0x4e, 0x71],
+                        },
+                        Edit {
+                            at: 0x125346,
+                            expect: &[0x72, 0x08, 0x92, 0x40, 0x42, 0x40, 0x03, 0xc0],
+                            put: &[0x4e, 0xb9, 0x00, 0x13, 0xf0, 0x40, 0x4e, 0x71],
+                        },
+                        Edit {
+                            at: 0x124722,
+                            expect: &[0x72, 0x07, 0x92, 0x40, 0x42, 0x40, 0x03, 0xc0],
+                            put: &[0x4e, 0xb9, 0x00, 0x13, 0xf0, 0x60, 0x4e, 0x71],
+                        },
+                        // Each routine shortens its wait only while no spell is being drawn ($B5BC = 0): a spell draws
+                        // random numbers every frame, so its length has to stay. A message keeps at least 32 frames.
+                        Edit {
+                            at: 0x13f020,
+                            expect: &[0xff; 14],
+                            put: &[0x30, 0x1e, 0x4a, 0x38, 0xb5, 0xbc, 0x66, 0x02, 0xe2, 0x48, 0x4e, 0xf8, 0x02, 0x44],
+                        },
+                        Edit {
+                            at: 0x13f040,
+                            expect: &[0xff; 24],
+                            put: &[
+                                0x72, 0x08, 0x92, 0x40, 0x42, 0x40, 0x03, 0xc0, 0x4a, 0x38, 0xb5, 0xbc, 0x66, 0x08,
+                                0x0c, 0x40, 0x00, 0x20, 0x63, 0x02, 0xe2, 0x48, 0x4e, 0x75,
+                            ],
+                        },
+                        Edit {
+                            at: 0x13f060,
+                            expect: &[0xff; 18],
+                            put: &[
+                                0x72, 0x07, 0x92, 0x40, 0x42, 0x40, 0x03, 0xc0, 0x4a, 0x38, 0xb5, 0xbc, 0x66, 0x02,
+                                0xe2, 0x48, 0x4e, 0x75,
+                            ],
+                        },
+                    ],
+                },
+                moves: false,
+            },
+        ],
+    },
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn faster_battle_scenes_need_the_cartridges_own_waits() {
+        let tweak = TWEAKS.iter().find(|tweak| tweak.id == "battle-scenes").unwrap();
+        let edits = tweak.choices[0].patch.edits;
+        let mut rom = vec![0xff; 0x180000];
+        for change in edits {
+            let Edit { at, expect, put } = change else { panic!("not a plain edit") };
+            assert_eq!(expect.len(), put.len(), "at {at:#x}");
+            let at = *at as usize;
+            rom[at..at + expect.len()].copy_from_slice(expect);
+        }
+        assert!(shared::fitting(tweak, "on", &rom).is_some());
+        rom[edits[0].at() as usize] ^= 1;
+        assert!(shared::fitting(tweak, "on", &rom).is_none(), "other bytes");
+    }
+}

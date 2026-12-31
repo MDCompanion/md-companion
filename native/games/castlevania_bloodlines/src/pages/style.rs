@@ -13,7 +13,7 @@ pub const STYLE: &str = "
 .cv .foe .meter { height: .9em; }
 .cv .hits { display: flex; flex-wrap: wrap; gap: 0 1.2em; }
 .cv-map { display: flex; flex-direction: column; height: 100%; }
-.cv-line { flex: none; display: flex; justify-content: space-between; gap: calc(var(--mm) * 2); height: calc(var(--mm) * 7); font-size: calc(var(--mm) * 5); white-space: nowrap; }
+.cv-line { flex: none; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 calc(var(--mm) * 2); min-height: calc(var(--mm) * 7);font-size: calc(var(--mm) * 5); white-space: nowrap; }
 .cv-room { flex: 1; min-height: 0; font-family: plain; font-weight: bold; }
 .cv-words { flex: none; font-size: calc(var(--mm) * 5); line-height: 1.15; }
 .cv-taps { display: flex; gap: calc(var(--mm) * 2); padding-top: calc(var(--mm) * 1.2); }
@@ -33,9 +33,9 @@ pub const LOOK: &str = "
 .look .cv h3 { color: var(--gs-metal); }
 .look .cv .meter i { border-color: var(--gs-light); }
 .look .cv .meter i.on { background: var(--gs-life); border-color: var(--gs-life); }
-.look .cv-room { font-weight: bold; }
+.look .cv-room, .look .cv-key b { font-family: game; font-size: var(--gs-body); }
 .look .cv-tap { color: var(--gs-text); background: var(--gs-back); border: 2px solid var(--gs-metal); border-radius: 0; }
 .look .cv-tap.on { color: #5dff8a; border-color: #5dff8a; }
-.look .cv-key b { font-weight: bold; }
+.look .cv-key b.tile { box-sizing: border-box; padding: 0 .15em 0 .25em; }
 .themed .pp-list button, .themed .pp-list button.on { font-size: var(--gs-body); }
 ";

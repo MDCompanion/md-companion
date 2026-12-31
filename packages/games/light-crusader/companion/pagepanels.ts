@@ -252,7 +252,7 @@ const jumpPanel: PagePanel<LcViews> = {
       const grid = el("div", "grid2 jumps");
       grid.append(el("div", "landhead"), statTile("s-land", "Landing"), statTile("s-lfloor", "Jump reach"));
       box.append(
-        el("div", "off note", "Not in play: the jump helper starts once David enters the castle."),
+        el("div", "off note", "Jump help starts when David enters the castle."),
         grid,
         el("button", "scale", "Show whole room"),
         el("canvas"),
@@ -318,7 +318,7 @@ const statusPanel: PagePanel<LcViews> = {
         elems.append(tile);
       }
       box.append(
-        el("div", "off note", "Not in play: the status card fills once David enters the castle."),
+        el("div", "off note", "Status appears when David enters the castle."),
         el("div", "place"),
         el("b", "goal"),
         bars,
@@ -383,7 +383,7 @@ function drawnPage(o: {
       const pen = penFor(box, box.querySelector("canvas")!, size);
       if (!pen) return;
       if (!shown) {
-        pen.para("Start a game to see this.");
+        pen.para("Start a game.");
         return;
       }
       if ([0, 1, 2].some((less) => o.paint(pen, views, guide, less))) return;

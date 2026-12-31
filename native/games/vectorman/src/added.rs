@@ -1,0 +1,143 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! What the pages do by themselves.
+
+use shared::added::{Added, Needs, Reviewed};
+
+pub static ADDED: Reviewed = Reviewed {
+    all: true,
+    list: &[
+        Added {
+            key: "panel-status",
+            label: "Status",
+            what: "Energy, time, score, lives, next life, photons, TV sets, multiplier, your weapon and its shots, all in large figures.",
+            when: "During a day",
+            needs: Needs::Panel("status"),
+        },
+        Added {
+            key: "panel-map",
+            label: "Map",
+            what: "The day you are in as a map in the game's own art, with a ring round you. You can look round it and come closer.",
+            when: "During a day",
+            needs: Needs::Panel("map"),
+        },
+        Added {
+            key: "panel-weapons",
+            label: "Weapons",
+            what: "All six weapons side by side: hits, rate of fire, reach and how much each comes with, with the one in hand marked.",
+            when: "During a day",
+            needs: Needs::Panel("weapons"),
+        },
+        Added {
+            key: "panel-guardian",
+            label: "Guardian",
+            what: "The guardian's hits left as a large number and a bar. Until you meet one, it says whether a guardian ends the day.",
+            when: "During a day",
+            needs: Needs::Panel("guardian"),
+        },
+        Added {
+            key: "panel-points",
+            label: "Points",
+            what: "The points and photons you still need for the next life, and what the day would bring if it ended now.",
+            when: "During a day",
+            needs: Needs::Panel("points"),
+        },
+        Added {
+            key: "sets",
+            label: "TV sets",
+            what: "Ask the map to mark every TV set you have not opened, coloured by what it holds and named when close in.",
+            when: "Map, Weapons",
+            needs: Needs::Pages,
+        },
+        Added {
+            key: "ways",
+            label: "Ways",
+            what: "Ask the map to frame the way out, walls you can walk through and the places a morph opens. Not every day has one to show.",
+            when: "Map",
+            needs: Needs::Pages,
+        },
+        Added {
+            key: "photons",
+            label: "Photons",
+            what: "Ask the map to mark every photon still to take.",
+            when: "Map",
+            needs: Needs::Pages,
+        },
+        Added {
+            key: "whole",
+            label: "Whole map",
+            what: "Switch between the map round you and the whole day at once, with long days folded into rows.",
+            when: "Map",
+            needs: Needs::Pages,
+        },
+        Added {
+            key: "morphs",
+            label: "Morphs",
+            what: "Turn Weapons to the seven morphs: what each opens, how long it lasts and how to use it.",
+            when: "Weapons",
+            needs: Needs::Pages,
+        },
+        Added {
+            key: "beat",
+            label: "How to beat it",
+            what: "Ask how to beat the guardian and whether shots do harm right now. Before you meet it, ask who it is and how many hits it takes.",
+            when: "Guardian",
+            needs: Needs::Pages,
+        },
+        Added {
+            key: "more",
+            label: "What brings more",
+            what: "Show beside each part of the day's points what would bring more, such as taking all photons or firing no shot.",
+            when: "Points",
+            needs: Needs::Pages,
+        },
+        Added {
+            key: "forward",
+            label: "Panels come forward",
+            what: "The Guardian panel can come forward when a guardian is there, and the map again after it.",
+            when: "Guardian fights",
+            needs: Needs::Pages,
+        },
+        Added {
+            key: "shots-needed",
+            label: "Shots still needed",
+            what: "The Guardian panel works out what your weapon in hand still needs: hits, seconds on it, or what the Orb would leave.",
+            when: "Guardian fights",
+            needs: Needs::Pages,
+        },
+        Added {
+            key: "near-set",
+            label: "TV set close by",
+            what: "With TV sets on, Weapons says what a set close by holds, and for a new weapon or morph what it changes or opens.",
+            when: "Near a TV set",
+            needs: Needs::Pages,
+        },
+        Added {
+            key: "as-morph",
+            label: "While you are a morph",
+            what: "Weapons shows the morphs, marks the one you are and counts the seconds it has left.",
+            when: "As a morph",
+            needs: Needs::Pages,
+        },
+        Added {
+            key: "warnings",
+            label: "Red warnings",
+            what: "Energy turns red when a quarter or less is left, time under 30 seconds, and a guardian's strength bar at its last quarter.",
+            when: "Status, Guardian",
+            needs: Needs::Pages,
+        },
+        Added {
+            key: "floors",
+            label: "Floor lines",
+            what: "On the Hydroponic Lab, the map lines the floors to guide you, dashed where a floor is one-way. Edges are approximate.",
+            when: "Day 9 map",
+            needs: Needs::Pages,
+        },
+        Added {
+            key: "map-return",
+            label: "Map follows you",
+            what: "Four seconds after you stop looking around, the map follows you again.",
+            when: "Map",
+            needs: Needs::Pages,
+        },
+    ],
+};

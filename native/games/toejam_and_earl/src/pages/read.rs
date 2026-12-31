@@ -473,7 +473,6 @@ pub struct Reader {
     closed: Option<u64>,
     /// The game calls for the presents page or the map.
     pub calls: Option<&'static str>,
-    covers: HashMap<i32, u32>,
     /// How far each Earthling was from each player at the last measure, and when that was taken.
     before: HashMap<(usize, i32), i32>,
     coming: HashSet<(usize, i32)>,
@@ -483,8 +482,12 @@ pub struct Reader {
 impl Reader {
     /// Notes the ground, what lies on it and what is in the picture, for the level in `map` with the player in view.
     fn note(&mut self, ram: &[u8], level: i32, map: i32, camera: (i32, i32), high: i32) {
+        if !(0..=26).contains(&level) {
+            return;
+        }
+        let before = self.records.get(level).cloned();
         let k = self.records.level(level, seed(ram, level));
-        let mut changed = false;
+        let mut changed = before.as_ref().is_none_or(|old| old.seed != k.seed);
         for (i, word) in k.words.iter_mut().enumerate() {
             let now = ram.u16(map + i as i32 * 2) as u16;
             changed |= *word != now;
@@ -525,7 +528,7 @@ impl Reader {
             changed = true;
         }
         if changed {
-            self.records.changed(level);
+            self.records.changed(level, before);
         }
     }
 
@@ -657,13 +660,11 @@ impl Reader {
             return None;
         }
         // A game begun anew on the same level has fewer squares of its map visited than a moment ago.
-        for l in self.records.levels() {
-            if self.records.get(l).is_some_and(|k| k.seed == seed(ram, l)) {
-                let bits = cover_bits(ram, l);
-                if (bits == 0 && l != level) || bits < self.covers.get(&l).copied().unwrap_or(0) {
-                    self.records.forget_seen(l);
+        if !self.records.learn(|l| cover_bits(ram, l)) {
+            for l in self.records.levels() {
+                if self.records.get(l).is_some_and(|k| k.seed == seed(ram, l)) {
+                    self.records.cover(l, cover_bits(ram, l), l == level);
                 }
-                self.covers.insert(l, bits);
             }
         }
         let camera = (ram.u16(CAMERA_X), ram.u16(CAMERA_Y));

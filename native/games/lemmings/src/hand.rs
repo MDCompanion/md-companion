@@ -427,8 +427,21 @@ impl LemmingsHand {
     }
 }
 
+/// Whether a finger came down beside the console's own picture: the sides of widescreen are only to look at.
+fn beside(touch: &Touch) -> bool {
+    let down = match touch {
+        Touch::Tap(spot) | Touch::Drags { from: spot, .. } => Some(spot),
+        Touch::Lifted { way, .. } => way.first(),
+        _ => None,
+    };
+    down.is_some_and(|spot| !(0..256).contains(&spot.x) || !(0..224).contains(&spot.y))
+}
+
 impl Hand for LemmingsHand {
     fn touch(&mut self, now: &Moment, touch: Touch) -> bool {
+        if beside(&touch) {
+            return false;
+        }
         let ram = now.m.ram;
         match touch {
             Touch::Tap(spot) => self.tap(ram, spot, false),
@@ -520,5 +533,16 @@ mod tests {
         assert!(!can_take(&one, 0) && can_take(&one, 1) && can_take(&one, 3));
         assert!(!can_take(&Lemming { doing: 0x12, ..one }, 5));
         assert!(!can_take(&Lemming { doing: 0x0c, ..one }, 7));
+    }
+
+    #[test]
+    fn the_sides_of_widescreen_take_no_touch() {
+        let at = |x, y| Spot { x, y, display: false };
+        assert!([at(-1, 100), at(256, 190), at(100, -1), at(100, 224)].iter().all(|&spot| beside(&Touch::Tap(spot))));
+        assert!([at(0, 0), at(255, 223)].iter().all(|&spot| !beside(&Touch::Tap(spot))));
+        // Where a drag began counts, not where it went.
+        assert!(beside(&Touch::Drags { from: at(-1, 100), now: at(100, 100) }));
+        assert!(!beside(&Touch::Lifted { way: &[at(100, 100), at(-50, 100)], still: false }));
+        assert!(!beside(&Touch::Press { what: "job", numbers: [0, 0] }));
     }
 }

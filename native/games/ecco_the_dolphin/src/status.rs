@@ -2,6 +2,7 @@
 //! Ecco's air and health, and the level's name.
 
 use shared::ecco::chart::{part, Status};
+use shared::ecco::heard::Speech;
 use shared::Bytes;
 
 /// The level's number: 254 at the title, 255 in the first bay after it.
@@ -43,6 +44,25 @@ static NAMES: &[&str] = &[
     "Ice Zone",
     "The Last Fight",
 ];
+
+pub const SPEECH: Speech = Speech {
+    number: 0xb7c5,
+    speaker: 0xb7c6,
+    texts: 0x61bc,
+    messages: 51,
+    record: |address| {
+        let record = (address & 0xffff) as i32;
+        (address >> 16 & 0xff == 0xff && record <= 0xff80).then_some(record)
+    },
+};
+
+pub fn is_title(ram: &[u8]) -> bool {
+    level(ram) == 254
+}
+
+pub(crate) fn level(ram: &[u8]) -> i32 {
+    ram.u8(LEVEL)
+}
 
 pub fn status(_rom: &[u8], ram: &[u8]) -> Status {
     let level = ram.u8(LEVEL);

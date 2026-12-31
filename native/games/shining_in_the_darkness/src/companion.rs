@@ -77,7 +77,7 @@ impl View for Reader {
             guide,
             around: cart.filter(|_| fight.is_none()).and_then(|cart| around_view(ram, cart)),
             casters: cart.filter(|_| party.on).and_then(|cart| spells_view(ram, cart)),
-            story: party.on.then(|| story(ram, guide, || cart.map_or(Vec::new(), |cart| left_behind(ram, cart)))),
+            story: party.on.then(|| story(ram, guide, || cart.map(|cart| left_behind(ram, cart)))),
             orders: cart.filter(|_| party.on).and_then(|cart| orders_view(ram, cart, party.gold, guide.ores)),
             marks: cart.filter(|_| lettered && walking).map(|cart| marks_of(ram, cart, choices)),
             way: cart.filter(|_| choices.way && walking).map(|cart| goal_way(ram, cart, goal_places(ram), choices.walls)),

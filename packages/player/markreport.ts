@@ -81,7 +81,7 @@ export function markReport(parts: MarkParts) {
     setTimeout(() => URL.revokeObjectURL(url), 30000);
     log(`test report: given to the system as ${name} (${text.length} characters)`);
     // The PC program says how its save dialog ended (megadriveReportSaved); a browser says nothing.
-    say(folderBridge() ? "Choose where the report goes." : `Report saved as ${name}.`);
+    say(folderBridge() ? "Saving report…" : `Downloading ${name}.`);
   }
   // The Android app says how its save dialog ended: "ok", "cancel", "fail", "lost" or "unfinished" (MainActivity, PendingExport).
   (window as unknown as Record<string, unknown>).megadriveReportSaved = (result: string) => {
@@ -90,8 +90,8 @@ export function markReport(parts: MarkParts) {
       {
         ok: "Report saved.",
         cancel: "Report not saved.",
-        lost: "Could not save the report. Any older file it was replacing is lost.",
-        unfinished: "Could not finish the report. Delete the unfinished file.",
+        lost: "Save failed. Any file you replaced is lost. Save the report under a new name.",
+        unfinished: "The report is incomplete. Save it again under a new name.",
       }[result] ?? "Could not save the report.",
     );
   };

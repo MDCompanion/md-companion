@@ -93,7 +93,7 @@ const status: PagePanel<StriderView> = {
       root.replaceChildren(box);
     }
     if (drewAlready(box, v ? [v.stage, v.phase, figures(v), foeStamp(v, shown)] : null, size)) return;
-    box.replaceChildren(el("h3", "", v ? "Stage " + v.stage + "-" + v.phase : "Start a game to see this."));
+    box.replaceChildren(el("h3", "", v ? "Stage " + v.stage + "-" + v.phase : "Start a game."));
     if (!v) return;
     const bars = el("div", "bars");
     for (let i = 0; i < v.max; i++) bars.append(el("i", i < v.health ? (v.health === 1 ? "last" : "full") : ""));
@@ -149,7 +149,7 @@ const powers: PagePanel<StriderView> = {
     const all = v ? powerUps(v, Number(v.spare)) : [];
     if (drewAlready(box, v ? [nowLines(v), all, view.pictures] : null, size)) return;
     if (!v) {
-      box.replaceChildren(el("div", "", "Start a game to see what each pick-up gives."));
+      box.replaceChildren(el("div", "", "Start a game to see pick-up effects."));
       return;
     }
     const now = el("div", "st-now");
@@ -290,7 +290,7 @@ const map: PagePanel<StriderView> = {
     const v = view.status,
       key = view.art;
     if (!v || !key) {
-      root.replaceChildren(el("div", "st-empty", v ? "Drawing the stage…" : "Start a game to see this."));
+      root.replaceChildren(el("div", "st-empty", v ? "Drawing the stage…" : "Start a game."));
       return;
     }
     const s = maps.get(root) ?? mapState();

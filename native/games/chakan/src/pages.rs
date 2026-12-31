@@ -2,8 +2,8 @@
 //! The second screen of Chakan: what the flasks held make, under the game's own sign for each mix, and how far each
 //! world is.
 
-use crate::status::{clock, skulls, Reader, Status, FLASKS};
-use mdpages::ui::{when, Own, Page, PictureId};
+use crate::status::{clock, skulls, Reader, Status, FLASKS, MIXES};
+use mdpages::ui::{when, Look, Own, Page, PictureId};
 use mdpages::{Act, Console, Entry, Game, Kept, Room, Shelf, Style, Wanted};
 use shared::watched::Watched;
 
@@ -37,6 +37,9 @@ const STYLE: &str = "
 .ck .mix.cannot i { border-color: #6c746a; }
 .ck .mix.warn .effect { color: #ffb648; }
 .ck .mix.picked { background: #5b3a12; }
+.ck .cursor { background: #123f4b; }
+.ck .mix.cursor, .ck .mix.cursor b, .ck .missing { color: #d6f9ff; }
+.ck .missing { width: 100%; padding: 0.15em 0; font-size: calc(var(--mm) * 5); }
 .ck h3 { margin: 0; font-size: calc(var(--mm) * 6.2); color: #ffffff; padding: 0 0.2em; }
 .ck .worlds { flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: calc(var(--mm) * 2); }
 .ck .worlds.narrow { grid-template-columns: 1fr; }
@@ -50,13 +53,33 @@ const STYLE: &str = "
 .ck .sand.low span { background: #ea4438; }
 ";
 
+// Unboxed title lettering. Leave selected, missing, warning and depleted states distinct.
+const LOOK: &str = "
+.look .ck { color: var(--gs-text); background: var(--gs-back); line-height: 1.25; }
+.look .ck .top, .look .ck .missing, .look .ck .world, .look .ck .line.name { font-size: var(--gs-body); }
+.look .ck h3, .look .ck .line.name b { font-size: var(--gs-head); }
+.look .ck b, .look .ck h3 { color: var(--gs-text); }
+.look .ck .mix { flex-wrap: wrap; }
+.look .ck .mix .words.under { flex: none; width: 100%; }
+.look .ck .world { gap: 0.2em; }
+.look .ck .mix .times { width: 2.8em; }
+.look .ck .worlds { min-height: 0; overflow-y: auto; }
+.look .ck .line { flex-wrap: wrap; }
+.look .ck .world, .look .ck .sand, .look .ck i { border-radius: 0; }
+.look .ck .world { background: var(--gs-back); border-color: var(--gs-text); }
+.look .ck .world.here { border-color: #e08a2c; background: #2c1f0e; }
+.look .ck .world.done b, .look .ck .mix.cannot b { color: #8b958a; }
+.look .ck .mix.cursor b, .look .ck .missing { color: #d6f9ff; }
+";
+
 pub struct Pages {
     pub watched: Watched<Reader>,
+    look: Option<Look>,
 }
 
 impl Default for Pages {
     fn default() -> Pages {
-        Pages { watched: Watched::new(Reader::default()) }
+        Pages { watched: Watched::new(Reader::default()), look: None }
     }
 }
 
@@ -76,7 +99,7 @@ fn held(p: &mut P, words: &str, figure: &str) {
 }
 
 /// `signs`: each mix's picture with its size in screen pixels.
-fn potions(p: &mut P, game: &Status, signs: &[Option<(PictureId, f32, f32)>], narrow: bool) {
+fn potions(p: &mut P, game: &Status, signs: &[Option<(PictureId, f32, f32)>], narrow: bool, themed: bool) {
     p.el("div", &["top"], |p| {
         for (kind, count) in FLASKS.iter().zip(&game.flasks) {
             p.el("span", &["held"], |p| {
@@ -88,6 +111,20 @@ fn potions(p: &mut P, game: &Status, signs: &[Option<(PictureId, f32, f32)>], na
         if let Some(time) = game.time {
             held(p, "Time left", &clock(time));
         }
+        // The recipe itself may be below the visible part of the list.
+        if let Some(i) = game.missing_mix {
+            let name = game.mixes[i].name;
+            let [a, b] = MIXES[i].takes.map(|f| f as usize);
+            let note = if a == b {
+                format!("Cursor · {name} · Missing {} {}", 2 - game.flasks[a], FLASKS[a])
+            } else if game.flasks[a] == 0 && game.flasks[b] == 0 {
+                format!("Cursor · {name} · Missing 1 {} and 1 {}", FLASKS[a], FLASKS[b])
+            } else {
+                let colour = if game.flasks[a] == 0 { FLASKS[a] } else { FLASKS[b] };
+                format!("Cursor · {name} · Missing 1 {colour}")
+            };
+            p.say("div", &["cursor", "missing"], &note);
+        }
     });
     p.el("div", &["mixes"], |p| {
         for (i, mix) in game.mixes.iter().enumerate() {
@@ -95,6 +132,7 @@ fn potions(p: &mut P, game: &Status, signs: &[Option<(PictureId, f32, f32)>], na
                 when(mix.times == 0 || !mix.usable, "cannot"),
                 when(mix.warn, "warn"),
                 when(mix.picked, "picked"),
+                when(game.missing_mix == Some(i), "cursor"),
                 when(i % 4 == 0, "first"),
                 "mix",
             ];
@@ -105,8 +143,15 @@ fn potions(p: &mut P, game: &Status, signs: &[Option<(PictureId, f32, f32)>], na
                     }
                 });
                 p.el("span", &["pair"], |p| mix.takes.iter().for_each(|kind| flask(p, kind)));
-                if narrow {
-                    p.el("span", &["words"], |p| {
+                let times = if mix.times > 0 { format!("×{}", mix.times) } else { "–".to_string() };
+                // The game's letters are wide: the name stands over what the mix does, and in a narrow column both go
+                // under the signs and the count.
+                let under = themed && narrow;
+                if under {
+                    p.say("b", &["times"], &times);
+                }
+                if themed || narrow {
+                    p.el("span", &["words", when(under, "under")], |p| {
                         p.say("b", &[], mix.name);
                         p.say("span", &["effect"], &mix.effect);
                     });
@@ -114,8 +159,9 @@ fn potions(p: &mut P, game: &Status, signs: &[Option<(PictureId, f32, f32)>], na
                     p.say("b", &["name"], mix.name);
                     p.say("span", &["effect"], &mix.effect);
                 }
-                let times = if mix.times > 0 { format!("×{}", mix.times) } else { "–".to_string() };
-                p.say("b", &["times"], &times);
+                if !under {
+                    p.say("b", &["times"], &times);
+                }
             });
         }
     });
@@ -162,9 +208,16 @@ fn line(p: &mut P, words: &str, figure: &str) {
 impl Game for Pages {
     type Ask = ();
 
-    const STYLE: Style = Style { sheets: &[STYLE], letters: [5.0, 5.8], look: &[] };
+    const STYLE: Style = Style { sheets: &[STYLE], letters: [5.2, 5.2], look: &[LOOK] };
+
+    fn look(&self) -> Option<&Look> {
+        self.look.as_ref()
+    }
 
     fn after_frame(&mut self, c: &Console, _kept: &mut Kept) {
+        if self.look.is_none() {
+            self.look = crate::look::title(c.vdp);
+        }
         // The lowest bit of the video chip's status tells a console of 50 frames a second.
         self.watched.view.hz = if c.vdp.status & 1 != 0 { 50 } else { 60 };
         self.watched.after_frame(c);
@@ -172,6 +225,13 @@ impl Game for Pages {
 
     fn entries(&self) -> Vec<Entry> {
         vec![Entry::new("potions", "Potions"), Entry::new("worlds", "Worlds")]
+    }
+
+    fn added_now(&self, key: &str) -> mdpages::Now {
+        if key == "mix-signs" && self.watched.seen().and_then(|seen| seen.signs.as_ref()).is_none() {
+            return mdpages::Now::Absent;
+        }
+        mdpages::Now::Unknown
     }
 
     /// The potions in a stage and on the mixing screen, the worlds in the portal place.
@@ -208,7 +268,7 @@ impl Game for Pages {
             .map(|(name, sign)| room.picture(name).map(|id| (id, sign.width as f32 * each, sign.height as f32 * each)))
             .collect();
         p.el("div", &["ck"], |p| match seen.and_then(|seen| seen.game.as_ref()) {
-            Some(game) if potions_page => potions(p, game, &signs, narrow),
+            Some(game) if potions_page => potions(p, game, &signs, narrow, room.look.is_some()),
             Some(game) => worlds(p, game, narrow),
             None if potions_page => p.say("div", &[], "Start a game to see what your potions make."),
             None => p.say("div", &[], "Start a game to see how far each world is."),

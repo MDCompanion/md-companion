@@ -7,7 +7,7 @@ use crate::journey::{self, Journey, HIGH, MARK, WIDE};
 use crate::status::{Chests, Reader, Seen, CANNON, WEAPONS};
 use crate::style;
 use mdpages::ui::{when, Page};
-use mdpages::{Act, Console, Entry, Game, Kept, Room, Shelf, Style};
+use mdpages::{Act, Console, Entry, Game, Kept, Now, Room, Shelf, Style};
 use mdpages::ui::Look;
 use shared::watched::Watched;
 use shared::serde_json;
@@ -74,8 +74,11 @@ fn chest_words(chests: &Chests) -> (String, Vec<String>) {
 pub struct Pages {
     watched: Watched<Reader>,
     journey: Option<Journey>,
-    look: Option<Look>,
-    read: bool,
+    /// Some(None) when the cartridge has no matching font.
+    look: Option<Option<Look>>,
+    read_journey: bool,
+    /// The cartridge is one whose tables the pages know.
+    known: bool,
     chests: bool,
     last: bool,
 }
@@ -95,12 +98,19 @@ fn secret(p: &mut P, which: Secret, ask: &str, said: Option<(String, Vec<String>
 }
 
 impl Pages {
+    /// Read once on opening, or at the first frame for callers without a cartridge at construction.
+    pub(crate) fn prepare_look(&mut self, rom: &[u8]) {
+        self.known = code::of(rom).is_some();
+        self.look.get_or_insert_with(|| code::of(rom).and_then(|code| style::look(rom, code)));
+    }
+
     pub fn new(kept: &Kept) -> Pages {
         Pages {
             watched: Watched::new(Reader),
             journey: None,
             look: None,
-            read: false,
+            read_journey: false,
+            known: false,
             chests: kept.is_on(Secret::Chests.name(), false),
             last: kept.is_on(Secret::Last.name(), false),
         }
@@ -183,16 +193,27 @@ impl Game for Pages {
     const STYLE: Style = Style { sheets: &[style::STYLE], letters: [5.0, 6.2], look: &[style::LOOK] };
 
     fn after_frame(&mut self, c: &Console, _kept: &mut Kept) {
-        if !std::mem::replace(&mut self.read, true) {
-            if let Some(code) = code::of(c.rom) {
-                (self.journey, self.look) = (journey::read(c.rom, code), style::look(c.rom, code));
-            }
+        if !std::mem::replace(&mut self.read_journey, true) {
+            self.prepare_look(c.rom);
+            self.journey = code::of(c.rom).and_then(|code| journey::read(c.rom, code));
         }
         self.watched.after_frame(c);
     }
 
     fn look(&self) -> Option<&Look> {
-        self.look.as_ref()
+        self.look.as_ref()?.as_ref()
+    }
+
+    fn added_now(&self, key: &str) -> Now {
+        let chosen = |on: bool| Now::Chosen(if on { "On" } else { "Off" }.into());
+        match key {
+            // The same tests as the pages make before they draw.
+            "panel-map" if self.journey.is_none() => Now::Absent,
+            "panel-arms" | "chests" | "last" if !self.known => Now::Absent,
+            "chests" => chosen(self.chests),
+            "last" => chosen(self.last),
+            _ => Now::Unknown,
+        }
     }
 
     fn entries(&self) -> Vec<Entry> {

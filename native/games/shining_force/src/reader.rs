@@ -3,7 +3,7 @@
 //! memory while the picture stands still.
 
 use crate::ear::{menu, Menu};
-use crate::facts::{field_chests, promotions, shop, town_chests, Chest, Promotion, Shop};
+use crate::facts::{buying, field_chests, promotions, shop, town_chests, Chest, Promotion, Shop};
 use crate::field::{field, fighters, leader, Field};
 use crate::ground::{area_key, is_field, Follower, Ground, CHAPTER, FIELD_HEIGHT, FIELD_WIDTH, HEIGHT, NOBODY, SIDE, SQUARE, UNIT, UNITS, WIDTH};
 use crate::story::{self, Place};
@@ -68,12 +68,18 @@ impl Views {
         Some(Views {
             on: true,
             gold: ram.u32(GOLD) as i32,
-            goal: if field.is_none() { story::next_step(ram) } else { None },
+            goal: None,
             place,
             joined: joined(ram),
-            chests: if field.is_some() || is_field(ram) { field_chests(rom, ram) } else { town_chests(rom, ram) },
+            chests: if field.is_some() { field_chests(rom, ram) } else { Vec::new() },
             promotions: promotions(rom, ram, &members),
-            shop: matches!(menu, Menu::Shop | Menu::List).then(|| shop(rom, ram, menu == Menu::List)),
+            shop: matches!(menu, Menu::Shop | Menu::List | Menu::Buyer).then(|| {
+                let mut open = shop(rom, ram, menu == Menu::List);
+                if menu == Menu::Buyer {
+                    buying(ram, &mut open);
+                }
+                open
+            }),
             priest: menu == Menu::Priest,
             members,
             field,
@@ -159,10 +165,20 @@ pub struct Reader {
 }
 
 impl Reader {
+    fn leave_town(&mut self) {
+        (self.town, self.unseen, self.seen) = (None, None, 0);
+        self.town_still = 0;
+        if let Some(v) = self.views.as_mut().filter(|v| v.field.is_none()) {
+            v.goal = None;
+            v.chests.clear();
+        }
+    }
+
     /// Another moment was loaded.
     pub fn reset(&mut self) {
-        (self.town, self.unseen, self.ground) = (None, None, None);
-        (self.town_still, self.field_still, self.seen) = (0, 0, 0);
+        self.leave_town();
+        self.ground = None;
+        self.field_still = 0;
         self.figures.clear();
         self.drawn.clear();
     }
@@ -185,10 +201,15 @@ impl Reader {
         let mut changed = self.walk(c, shown.as_ref());
         changed |= self.fight(c, shown.is_some());
         if c.frame % EVERY == EVERY - 1 {
-            let views = self.tables.as_ref().and_then(|t| Views::read(c.rom, c.ram, t));
-            let leader = leader(c.ram);
-            changed |= views != self.views || leader != self.leader;
-            (self.views, self.leader) = (views, leader);
+            let mut views = self.tables.as_ref().and_then(|t| Views::read(c.rom, c.ram, t));
+            // A menu can cover the ground while other pages still change. Carry the last map's guide
+            // across the comparison without copying it or marking it changed on every refresh.
+            let guide = self.views.as_mut().filter(|v| v.field.is_none()).map(|v| (v.goal.take(), std::mem::take(&mut v.chests)));
+            changed |= views != self.views;
+            if let Some((v, held)) = views.as_mut().filter(|v| v.field.is_none()).zip(guide) {
+                (v.goal, v.chests) = held;
+            }
+            self.views = views;
         }
         changed
     }
@@ -200,8 +221,7 @@ impl Reader {
         let mut changed = false;
         if area != self.area {
             self.area = area;
-            (self.town, self.unseen, self.seen) = (None, None, 0);
-            self.town_still = 0;
+            self.leave_town();
             changed = true;
         }
         let fighting = || (0..32).any(|n| (0x80..NOBODY).contains(&ram.u8(UNITS + n * UNIT)));
@@ -236,6 +256,16 @@ impl Reader {
             let cells = (0..g.rows).flat_map(|y| (0..g.columns).map(move |x| (x, y)));
             self.town = land(c.vdp, g.columns, cells.map(|(x, y)| g.tile(c.rom, ram, x, y) as u16)).map(|land| Laid { key, land });
             changed = true;
+        }
+        // The position and directions may already belong to the next room while the old one fades.
+        let here = leader(ram);
+        changed |= here != self.leader;
+        self.leader = here;
+        if let Some(v) = self.views.as_mut().filter(|v| v.field.is_none()) {
+            let goal = story::next_step(ram);
+            let chests = if g.field { field_chests(c.rom, ram) } else { town_chests(c.rom, ram) };
+            changed |= goal != v.goal || chests != v.chests;
+            (v.goal, v.chests) = (goal, chests);
         }
         changed
     }

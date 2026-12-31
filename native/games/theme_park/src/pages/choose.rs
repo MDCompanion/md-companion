@@ -73,19 +73,19 @@ fn plain(words: impl Into<String>) -> Cell {
     (words.into(), "")
 }
 
-fn cells(p: &mut P, cells: &[Cell]) {
+fn cells(p: &mut P, cells: &[Cell], labels: &[&str]) {
     for (n, (words, tone)) in cells.iter().enumerate() {
-        p.say("span", &[when(n == 0, "first"), tone], words);
+        if let Some(label) = labels.get(n).filter(|_| n > 0) {
+            p.say("span", &[tone], &format!("{label} {words}"));
+        } else {
+            p.say("span", &[when(n == 0, "first"), tone], words);
+        }
     }
-}
-
-fn line(p: &mut P, columns: &str, chosen: bool, all: &[Cell]) {
-    p.el("div", &["line", columns, when(chosen, "on")], |p| cells(p, all));
 }
 
 fn heads(p: &mut P, columns: &str, names: &[&str]) {
     let all: Vec<Cell> = names.iter().map(|&n| plain(n)).collect();
-    p.el("div", &["line", "heads", columns], |p| cells(p, &all));
+    p.el("div", &["line", "heads", columns], |p| cells(p, &all, &[]));
 }
 
 fn say(p: &mut P, words: &str) {
@@ -121,7 +121,7 @@ fn best_price(g: &Guide, s: &ShopOffer) -> i32 {
     best
 }
 
-fn prices(p: &mut P, g: &Guide, s: &ShopOffer) {
+fn prices(p: &mut P, g: &Guide, s: &ShopOffer, narrow: bool) {
     let kind = s.pull.is_none();
     let easy = s.stock * 5 / 4;
     let mut rows = vec![("Now", s.price)];
@@ -137,7 +137,11 @@ fn prices(p: &mut P, g: &Guide, s: &ShopOffer) {
     let columns = if kind { "prices" } else { "games" };
     let mut names = vec!["Price", "", "Earns", if kind { "Would buy" } else { "Would play" }];
     names.extend(kind.then_some("Mood"));
-    heads(p, columns, &names);
+    if narrow {
+        names.swap(0, 1); // Label the amount, leaving the scenario name on its own line.
+    } else {
+        heads(p, columns, &names);
+    }
     for (name, price) in rows {
         let each = s.earns_at(price, g.people);
         let who = if g.visitors.is_empty() {
@@ -151,11 +155,11 @@ fn prices(p: &mut P, g: &Guide, s: &ShopOffer) {
             let words = if mood > 0 { format!("+{mood}") } else { mood.to_string() };
             all.push((words, when(mood < 0, "bad")));
         }
-        line(p, columns, false, &all);
+        p.el("div", &["line", columns], |p| cells(p, &all, if narrow { &names } else { &[] }));
     }
 }
 
-fn shop_words(p: &mut P, g: &Guide, s: &ShopOffer) {
+fn shop_words(p: &mut P, g: &Guide, s: &ShopOffer, narrow: bool) {
     let setting = g.menu.as_ref().is_some_and(|m| m.set);
     if !setting {
         left(p, g, s.cost);
@@ -194,7 +198,7 @@ fn shop_words(p: &mut P, g: &Guide, s: &ShopOffer) {
         let customers = (s.cost + i64::from(s.earns) - 1) / i64::from(s.earns);
         say(p, &format!("Paid back after {}. No monthly cost.", plural(customers, "customer")));
     }
-    prices(p, g, s);
+    prices(p, g, s, narrow);
     if let Some(extra) = &s.extra {
         if let Some((_, words)) = EXTRAS.iter().find(|e| e.0 == extra.name) {
             let amount = AMOUNTS.get(extra.amount as usize).unwrap_or(&"?");
@@ -216,10 +220,10 @@ fn staff_words(p: &mut P, g: &Guide, kind: usize) {
         2 => say(p, "Sweeps litter off the paths and cleans the toilets. Both cost visitors mood every time they pass."),
         _ => say(p, "Turns out thugs, who take a quarter of a visitor's money and whatever they carry. None come before January 1999."),
     }
-    say(p, &format!("Wages of all staff: {} a month, then {}.", thousands(total), thousands(total + i64::from(one.wage))));
+    say(p, &format!("Monthly wages are {} now, {} if you hire one more.", thousands(total), thousands(total + i64::from(one.wage))));
 }
 
-pub fn choose(p: &mut P, g: &Guide, choice: &Choice) {
+pub fn choose(p: &mut P, g: &Guide, choice: &Choice, narrow: bool) {
     let list = choice.list;
     let kinds: Vec<i32> = match list {
         List::Rides => g.ride_offers.iter().map(|o| o.kind).collect(),
@@ -227,24 +231,32 @@ pub fn choose(p: &mut P, g: &Guide, choice: &Choice) {
         _ => g.shop_offers.iter().filter(|s| s.pull.is_some() == (list == List::Stalls)).map(|s| s.kind).collect(),
     };
     let pick = choice.pick.filter(|k| kinds.contains(k)).or_else(|| kinds.first().copied());
-    p.el("div", &["tp", "column"], |p| {
+    p.el("div", &["tp", "column", when(narrow, "narrow")], |p| {
         p.el("div", &["tabs"], |p| {
             for (id, name) in LISTS {
                 p.button(&[when(id == list, "on")], Act::Do(Ask::List(id)), |p| p.text(name));
             }
         });
         let Some(pick) = pick else { return say(p, "Nothing of this kind to buy yet. Research brings more.") };
-        let row = |p: &mut P, columns: &str, kind: i32, all: &[Cell]| {
-            p.press("div", &["line", columns, when(kind == pick, "on")], Act::Do(Ask::Pick(kind)), |p| cells(p, all));
+        let (columns, names): (&str, &[&str]) = match list {
+            List::Rides => ("rides", &["Ride", "Cost", "Fun", "Holds", "Turns", "Ticket"]),
+            List::Staff => ("staff", &["Staff", "Hire", "A month", "Yours"]),
+            List::Shops => ("shops", &["Shop", "Cost", "Buys", "Price", "Earns"]),
+            List::Stalls => ("stalls", &["Stall", "Cost", "Wins", "Price", "Earns"]),
+        };
+        if !narrow {
+            heads(p, columns, names);
+        }
+        let row = |p: &mut P, kind: i32, all: &[Cell]| {
+            p.press("div", &["line", columns, when(kind == pick, "on")], Act::Do(Ask::Pick(kind)), |p| cells(p, all, if narrow { names } else { &[] }));
         };
         let dear = |cost: i64| (thousands(cost), when(cost > g.cash, "bad"));
         match list {
             List::Rides => {
-                heads(p, "rides", &["Ride", "Cost", "Fun", "Holds", "Turns", "Ticket"]);
                 p.el("div", &["list"], |p| {
                     for o in &g.ride_offers {
                         let [fun, holds, turns] = [o.fun, o.holds, o.turns].map(|n| plain(n.to_string()));
-                        row(p, "rides", o.kind, &[plain(o.name), dear(o.cost), fun, holds, turns, plain(thousands(o.fair))]);
+                        row(p, o.kind, &[plain(o.name), dear(o.cost), fun, holds, turns, plain(thousands(o.fair))]);
                     }
                 });
                 let Some(o) = g.ride_offers.iter().find(|r| r.kind == pick) else { return };
@@ -260,28 +272,24 @@ pub fn choose(p: &mut P, g: &Guide, choice: &Choice) {
                 });
             }
             List::Staff => {
-                heads(p, "staff", &["Staff", "Hire", "A month", "Yours"]);
                 p.el("div", &["list"], |p| {
                     for o in STAFF_ORDER.map(|k| &g.staff[k]) {
-                        row(p, "staff", o.kind, &[plain(o.name), dear(o.hire.into()), plain(thousands(o.wage)), plain(o.have.to_string())]);
+                        row(p, o.kind, &[plain(o.name), dear(o.hire.into()), plain(thousands(o.wage)), plain(o.have.to_string())]);
                     }
                 });
                 p.el("div", &["more"], |p| staff_words(p, g, pick as usize));
             }
             List::Shops | List::Stalls => {
                 let stalls = list == List::Stalls;
-                let columns = if stalls { "stalls" } else { "shops" };
-                let first = if stalls { "Stall" } else { "Shop" };
-                heads(p, columns, &[first, "Cost", if stalls { "Wins" } else { "Buys" }, "Price", "Earns"]);
                 p.el("div", &["list"], |p| {
                     for s in g.shop_offers.iter().filter(|s| s.pull.is_some() == stalls) {
                         let second = if stalls { format!("{}%", s.chance) } else { thousands(s.stock) };
                         let earns = (thousands(s.earns), if s.earns > 0 { "good" } else { "bad" });
-                        row(p, columns, s.kind, &[plain(s.name), dear(s.cost), plain(second), plain(thousands(s.price)), earns]);
+                        row(p, s.kind, &[plain(s.name), dear(s.cost), plain(second), plain(thousands(s.price)), earns]);
                     }
                 });
                 if let Some(s) = g.shop_offers.iter().find(|s| s.kind == pick) {
-                    p.el("div", &["more"], |p| shop_words(p, g, s));
+                    p.el("div", &["more"], |p| shop_words(p, g, s, narrow));
                 }
             }
         }

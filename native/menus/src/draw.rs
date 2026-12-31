@@ -87,6 +87,7 @@ pub enum Icon {
     Search,
     Lines,
     Cross,
+    Tick,
 }
 
 pub fn icon(pen: &mut Pen, icon: Icon) {
@@ -103,6 +104,10 @@ pub fn icon(pen: &mut Pen, icon: Icon) {
         Icon::Cross => {
             pen.line([at(0.2), at(0.2)], [at(0.8), at(0.8)], thick, colour);
             pen.line([at(0.8), at(0.2)], [at(0.2), at(0.8)], thick, colour);
+        }
+        Icon::Tick => {
+            pen.line([at(0.1), at(0.5)], [at(0.38), at(0.8)], thick, colour);
+            pen.line([at(0.38), at(0.8)], [at(0.9), at(0.2)], thick, colour);
         }
     }
 }

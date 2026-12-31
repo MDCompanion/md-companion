@@ -56,6 +56,14 @@ pub const LOOK: &str = "
 .look .shi em { color: #ff9a8c; }
 .look .shi .legend .hurt { color: #ff8678; }
 .look .shi .legend .view { color: #91a3b6; }
+.look .shi .row { border-color: var(--gs-text); }
+.look .shi .meter { background: var(--gs-back); border: 1px solid var(--gs-text); }
+.look .shi .meter i { background: var(--gs-text); }
+.look .shi .meter i.low { background: #ff8678; }
+.look .shi .words button { background: var(--gs-back); border-color: transparent; border-radius: 0; frame: var(--gs-button-fw); }
+.look .shi .words button.on { background: var(--gs-text); color: var(--gs-back); border-color: var(--gs-text); frame: none; }
+.look .shi .harm span.is, .look .shi .harm h3.is { background: var(--gs-text); color: var(--gs-back); }
+.look .shi .jitsu.is { background: var(--gs-back); border-color: var(--gs-text); }
 ";
 
 /// The plane entries of the pause box's frame, which the status strip is drawn with.
@@ -82,6 +90,33 @@ const FACTS: StyleFacts = StyleFacts {
         _ => None,
     })
 };
+
+/// The cartridge stores each row of the strip's lettering in one byte, leftmost pixel first.
+/// Expand just those rows for the same reader as in play. The frame comes with the live strip.
+pub fn from_rom(rom: &[u8]) -> Option<Look> {
+    const FONT: usize = 0x3a004;
+    const PALETTE: usize = 0x42122;
+    if !crate::level::same_code(rom) {
+        return None;
+    }
+    let rows = rom.get(FONT..FONT + (FACTS.last_code + 1) * 8)?;
+    let mut tiles = vec![0; rows.len() * 4];
+    // Leave tile zero transparent for the empty frame.
+    let ink = |row: u8, bit: u8| if row & bit != 0 { FACTS.text } else { FACTS.back };
+    for (&row, pixels) in rows.iter().zip(tiles.chunks_exact_mut(4)).skip(8) {
+        for (pair, byte) in pixels.iter_mut().enumerate() {
+            *byte = ink(row, 0x80 >> (pair * 2)) << 4 | ink(row, 0x40 >> (pair * 2));
+        }
+    }
+    let mut cram = [0; 64];
+    for i in [9, 11] {
+        let at = PALETTE + i * 2;
+        cram[i] = u16::from_be_bytes([rom[at], rom[at + 1]]);
+    }
+    let facts = StyleFacts { frame: Some([0; 9]), ..FACTS };
+    let look = read_from(&facts, &Source { vram: &tiles, cram: &cram, reg: &[0; 24] })?;
+    (contrast(look.text, look.back) >= 4.5).then_some(look)
+}
 
 /// The look as the status strip has it now.
 pub fn strip(c: &Console) -> Option<Look> {

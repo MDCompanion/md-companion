@@ -43,6 +43,9 @@ const BOMBED: i32 = 0x287a;
 const SKILL: i32 = 0x2884;
 const OUT: i32 = 0x288c;
 const FAN: i32 = 0x28a6;
+const SHOTS: i32 = 0x28bc;
+const ROPE_POINTS: i32 = 0x2a4e;
+const ROPE: i32 = 0x2b50;
 const SIX_BUTTONS: i32 = 0x29c2;
 const B_LATELY: i32 = 0x29c6;
 /// The lemmings under the cursor, up to five addresses.
@@ -82,6 +85,63 @@ pub struct Place {
     pub y: i32,
 }
 say::fields!(Place { x, y });
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Shot {
+    Spear(Place),
+    Stone,
+    Shell,
+    Arrow(Place),
+    Rope(Vec<Place>),
+}
+
+/// Both the movement and drawing loops must refer to this table relative to a5.
+pub fn shot_tables(rom: &[u8]) -> bool {
+    0x8000 + rom.s16(0xd302) == SHOTS && 0x8000 + rom.s16(0xafb2) == SHOTS
+}
+
+pub fn rope_tables(rom: &[u8]) -> bool {
+    0x8000 + rom.s16(0xaf9e) == ROPE_POINTS && 0x8000 + rom.s16(0xafa2) == ROPE
+}
+
+/// The roper can lose the line while the hook is still moving. Use the game's live
+/// points only while the line belongs to this slot, as in the drawing loop at $E2A0.
+fn rope(rom: &[u8], ram: &[u8], slot: i32) -> Vec<Place> {
+    if !rope_tables(rom) {
+        return Vec::new();
+    }
+    let last = ram.u16(ROPE + 0x146);
+    let owner = ram.u32(ROPE + 0x14a) & 0xff_ffff;
+    if ram.u16(ROPE + 0x144) != 1 || owner != 0xff_0000 + slot as u32 || !(1..64).contains(&last) {
+        return Vec::new();
+    }
+    (0..=last).map(|i| Place { x: ram.s16(ROPE_POINTS + i * 4), y: ram.s16(ROPE_POINTS + i * 4 + 2) }).collect()
+}
+
+/// The first two words are the current level position. For shafts, keep the
+/// direction of travel at +8/+10, which changes as the shot falls.
+fn shots(rom: &[u8], ram: &[u8]) -> Vec<(Place, Shot)> {
+    if !shot_tables(rom) {
+        return Vec::new();
+    }
+    let mut flying = Vec::new();
+    for i in 0..6 {
+        let a = SHOTS + i * 32;
+        let motion = || Place { x: ram.s16(a + 8), y: ram.s16(a + 10) };
+        // $D308 skips empty slots and weapons still in hand. Aimed shots
+        // start in state 2 or 3 and can fall in state 4 like the other shots.
+        let shot = match (ram.u16(a + 0x1e), ram.u16(a + 0x1a)) {
+            (0, 4) => Shot::Spear(motion()),
+            (1, 4) => Shot::Stone,
+            (2, 4) => Shot::Shell,
+            (3, 2..=4) => Shot::Arrow(motion()),
+            (4, 2..=4) => Shot::Rope(rope(rom, ram, a)),
+            _ => continue,
+        };
+        flying.push((Place { x: ram.s16(a), y: ram.s16(a + 2) }, shot));
+    }
+    flying
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Lemming {
@@ -132,7 +192,7 @@ pub fn six_buttons(ram: &[u8]) -> bool {
 pub fn b_lately(ram: &[u8]) -> bool {
     ram.u16(B_LATELY) != 0
 }
-/// The chosen place of the bar.
+/// The hand steps through the eight skill slots.
 pub fn chosen(ram: &[u8]) -> i32 {
     ram.u16(SKILL) & 7
 }
@@ -205,6 +265,7 @@ pub struct LevelView {
     pub saved: i32,
     pub minutes: i32,
     pub seconds: i32,
+    /// Raw bar position. Positions 8 to 11 are controls and have no skill to highlight.
     pub skill: i32,
     /// The eight places of the bar: the kind (0: empty) and how many are left.
     pub kinds: Vec<i32>,
@@ -217,6 +278,8 @@ pub struct LevelView {
     pub view: Place,
     /// Two numbers a lemming: x and y of its feet.
     pub lemmings: Vec<i32>,
+    /// Native map overlay, independent of the terrain.
+    pub shots: Vec<(Place, Shot)>,
     pub ins: Vec<Place>,
     pub outs: Vec<Place>,
 }
@@ -256,7 +319,7 @@ pub struct Seen {
 }
 say::fields!(Seen { level, ground });
 
-fn level_view(ram: &[u8]) -> Option<LevelView> {
+fn level_view(rom: &[u8], ram: &[u8]) -> Option<LevelView> {
     if !in_level(ram) {
         return None;
     }
@@ -266,7 +329,7 @@ fn level_view(ram: &[u8]) -> Option<LevelView> {
         saved: ram.u16(SAVED),
         minutes: ram.u16(MINUTES),
         seconds: ram.u16(SECONDS),
-        skill: chosen(ram),
+        skill: ram.u16(SKILL),
         kinds: (0..8).map(|i| kind_of(ram, i)).collect(),
         counts: (0..8).map(|i| count_of(ram, i)).collect(),
         paused: paused(ram),
@@ -275,6 +338,7 @@ fn level_view(ram: &[u8]) -> Option<LevelView> {
         aim: aiming(ram),
         view: view_at(ram),
         lemmings: lemmings(ram).flat_map(|l| [l.x, l.y]).collect(),
+        shots: shots(rom, ram),
         ins: (0..ram.u16(ENTRANCE_COUNT).min(4))
             .map(|i| Place { x: ram.s16(ENTRANCES + i * 8), y: ram.s16(ENTRANCES + i * 8 + 2) })
             .collect(),
@@ -335,7 +399,7 @@ impl View for Reader {
     type Seen = Seen;
 
     fn read(&mut self, rom: &[u8], ram: &[u8], _frame: u64) -> Seen {
-        let Some((level, now)) = level_view(ram).zip(ground(rom, ram)) else { return Seen::default() };
+        let Some((level, now)) = level_view(rom, ram).zip(ground(rom, ram)) else { return Seen::default() };
         if self.ground.as_deref() != Some(&now) {
             self.ground = Some(Rc::new(now));
         }

@@ -7,6 +7,7 @@
 //! There is no widescreen picture: the first-person window is a fixed set of pictures, with nothing beside it to
 //! show.
 
+pub mod added;
 pub mod codex;
 pub mod flags;
 pub mod foes;
@@ -50,7 +51,7 @@ static PAGES: Pages = Pages {
     rows: &[THEME],
     squares: Squares { left: false, top: false },
     open: |with| {
-        let game = pages::Pages::new(with.screen.ratio);
+        let game = pages::Pages::new(with.screen.ratio).with_rom(with.rom);
         with.show(game)
     },
     earlier: None,

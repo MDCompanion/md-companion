@@ -200,6 +200,8 @@ struct Now {
     fuel: i32,
     /// Our nose, degrees clockwise from up.
     heading: f64,
+    /// Revision 00, where what B does is not known.
+    first: bool,
 }
 
 /// How far off the nose a ship is, 0 to 180 degrees.
@@ -225,6 +227,16 @@ impl Weapon {
     /// Fuel to a hit: one that charges burns some at every gap until the shot is full.
     fn costs(&self) -> i32 {
         self.fuel * ((self.charge + self.reload - 1) / self.reload).max(1)
+    }
+}
+
+/// The better gun aboard, and how often B turns to it where that is known.
+fn better_line(first: bool, presses: usize, gun: &str) -> String {
+    match presses {
+        _ if first => format!("Better: the {gun}"),
+        1 => format!("Press B for the {gun}"),
+        2 => format!("Press B twice for the {gun}"),
+        n => format!("Press B {n} times for the {gun}"),
     }
 }
 
@@ -283,14 +295,9 @@ fn aim(guns: &[Weapon], now: &Now, ships: &[Enemy]) -> Option<Aim> {
     let next: Vec<usize> = (0..guns.len()).map(|k| (now.gun as usize + k) % guns.len()).filter(|&k| owned(k)).collect();
     let worth = next.iter().enumerate().filter(|(_, &k)| k as i32 != now.gun - 1 && here(&guns[k]) > 0.0 && wins(&guns[k]));
     let top = worth.min_by(|a, b| here(&guns[*b.1]).total_cmp(&here(&guns[*a.1])));
-    let better = top.filter(|(_, &k)| !stuck && (short || here(&guns[k]) > BETTER * here(x))).map(|(presses, &k)| {
-        let times = match presses + 1 {
-            1 => String::new(),
-            2 => " twice".into(),
-            n => format!(" {n} times"),
-        };
-        format!("Press B{times} for the {}", guns[k].name)
-    });
+    let better = top
+        .filter(|(_, &k)| !stuck && (short || here(&guns[k]) > BETTER * here(x)))
+        .map(|(presses, &k)| better_line(now.first, presses + 1, &guns[k].name));
     let shot = if charges { "full shot" } else { "shot" };
     Some(Aim {
         gun: x.name.clone(),
@@ -341,6 +348,19 @@ pub fn read_aim(ram: &[u8], a: &Addresses, guns: &[Weapon], ships: &[Enemy]) -> 
         race: ram.u16(a.at.alien_race),
         fuel: ram.u16(a.at.fuel_tenths),
         heading: ((ram.u16(a.at.heading) & 127) - 8) as f64 * 2.8125,
+        first: a.first,
     };
     aim(guns, &now, ships)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::better_line;
+
+    #[test]
+    fn revision_00_is_promised_no_button() {
+        assert_eq!(better_line(true, 2, "Lance"), "Better: the Lance");
+        assert_eq!(better_line(false, 1, "Lance"), "Press B for the Lance");
+        assert_eq!(better_line(false, 3, "Lance"), "Press B 3 times for the Lance");
+    }
 }

@@ -11,12 +11,16 @@ pub const SIDE: i32 = 32;
 /// Pixels along a square's side, and along the maze's.
 pub const SQUARE: i32 = 16;
 pub const PIXELS: i32 = SIDE * SQUARE;
-/// The camera's x and y in the maze, and the x the chip's scroll and the sprites are made from.
-const CAMERA_X: i32 = 0xe73c;
+/// Actual camera coordinates. The target at $E73C can be ahead while scrolling.
 pub const CAMERA_Y: i32 = 0xe742;
 pub const CAMERA_ACTUAL_X: i32 = 0xe740;
 /// The maze's number.
 const LEVEL: i32 = 0xe758;
+
+/// The camera routines at $3E6A and $3E8C limit each axis independently.
+pub(crate) fn wraps(ram: &[u8]) -> [bool; 2] {
+    [ram.u8(0xe7b6) != 0, ram.u8(0xe7b7) != 0]
+}
 /// Four longs that point to the records of the players in play.
 const PLAYERS: i32 = 0x0b50;
 /// Columns of the console's picture that the status panel covers, at the right.
@@ -110,7 +114,7 @@ pub fn read(ram: &[u8]) -> MazeView {
         squares: (0..SIDE * SIDE).map(|i| char::from(b'0' + kind(byte(ram, i % SIDE, i / SIDE)))).collect(),
         players: players.map(|at| Square { col: under(ram.u16(at + 2) + 7), row: under(ram.u16(at + 4) + 8) }).collect(),
         view: Some(Screen {
-            x: squares(CAMERA_X),
+            x: squares(CAMERA_ACTUAL_X),
             y: squares(CAMERA_Y),
             width: f64::from(320 - PANEL_WIDTH) / f64::from(SQUARE),
             height: 224.0 / f64::from(SQUARE),

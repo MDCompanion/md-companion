@@ -33,9 +33,9 @@ pub static CHANGES: &[Changes] = &[
     },
 ];
 
-/// What the Build page presses: an item of the open menu, by its place and its byte there.
+/// The Build page sends the factory key and three bytes: starting highlight, target place, item.
 pub const CHOOSE: &str = "choose";
-/// An item of a building whose menu is closed: the building's record number and the item's type, below 0 for the menu alone.
+/// The factory key and the item's type, below 0 for the menu alone.
 pub const OPEN: &str = "open";
 
 /// Buttons to press, or why it was given up.
@@ -76,8 +76,9 @@ impl DuneHand {
         if !play_layout(m) {
             // A building's menu fills the screen: a tap on one of its places chooses that item with the pad.
             if menu_open(m.ram) {
+                let Some(factory) = live_menu(now) else { return self.taken(Err("Not in this menu now.")) };
                 let place = menu_place_at(x, y).filter(|&p| m.ram.u8(MENU_ITEMS + p) != ITEM_EMPTY);
-                let done = place.map(|p| self.choose(m.ram, p, false)).ok_or("Tap one of the menu's pictures or words.");
+                let done = place.map(|p| self.choose(m.ram, factory, p, false)).ok_or("Tap one of the menu's pictures or words.");
                 return self.taken(done);
             }
             // The title, the houses and the mentat: a tap on an entry chooses it with the pad.
@@ -91,39 +92,52 @@ impl DuneHand {
                 // The radar box: the view moves there, nothing is selected.
                 Some((x, y)) => {
                     self.selector.cancel();
+                    self.builder.cancel();
                     self.jumper.ask(x, y);
                     Ok(())
                 }
                 None => Err("That is the side panel: use the buttons there."),
             },
-            None => self.selector.tap(now, x, y),
+            None => self.selector.tap(now, x, y).inspect(|_| self.builder.cancel()),
         };
         self.taken(done)
     }
 
-    fn choose(&mut self, ram: &[u8], place: i32, page: bool) {
+    fn choose(&mut self, ram: &[u8], factory: Factory, place: i32, page: bool) {
         let name = menu_item(ram, place, self.catalogue.as_ref()).map_or_else(|| "that".into(), |i| i.name);
         self.selector.cancel();
         self.builder.cancel();
-        self.builder.chooser.choose(place, ram.u8(MENU_ITEMS + place), name, page);
+        self.builder.chooser.choose(ram, factory, place, name, page);
     }
 
-    fn press(&mut self, ram: &[u8], what: &str, [a, b]: [i32; 2]) -> bool {
-        match (what, &self.catalogue) {
-            (CHOOSE, Some(_)) if menu_open(ram) && (0..MENU_PLACES).contains(&a) && ram.u8(MENU_ITEMS + a) == b => self.choose(ram, a, true),
-            (CHOOSE, Some(_)) => return self.taken(Err("Not in this menu now.")),
-            (OPEN, Some(catalogue)) if (0..BUILDING_COUNT).contains(&a) => self.builder.open(ram, a, b, catalogue),
+    fn press(&mut self, now: &Moment, what: &str, [key, item]: [i32; 2]) -> bool {
+        let ram = now.m.ram;
+        let Some(catalogue) = &self.catalogue else { return false };
+        let Some(factory) = Factory::from_key(key, ram) else { return self.taken(Err("That building has changed.")) };
+        match what {
+            CHOOSE => {
+                let (from, place, code) = (item >> 16, (item >> 8) & 0xff, item & 0xff);
+                if live_menu(now) != Some(factory) || !(0..MENU_PLACES).contains(&place) || ram.u8(MENU_ITEMS + place) != code {
+                    return self.taken(Err("Not in this menu now."));
+                }
+                if from != highlight(ram) {
+                    return self.taken(Err("Stopped: the selection changed."));
+                }
+                self.choose(ram, factory, place, true);
+            }
+            OPEN if play_layout(&now.m) || live_menu(now) == Some(factory) => self.builder.open(factory, item, catalogue),
+            OPEN => return self.taken(Err("That building's menu is unavailable.")),
             _ => return false,
         }
         true
     }
 
     fn step(&mut self, now: &Moment, held: u32, changes: &mut Vec<Change>) -> Step {
-        self.said.extend(self.builder.frame(now, &mut self.selector));
+        self.said.extend(self.builder.frame(now, &mut self.selector, held));
         if self.front.busy() {
             self.front.frame(&now.m, held)
         } else if self.builder.chooser.busy() {
-            let step = self.builder.chooser.frame(now.m.ram, held);
+            let step = self.builder.chooser.frame(now, held);
             self.said.extend(self.builder.chooser.chose.take());
             step
         } else if self.jumper.waiting() {
@@ -147,7 +161,7 @@ impl Hand for DuneHand {
                 let done = bounds.map(|b| self.jumper.ask(b.left * SQUARE_PIXELS + x, b.top * SQUARE_PIXELS + y));
                 self.taken(done)
             }
-            Touch::Press { what, numbers } => self.press(now.m.ram, what, numbers),
+            Touch::Press { what, numbers } => self.press(now, what, numbers),
             _ => false,
         }
     }

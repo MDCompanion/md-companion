@@ -96,7 +96,7 @@ function oreHtml(s: Scene): string {
     (unread ? `<p class="dim">Not listed: ${many(unread, "planet")} whose gravity you do not know. Analyse in orbit tells it.</p>` : "") +
     (deadly ? `<p class="dim">Not listed: ${many(deadly, "planet")} that would cost you the ship.</p>` : "");
   if (!list.length)
-    return `<div class="scroll">${out || `<b class="h">No planet scanned yet</b><p class="dim">In orbit, Scan and then Analyse: the planet's ore and what it sells for show here.</p>`}</div>`;
+    return `<div class="scroll">${out || `<b class="h">No planet scanned yet</b><p class="dim">In orbit, choose Scan then Analyse to see ore and sale prices.</p>`}</div>`;
   // Every element of each planet with its price, the dearest first; the planets by their dearest.
   return `<div class="label row"><span class="grow">Ore, MU each</span><span class="num">Away</span></div><div class="scroll gap tight" data-key="ore">${list
     .map(

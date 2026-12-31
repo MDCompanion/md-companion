@@ -205,7 +205,7 @@ impl Pilot {
             Flight::Release => return end(if self.errand == Errand::Lift { "Lifted." } else { "Put down." }),
             Flight::Check => {
                 return end(match (self.errand, me.form) {
-                    (Errand::Drop, _) => "The game will not put it down there: try open ground.",
+                    (Errand::Drop, _) => "Can't drop the unit here. Try open ground.",
                     (_, ROBOT) => "Nothing of yours to lift there: the jet landed.",
                     _ => "Nothing of yours to lift there.",
                 })
@@ -296,7 +296,7 @@ impl Buyer {
         self.gap = 6;
         self.presses += 1;
         if self.presses > 40 {
-            return end("The order menu did not answer.");
+            return end("Order menu didn't respond.");
         }
         Ok(button)
     }
@@ -325,7 +325,7 @@ impl Buyer {
         let row = ram.u8(M + ROW);
         let name = unit_name(self.kind);
         match self.phase {
-            Buying::Open if ram.u16(M + FORM) == CARRYING => end("Put down the unit you carry first: the menu then re-orders it instead."),
+            Buying::Open if ram.u16(M + FORM) == CARRYING => end("Put down your unit first or you'll change its orders."),
             Buying::Open if open && settled => self.go(Buying::UnitRow),
             Buying::Open if open => Ok(0),
             Buying::Open => self.press(C),
@@ -334,8 +334,8 @@ impl Buyer {
                 // Bought when the HQ starts building; refused when it is busy or the money is short.
                 let said = match ram.u8(M + PROD_STATE) {
                     1 if ram.u16(M + MONEY) < self.money => format!("Bought: {label}."),
-                    0xff => format!("Not enough money for {label}. Nothing is on order: buy again once you have it."),
-                    2 => "Your HQ has a unit ready: collect it first.".into(),
+                    0xff => format!("Not enough money for {label}. No order placed. Try again later."),
+                    2 => "Collect the unit at HQ first.".into(),
                     1 => "Your HQ is still building.".into(),
                     _ => format!("Not bought: {label}."),
                 };

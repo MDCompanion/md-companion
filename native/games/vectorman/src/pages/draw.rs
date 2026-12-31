@@ -4,11 +4,13 @@
 
 use super::Ask;
 use crate::facts::{ART, COLOURS};
-use mdpages::sheet::{fitting, lines, width, Rect, Sheet};
+use mdpages::sheet::{width, Rect, Sheet};
 use mdpages::ui::Pen;
 use mdpages::ui::SMALL_HIGH;
+use mdpages::Room;
 
-pub const WHITE: u32 = 0xffffff;
+/// One step off the white of the game's pictures, which keep it where the words take the look's colour.
+pub const WHITE: u32 = 0xfffffe;
 pub const CYAN: u32 = 0x8fe6ff;
 pub const GOLD: u32 = 0xffd84a;
 pub const GREEN: u32 = 0x6dff9a;
@@ -38,12 +40,15 @@ pub struct Draw<'s, 'p, 'a> {
     pub word: i32,
     pub head: i32,
     spots: usize,
+    /// The page wears the game's look.
+    game: bool,
 }
 
 impl<'s, 'p, 'a> Draw<'s, 'p, 'a> {
-    pub fn new(pen: &'s mut Pen<'p>, unit: f32, art: &'a [u8]) -> Self {
-        let (word, head) = sizes(unit);
-        Draw { s: Sheet::new(pen, 0), unit, art, word, head, spots: 0 }
+    pub fn new(pen: &'s mut Pen<'p>, room: Room, art: &'a [u8]) -> Self {
+        let (word, head) = sizes(room.unit);
+        let s = Sheet::inked(pen, [0, CELL, STEEL, WHITE], &[CYAN, GOLD, GREEN, RED], room.look);
+        Draw { s, unit: room.unit, art, word, head, spots: 0, game: room.look.is_some() }
     }
 
     /// So many millimetres in screen pixels.
@@ -56,15 +61,21 @@ impl<'s, 'p, 'a> Draw<'s, 'p, 'a> {
         SMALL_HIGH * self.word
     }
 
+    /// Whether `wide` is too narrow for a table in these letters.
+    pub fn slim(&self, wide: i32) -> bool {
+        let longest = "Never runs out";
+        wide * width(longest, 1) < 280 * self.s.width(longest, self.word)
+    }
+
     /// Words from `x`, smaller where they would be wider than `wide`; `side` 1 ends them at `x`, 0.5 centres them on it.
     pub fn words(&mut self, text: &str, x: i32, y: i32, rgb: u32, wide: i32, side: f32) {
-        let k = fitting(text, wide, self.word);
-        self.s.text(text, x - (width(text, k) as f32 * side).round() as i32, y, k, rgb);
+        let k = self.s.fitting(text, wide, self.word);
+        self.s.text(text, x - (self.s.width(text, k) as f32 * side).round() as i32, y, k, rgb);
     }
 
     /// Words over as many lines as they need; gives the foot of the last.
     pub fn lines(&mut self, text: &str, x: i32, mut y: i32, rgb: u32, wide: i32) -> i32 {
-        for line in lines(text, self.word, wide) {
+        for line in self.s.lines(text, self.word, wide) {
             self.words(&line, x, y, rgb, wide, 0.0);
             y += (SMALL_HIGH + 3) * self.word;
         }
@@ -123,7 +134,7 @@ impl<'s, 'p, 'a> Draw<'s, 'p, 'a> {
                 let long = match own {
                     Some((_, _, long)) => long,
                     None if letter == ' ' => 3,
-                    None => width(&letter.to_string(), 1),
+                    None => self.s.width(&letter.to_string(), 1),
                 };
                 (letter, own, long)
             })
@@ -152,7 +163,7 @@ impl<'s, 'p, 'a> Draw<'s, 'p, 'a> {
                 x += 9 * k;
             } else {
                 for &r in if letter == ':' { &[4, 10][..] } else { &[13] } {
-                    self.s.fill([x + k, y + r * k, 2 * k, 2 * k], WHITE);
+                    self.s.fill([x + k, y + r * k, 2 * k, 2 * k], 0xffffff);
                 }
                 x += 4 * k;
             }
@@ -180,7 +191,11 @@ impl<'s, 'p, 'a> Draw<'s, 'p, 'a> {
     }
 
     pub fn bar(&mut self, [x, y, w, h]: Rect, part: f32, rgb: u32) {
-        self.s.fill([x, y, w, h], 0x26324e);
+        if self.game {
+            self.s.frame([x, y, w, h], 2, STEEL);
+        } else {
+            self.s.fill([x, y, w, h], 0x26324e);
+        }
         self.s.fill([x, y, (w as f32 * part.clamp(0.0, 1.0)).round() as i32, h], rgb);
     }
 
@@ -190,7 +205,8 @@ impl<'s, 'p, 'a> Draw<'s, 'p, 'a> {
         let each = (w as f32 - gap * (all.len() - 1) as f32) / all.len() as f32;
         for (i, &(text, on)) in all.iter().enumerate() {
             let at = [x + (i as f32 * (each + gap)).round() as i32, y, each.round() as i32, h];
-            self.boxed(at, if on { GREEN } else { CYAN }, if on { 0x0e3a22 } else { 0x16294e });
+            let (off, back) = if self.game { (STEEL, CELL) } else { (CYAN, if on { 0x0e3a22 } else { 0x16294e }) };
+            self.boxed(at, if on { GREEN } else { off }, back);
             let y = at[1] + (at[3] - self.line()) / 2;
             self.words(text, at[0] + at[2] / 2, y, if on { GREEN } else { WHITE }, at[2] - self.mm(2.0), 0.5);
             self.s.spot(self.spots, at);

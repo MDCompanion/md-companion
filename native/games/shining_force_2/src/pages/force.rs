@@ -153,7 +153,7 @@ fn one(p: &mut P, s: &Sight, m: &Member) {
 pub fn force(p: &mut P, s: &Sight) {
     let all = line_up(s);
     if all.is_empty() {
-        return p.say("p", &[], "The force shows here once a game is under way.");
+        return p.say("p", &[], "Start a game to see the Force.");
     }
     if let Some(m) = s.pages.member.and_then(|n| all.iter().find(|m| m.index == n)) {
         one(p, s, m);

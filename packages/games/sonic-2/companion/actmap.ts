@@ -319,7 +319,7 @@ export const mapPanel: PagePanel<PanelView> = {
     if (!act || !m || !s.atlas || s.key !== view.art) {
       let box = root.querySelector<HTMLElement>(".s2-run");
       if (!box || box.classList.contains("s2-act")) root.replaceChildren((box = el("div", "s2-run")));
-      const text = !act ? (view.stage ? "The special stage has no map" : "Waiting for one player") : act.title;
+      const text = !act ? (view.stage ? "The special stage has no map" : "Play in one-player mode") : act.title;
       if (box.textContent !== text) box.replaceChildren(el("h3", "", text));
       s.mode = "";
       return;

@@ -113,17 +113,67 @@ impl Names {
     }
 }
 
-fn hero(pen: &mut Pen, [x, y]: Point, facing: &str, side: f32) {
-    let (sin, cos) = match facing {
-        "east" => (1.0, 0.0),
-        "south" => (0.0, -1.0),
-        "west" => (-1.0, 0.0),
-        _ => (0.0, 1.0),
+fn hero(pen: &mut Pen, at: Point, facing: &str, side: f32) {
+    let way = match facing {
+        "east" => [1.0, 0.0],
+        "south" => [0.0, 1.0],
+        "west" => [-1.0, 0.0],
+        _ => [0.0, -1.0],
     };
+    arrow(pen, at, way, side, [0xff, 0x5a, 0x4a, 255]);
+}
+
+/// `way` is one long, right and down.
+fn arrow(pen: &mut Pen, [x, y]: Point, way: Point, side: f32, colour: Colour) {
+    let [sin, cos] = [way[0], -way[1]];
     let turned = |[a, b]: Point, side: f32| [x + (a * cos - b * sin) * side, y + (a * sin + b * cos) * side];
     let shape = [[0.0, -0.6], [0.45, 0.45], [-0.45, 0.45]];
     pen.polygon(&shape.map(|corner| turned(corner, side * 1.3)), BLACK);
-    pen.polygon(&shape.map(|corner| turned(corner, side)), [0xff, 0x5a, 0x4a, 255]);
+    pen.polygon(&shape.map(|corner| turned(corner, side)), colour);
+}
+
+/// The way out on this floor of a cave, when the map has one and only one. The hero beside it is told so over the map.
+fn far_exit(v: &Seen) -> Option<Point> {
+    v.room.and_then(crate::atlas::cave_of)?;
+    if v.place != "cave" || v.hero.is_none() || nearby_exit(v).is_some() {
+        return None;
+    }
+    let mut exits = (0..).zip(v.rows.letters.iter()).filter(|exit| *exit.1 == b'X').map(|exit| exit.0);
+    let (Some(exit), None) = (exits.next(), exits.next()) else { return None };
+    let (x, y) = (exit % v.width, exit / v.width);
+    // Signs can show another way out that he has not seen.
+    let is_other = |sign: &Sign| sign.kind == "out" && (sign.x, sign.y) != (x, y);
+    (!v.signs.iter().flatten().any(is_other)).then_some([x as f32 + 0.5, y as f32 + 0.5])
+}
+
+/// Where on the edge of a box of this size, `inside` it, to point at a mark `reach` round `at`, and which way. None while a
+/// part of the mark is in the box.
+fn on_edge(at: Point, size: Point, reach: f32, inside: f32) -> Option<(Point, Point)> {
+    if (0..2).all(|i| at[i] + reach > 0.0 && at[i] - reach < size[i]) || size.iter().any(|&s| s < inside * 4.0) {
+        return None;
+    }
+    let edge = [0, 1].map(|i| at[i].clamp(inside, size[i] - inside));
+    let off = [0, 1].map(|i| at[i] - edge[i]);
+    let far = off[0].hypot(off[1]);
+    Some((edge, off.map(|o| o / far)))
+}
+
+/// Points from the edge of the picture at the way out beyond it.
+fn point_out(pen: &mut Pen, s: Sight, v: &Seen, at: &At, cell: f32) {
+    let to = |[x, y]: Point| at.to([x * DOTS, y * DOTS]);
+    let Some(exit) = far_exit(v).map(to) else { return };
+    let side = (s.letters() * 0.6).round();
+    // As large as a sign is drawn.
+    let mark = cell.max(s.letters() * 0.8);
+    let Some((edge, way)) = on_edge(exit, [pen.width, pen.height], mark / 2.0, side) else { return };
+    // Only over the map itself, and over no sign, nor the hero.
+    let [from, till] = [to([0.0, 0.0]), to([v.width as f32, v.height as f32])];
+    let is_on_map = (0..2).all(|i| (from[i]..till[i]).contains(&edge[i]));
+    let is_near = |place: Point| (place[0] - edge[0]).abs().max((place[1] - edge[1]).abs()) < mark / 2.0 + side * 1.5;
+    let is_taken = v.signs.iter().flatten().any(|sign| is_near(middle(at, sign.x, sign.y))) || at.target.is_some_and(|hero| is_near(at.to(hero)));
+    if is_on_map && !is_taken {
+        arrow(pen, edge, way, side, SKY);
+    }
 }
 
 /// The map in `pen`'s box. `named`: with its signs and names.
@@ -155,6 +205,7 @@ pub fn draw(pen: &mut Pen, s: Sight, view: &MapView, open: Open, named: bool) {
         }
         if named {
             signs(pen, s, v, at, cell);
+            point_out(pen, s, v, at, cell);
         }
         // He glides from one square to the next with the map.
         if let (Some(place), Some(who)) = (at.target, v.hero) {
@@ -228,7 +279,7 @@ fn list(pen: &mut Pen, s: Sight) {
     let within = |at: i32, from: f32, to: f32| (from..=to).contains(&(at as f32 + 0.5));
     let shown: Vec<&Sign> = signs.iter().filter(|sign| within(sign.x, left, right) && within(sign.y, top, bottom)).collect();
     if shown.is_empty() {
-        let none = if v.place == "cave" { "Nothing left to find here" } else { "No chest on this part of the land" };
+        let none = if v.place == "cave" { "No signs in this view" } else { "No chest on this part of the land" };
         paragraph(pen, none, [0.0, 0.0], letters);
         return;
     }
@@ -250,15 +301,56 @@ fn list(pen: &mut Pen, s: Sight) {
     }
 }
 
+/// Use only this floor's visible squares and the signs the player asked for.
+fn nearby_exit(v: &Seen) -> Option<&'static str> {
+    let Hero { x, y, facing } = v.hero?;
+    let (dx, dy) = match facing {
+        "north" => (0, -1),
+        "east" => (1, 0),
+        "south" => (0, 1),
+        "west" => (-1, 0),
+        _ => return None,
+    };
+    let directions = [(dx, dy, "ahead"), (-dy, dx, "on your right"), (dy, -dx, "on your left"), (-dx, -dy, "behind you")];
+    directions.into_iter().find_map(|(across, down, side)| {
+        let (x, y) = (x + across, y + down);
+        if !(0..v.width).contains(&x) || !(0..v.height).contains(&y) {
+            return None;
+        }
+        let exit = v.rows.at(x, y) == b'X' || v.signs.iter().flatten().any(|s| s.kind == "out" && s.x == x && s.y == y);
+        exit.then_some(side)
+    })
+}
+
 /// The line over the map; its name is in the row below the page.
 fn line(v: &Seen) -> String {
     if v.local.is_some() {
         return "Green: entrance  Copper: closed  Blue: exit".into();
     }
     let facing = v.hero.map_or(String::new(), |hero| format!("Facing {}", hero.facing));
+    if v.place == "cave" {
+        let Some(cave) = v.room.and_then(crate::atlas::cave_of).filter(|_| v.hero.is_some()) else {
+            return match nearby_exit(v) {
+                Some(side) => format!("{facing}. Exit {side}."),
+                None => facing,
+            };
+        };
+        let here = format!("Floor {} · {facing}", cave.floor);
+        if let Some(side) = nearby_exit(v) {
+            return format!("{here} · Exit {side}");
+        }
+        // The map can be zoomed past a known way out. Count only the revealed floor,
+        // never the optional signs, which can include places the player has not seen.
+        let mapped = match (v.rows.letters.contains(&b'X'), v.rows.letters.contains(&b'c')) {
+            (true, true) => "Exit and stairs mapped",
+            (true, false) => "Exit mapped",
+            (false, true) => "Stairs mapped",
+            (false, false) => return here,
+        };
+        return format!("{here} · {mapped}");
+    }
     let known = format!("{} of 128 parts of the land mapped", v.revealed);
     match v.place {
-        "cave" => facing,
         "town" => format!("In a town, shown at its gate  {known}"),
         _ => format!("{facing}  {known}"),
     }
@@ -352,4 +444,35 @@ pub fn towns<'a>(p: &mut P<'a>, s: Sight<'a>, v: &'a LandView) {
             how_button(p, guide, ["Show the next goal", "Hide the next goal"]);
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_edge_points_only_at_the_one_way_out_that_is_mapped() {
+        let cave = |letters: &str, signs| Seen {
+            place: "cave",
+            room: Some(0),
+            width: 4,
+            height: 2,
+            rows: Squares { width: 4, letters: letters.as_bytes().to_vec().into() },
+            hero: Some(Hero { x: 0, y: 0, facing: "east" }),
+            signs,
+            ..Seen::default()
+        };
+        assert_eq!(far_exit(&cave("..     X", None)), Some([3.5, 1.5]));
+        // None mapped, two, one beside him, and nobody there.
+        assert_eq!(["..      ", "..  X  X", ".X      "].map(|letters| far_exit(&cave(letters, None))), [None; 3]);
+        assert_eq!(far_exit(&Seen { hero: None, ..cave("..     X", None) }), None);
+    }
+
+    #[test]
+    fn it_stands_inside_the_edge_and_only_for_what_is_outside() {
+        let size = [200.0, 100.0];
+        assert_eq!(on_edge([205.0, 50.0], size, 10.0, 8.0), None);
+        assert_eq!(on_edge([300.0, 50.0], size, 10.0, 8.0), Some(([192.0, 50.0], [1.0, 0.0])));
+        assert_eq!(on_edge([50.0, -40.0], size, 10.0, 8.0), Some(([50.0, 8.0], [0.0, -1.0])));
+    }
 }

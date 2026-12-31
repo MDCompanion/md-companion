@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! What the Map page draws beside and over the maze's picture: the clock, the air, lives and letters, and the marks. Plain
-//! boxes of pixels in our own letters.
+//! boxes of pixels in our own letters, or in the title's once the page has them.
 
 use crate::level::ROUNDS;
-use crate::status::{Status, LETTERS};
+use crate::status::{Point, Status, Warp, LETTERS};
 use mdpages::map::At;
 use mdpages::sheet::{self, Rect, Sheet};
-use mdpages::ui::Pen;
+use mdpages::ui::{contrast, Colour, Look, Pen};
 
 const BACK: u32 = 0x10131c;
 const INK: u32 = 0x0a0a0a;
@@ -30,6 +30,7 @@ const HIGH: i32 = 7;
 trait Paint {
     fn square(&mut self, at: Rect, rgb: u32);
     fn letters(&mut self, words: &str, x: i32, y: i32, k: i32, rgb: u32);
+    fn measure(&self, words: &str, k: i32) -> i32;
 }
 
 impl Paint for Sheet<'_, '_> {
@@ -39,6 +40,10 @@ impl Paint for Sheet<'_, '_> {
 
     fn letters(&mut self, words: &str, x: i32, y: i32, k: i32, rgb: u32) {
         self.text(words, x, y, k, rgb);
+    }
+
+    fn measure(&self, words: &str, k: i32) -> i32 {
+        self.width(words, k)
     }
 }
 
@@ -55,6 +60,10 @@ impl Paint for Pen<'_> {
     fn letters(&mut self, words: &str, x: i32, y: i32, k: i32, rgb: u32) {
         self.small(words, x as f32, y as f32, k as f32, colour(rgb));
     }
+
+    fn measure(&self, words: &str, k: i32) -> i32 {
+        sheet::width(words, k)
+    }
 }
 
 fn round(value: f32) -> i32 {
@@ -68,30 +77,152 @@ fn disc(p: &mut impl Paint, x: i32, y: i32, r: i32, rgb: u32) {
     }
 }
 
+/// The white and dark rings round a disc are each this wide.
+fn rim(r: i32) -> i32 {
+    round(r as f32 * 0.16).max(1)
+}
+
+/// A title letter placed on a disc: the disc's radius, the pixels to one of its dots and the middle of its ink in dots.
+/// The letter is as high as the app's at the scale `k`, or no less than three quarters of that, with a dot of room to the
+/// disc's edge. The disc grows from `r` for it, to `most` at the largest; None where that is not enough.
+fn fit(rows: &[u8], k: i32, r: i32, most: i32) -> Option<(i32, i32, [f32; 2])> {
+    let lit = || {
+        rows.iter().enumerate().flat_map(|(y, &bits)| {
+            (0u32..8).filter(move |x| bits & (0x80u8 >> x) != 0).map(move |x| [x as f32, y as f32])
+        })
+    };
+    let [left, top] = lit().reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1])])?;
+    let [right, foot] = lit().reduce(|a, b| [a[0].max(b[0]), a[1].max(b[1])])?;
+    let mid = [(left + right + 1.0) / 2.0, (top + foot + 1.0) / 2.0];
+    // From the middle to the farthest corner of a lit dot.
+    let corner = |[x, y]: [f32; 2]| ((x + 0.5 - mid[0]).abs() + 0.5).hypot((y + 0.5 - mid[1]).abs() + 0.5);
+    let far = lit().map(corner).fold(0.0, f32::max);
+    let high = (foot - top) as i32 + 1;
+    let want = round((HIGH * k) as f32 / high as f32).max(1);
+    let dots = (1..=want).rev().take_while(|d| 4 * d * high >= 3 * HIGH * k);
+    dots.map(|d| (r.max((d as f32 * (far + 1.0)).ceil() as i32), d, mid)).find(|&(wide, ..)| wide <= r.max(most))
+}
+
+/// The title's white, or its ground's colour, whichever reads on the disc.
+fn ink(text: Colour, back: Colour, disc: Colour) -> Option<Colour> {
+    [text, back].into_iter().find(|&c| contrast(c, disc) >= 4.5)
+}
+
+/// How far a disc may grow: half the free room to the nearest other mark, each given by its middle and outer radius.
+fn most(at: [f32; 2], r: i32, others: &[([f32; 2], i32)]) -> i32 {
+    let gap = others
+        .iter()
+        .map(|&(o, wide)| ((o[0] - at[0]).hypot(o[1] - at[1]), wide))
+        .filter(|&(apart, _)| apart >= 1.0)
+        .map(|(apart, wide)| apart - (r + 2 * rim(r) + wide) as f32)
+        .fold(f32::MAX, f32::min);
+    // The rings grow with the disc.
+    r.saturating_add((gap.max(0.0) / 2.0 / 1.32) as i32)
+}
+
 /// A disc with a letter on it, or none, in a white rim. `r` in pixels.
 fn mark(p: &mut impl Paint, [x, y]: [f32; 2], r: f32, rgb: u32, letter: &str) {
     let (x, y, r) = (round(x), round(y), round(r));
-    let rim = round(r as f32 * 0.16).max(1);
+    let k = round(r as f32 * 1.3 / HIGH as f32).max(1);
+    rings(p, x, y, r, rgb);
+    if !letter.is_empty() {
+        p.letters(letter, x - p.measure(letter, k) / 2, y - 7 * k / 2, k, WHITE);
+    }
+}
+
+fn rings(p: &mut impl Paint, x: i32, y: i32, r: i32, rgb: u32) {
+    let rim = rim(r);
     disc(p, x, y, r + rim * 2, INK);
     disc(p, x, y, r + rim, WHITE);
     disc(p, x, y, r, rgb);
-    let k = round(r as f32 * 1.3 / HIGH as f32).max(1);
-    if !letter.is_empty() {
-        p.letters(letter, x - 5 * k / 2, y - 7 * k / 2, k, WHITE);
+}
+
+/// The same on the maze, in the title's letter where the page has it and it can be read there. Returns the disc's radius.
+fn map_mark(
+    p: &mut Pen,
+    at: [f32; 2],
+    r: f32,
+    rgb: u32,
+    letter: &str,
+    look: Option<&Look>,
+    others: &[([f32; 2], i32)],
+) -> i32 {
+    let r = round(r);
+    let title = look.and_then(|look| {
+        let c = letter.chars().next()?;
+        let (_, rows) = look.letters.iter().find(|l| l.0 == c)?;
+        let ink = ink(look.text, look.back, colour(rgb))?;
+        let k = round(r as f32 * 1.3 / HIGH as f32).max(1);
+        Some((rows, ink, fit(rows, k, r, most(at, r, others))?))
+    });
+    let Some((rows, ink, (r, d, mid))) = title else {
+        mark(p, at, r as f32, rgb, letter);
+        return r;
+    };
+    let (x, y) = (round(at[0]), round(at[1]));
+    rings(p, x, y, r, rgb);
+    // The middle of the disc is the middle of its middle pixel.
+    let [left, top] = [(x, mid[0]), (y, mid[1])].map(|(c, m)| round(c as f32 + 0.5 - m * d as f32));
+    for (row, &bits) in rows.iter().enumerate() {
+        for col in (0..8).filter(|col| bits & (0x80u8 >> col) != 0) {
+            let [x, y, side] = [left + col * d, top + row as i32 * d, d].map(|v| v as f32);
+            p.fill(x, y, side, side, ink);
+        }
+    }
+    r
+}
+
+/// Smaller and square so an enemy is distinct from the player even without colour.
+fn enemy(p: &mut impl Paint, [x, y]: [f32; 2], unit: f32) {
+    let (x, y) = (round(x), round(y));
+    let half = round(0.8 * unit).max(1);
+    let rim = round(0.35 * unit).max(1);
+    for (r, colour) in [(half + rim, INK), (half, GOLD)] {
+        p.square([x - r, y - r, 2 * r + 1, 2 * r + 1], colour);
     }
 }
 
 /// Everything over the maze's picture. `unit` is the page's layout unit in pixels.
-pub fn marks(p: &mut Pen, to: &At, game: &Status, secrets: bool, unit: f32) {
+/// With the game's letters, `look`, the letters on the discs are the title's.
+pub fn marks(p: &mut Pen, to: &At, game: &Status, enemies: &[Point], secrets: bool, look: Option<&Look>, unit: f32) {
     let place = |x: i32, y: i32| to.to([x as f32, y as f32]);
+    let you = to.to(to.target.unwrap_or([game.you.x as f32, game.you.y as f32]));
+    // Every mark's middle and outer radius, so that none grows over another.
+    let wide = |r: f32| round(r * unit) + 2 * rim(round(r * unit));
+    let mut all = vec![(you, wide(1.5))];
+    all.extend(game.kiwi.map(|kiwi| (place(kiwi.x, kiwi.y), wide(1.9))));
+    all.extend(game.shown_warp(secrets).map(|warp| (place(warp.x, warp.y), wide(1.9))));
     if secrets {
-        for letter in &game.letters {
-            let number = LETTERS.iter().position(|&l| l == letter.letter).unwrap_or(0);
-            mark(p, place(letter.x, letter.y), 1.7 * unit, LETTER_COLOURS[number], letter.letter);
+        let size = |slot| if game.held.get(slot) == Some(&true) { 1.25 } else { 1.7 };
+        all.extend(game.letters.iter().map(|l| (place(l.x, l.y), wide(size(l.slot)))));
+    }
+    // Keep the player, goal and any requested secrets legible when marks overlap.
+    for foe in enemies {
+        enemy(p, place(foe.x, foe.y), unit);
+    }
+    if secrets {
+        // Draw duplicates first so a letter still needed for the extra life gets priority.
+        for held in [true, false] {
+            for letter in &game.letters {
+                if game.held.get(letter.slot) != Some(&held) {
+                    continue;
+                }
+                let at = place(letter.x, letter.y);
+                if held {
+                    let r = map_mark(p, at, 1.25 * unit, BACK, letter.letter, look, &all);
+                    // A small tick on the rim keeps the letter legible.
+                    let [x, y] = at.map(|v| v + 1.35 * unit * r as f32 / round(1.25 * unit).max(1) as f32);
+                    let joint = [x - 0.15 * unit, y + 0.4 * unit];
+                    p.circle(x, y, unit, 0.0, colour(INK));
+                    p.line([x - 0.6 * unit, y], joint, 0.35 * unit, colour(WHITE));
+                    p.line(joint, [x + 0.6 * unit, y - 0.45 * unit], 0.35 * unit, colour(WHITE));
+                } else {
+                    map_mark(p, at, 1.7 * unit, LETTER_COLOURS[letter.slot], letter.letter, look, &all);
+                }
+            }
         }
     }
-    // A way that stands open is no secret any more.
-    if let Some(warp) = game.warp.as_ref().filter(|warp| secrets || warp.shots == 0) {
+    if let Some(warp) = game.shown_warp(secrets) {
         let from = place(warp.x, warp.y);
         if warp.to == game.round {
             // Dots from the hidden way to where it comes out.
@@ -105,13 +236,12 @@ pub fn marks(p: &mut Pen, to: &At, game: &Status, secrets: bool, unit: f32) {
             }
             mark(p, out, 1.2 * unit, WARP, "");
         }
-        mark(p, from, 1.9 * unit, WARP, "W");
+        map_mark(p, from, 1.9 * unit, WARP, "W", look, &all);
     }
     if let Some(kiwi) = game.kiwi {
-        mark(p, place(kiwi.x, kiwi.y), 1.9 * unit, KIWI, "K");
+        map_mark(p, place(kiwi.x, kiwi.y), 1.9 * unit, KIWI, "K", look, &all);
     }
-    let you = to.target.unwrap_or([game.you.x as f32, game.you.y as f32]);
-    mark(p, to.to(you), 1.5 * unit, YOU, "");
+    mark(p, you, 1.5 * unit, YOU, "");
 }
 
 fn clock(seconds: i32) -> String {
@@ -128,9 +258,8 @@ fn title(game: &Status) -> String {
 }
 
 /// What the hidden way is, in words.
-fn warp_words(game: &Status) -> String {
-    let Some(warp) = &game.warp else { return "No hidden way in this round".into() };
-    let out = if warp.to == game.round {
+fn warp_words(warp: &Warp, round: i32) -> String {
+    let out = if warp.to == round {
         "the dot".into()
     } else {
         name(warp.to).map_or_else(|| "the final round".into(), |name| format!("round {name}"))
@@ -159,8 +288,8 @@ struct Column {
 
 impl Column {
     fn words(&mut self, s: &mut Sheet, words: &str, k: i32, rgb: u32) {
-        for line in sheet::lines(words, k, self.wide) {
-            s.text(&line, self.x, self.y, k, rgb);
+        for line in s.lines(words, k, self.wide) {
+            s.say(&line, self.x, self.y, self.wide, k, rgb);
             self.y += HIGH * k + self.gap;
         }
     }
@@ -168,13 +297,16 @@ impl Column {
     /// A name at the left and a figure at the right of one line.
     fn figure(&mut self, s: &mut Sheet, name: &str, [small, large]: [i32; 2], rgb: u32, figure: (&str, u32)) {
         s.text(name, self.x, self.y + (large - small) * HIGH, small, rgb);
-        s.text(figure.0, self.x + self.wide - sheet::width(figure.0, large), self.y, large, figure.1);
+        s.text(figure.0, self.x + self.wide - s.width(figure.0, large), self.y, large, figure.1);
     }
 }
 
 /// The words beside the maze. A sheet wider than high has them in two columns.
-pub fn words(s: &mut Sheet, game: &Status, secrets: bool, unit: f32) {
-    s.fill([0, 0, s.w, s.h], BACK);
+/// With the game's letters, `look`, the plain words take their colour and the ground is theirs.
+pub fn words(s: &mut Sheet, game: &Status, secrets: bool, look: Option<&Look>, unit: f32) {
+    let rgb = |[r, g, b, _]: Colour| u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b);
+    let (back, ink, soft) = look.map_or((BACK, WHITE, SOFT), |l| (rgb(l.back), rgb(l.text), rgb(l.text)));
+    s.fill([0, 0, s.w, s.h], back);
     let word = round(unit * 0.56).max(1);
     let head = round(unit * 0.8).max(1);
     let big = round(unit * 1.7).max(2);
@@ -183,11 +315,13 @@ pub fn words(s: &mut Sheet, game: &Status, secrets: bool, unit: f32) {
     let two = s.w > s.h;
     let wide = (if two { s.w >> 1 } else { s.w }) - pad * 2;
     let mut c = Column { x: pad, y: pad, wide, gap };
-    c.words(s, &title(game), head, WHITE);
+    let title = title(game);
+    let k = if look.is_some() { s.fitting(&title, wide, head) } else { head };
+    c.words(s, &title, k, ink);
     c.y += gap;
     if game.seconds > 0 {
         c.words(s, "Chaser in", word, GOLD);
-        c.words(s, &clock(game.seconds), big, if game.seconds <= NEAR { LATE } else { WHITE });
+        c.words(s, &clock(game.seconds), big, if game.seconds <= NEAR { LATE } else { ink });
     } else {
         c.words(s, "The chaser is here!", head, LATE);
     }
@@ -202,7 +336,7 @@ pub fn words(s: &mut Sheet, game: &Status, secrets: bool, unit: f32) {
         c.x += s.w >> 1;
         c.y = pad;
     }
-    c.figure(s, "Lives", [word, head], SOFT, (&game.lives.to_string(), WHITE));
+    c.figure(s, "Lives", [word, head], soft, (&game.lives.to_string(), ink));
     c.y += HIGH * head + gap * 2;
     // The six letters: the player's in their colours, the others hollow.
     let each = wide / 6;
@@ -213,9 +347,9 @@ pub fn words(s: &mut Sheet, game: &Status, secrets: bool, unit: f32) {
             mark(s, [at as f32, (c.y + r) as f32], r as f32 * 0.86, LETTER_COLOURS[i], letter);
         } else {
             disc(s, at, c.y + r, r, HOLLOW);
-            disc(s, at, c.y + r, r - round(unit * 0.25).max(2), BACK);
+            disc(s, at, c.y + r, r - round(unit * 0.25).max(2), back);
             let k = round(r as f32 * 1.1 / HIGH as f32).max(1);
-            s.letters(letter, at - 5 * k / 2, c.y + r - 7 * k / 2, k, SOFT);
+            s.letters(letter, at - s.measure(letter, k) / 2, c.y + r - 7 * k / 2, k, soft);
         }
     }
     c.y += r * 2 + gap * 2;
@@ -223,13 +357,55 @@ pub fn words(s: &mut Sheet, game: &Status, secrets: bool, unit: f32) {
     for (rgb, letter, text) in [(YOU, "", "You"), second] {
         let q = round(unit * 1.8);
         mark(s, [(c.x + round(q as f32 * 1.4)) as f32, (c.y + q) as f32], q as f32, rgb, letter);
-        s.text(text, c.x + round(q as f32 * 3.4), c.y + q - ((HIGH * word) >> 1), word, SOFT);
-        c.y += q * 2 + gap;
+        let x = c.x + round(q as f32 * 3.4);
+        let y = c.y + q - ((HIGH * word) >> 1);
+        let right = c.x + wide;
+        let lines = s.lines(text, word, if look.is_some() { right - x } else { i32::MAX });
+        for (n, line) in lines.iter().enumerate() {
+            let y = y + n as i32 * (HIGH * word + gap);
+            if look.is_some() {
+                s.say(line, x, y, right - x, word, soft);
+            } else {
+                s.text(line, x, y, word, soft);
+            }
+        }
+        // Share the player's line, leaving the same room below for air and directions.
+        if rgb == YOU {
+            let right = c.x + wide;
+            let space = right - x - s.width(&lines[0], word) - 3 * q;
+            let label = if s.width("Enemy", word) <= space { "Enemy" } else { "Foe" };
+            let width = s.width(label, word);
+            if width <= space {
+                enemy(s, [(right - width - q) as f32, (c.y + q) as f32], unit);
+                s.text(label, right - width, y, word, soft);
+            }
+        }
+        c.y += (q * 2).max(lines.len() as i32 * (HIGH * word + gap) - gap) + gap;
     }
     c.y += gap >> 1;
-    if secrets || game.warp.as_ref().is_some_and(|warp| warp.shots == 0) {
-        c.words(s, &warp_words(game), word, SOFT);
+    if let Some(warp) = game.shown_warp(secrets) {
+        c.words(s, &warp_words(warp, game.round), word, soft);
     } else {
-        c.words(s, "All six letters: a life", word, SOFT);
+        c.words(s, "All six letters: a life", word, soft);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_title_letter_keeps_room_or_leaves_the_apps() {
+        // A made-up square of 7 x 7 dots.
+        let rows = [0xfe, 0x82, 0x82, 0x82, 0x82, 0x82, 0xfe, 0];
+        assert_eq!(fit(&rows, 2, 13, 13), Some((13, 2, [3.5, 3.5])));
+        // The disc grows for it where there is room, else the letter takes no smaller scale than three quarters.
+        assert_eq!(fit(&rows, 2, 10, 12), Some((12, 2, [3.5, 3.5])));
+        assert_eq!(fit(&rows, 2, 10, 10), None);
+        assert_eq!(fit(&[0; 8], 2, 13, 13), None);
+        let [white, black, green] = [0xffffff, 0x000000, 0x1f9a3c].map(colour);
+        assert_eq!((ink(white, black, green), ink(white, white, green)), (Some(black), None));
+        assert_eq!(most([0.0, 0.0], 10, &[([0.0, 0.0], 14)]), i32::MAX);
+        assert_eq!(most([0.0, 0.0], 10, &[([20.0, 0.0], 14)]), 10);
     }
 }

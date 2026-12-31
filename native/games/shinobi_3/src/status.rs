@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! What the pages show of a round, from work RAM. The counters are those the game's status window is drawn from ($A5BC to
-//! $A6EC); the pointer to the player's record is the long at $FF5EC2 ($A8CA). It follows the demos too. What the weapons
-//! do is what each carries when it is thrown or drawn ($24D52, $2331E, $25DBC).
+//! $A6EC); the pointer to the player's record is the long at $FF5EC2 ($A8CA). In the title's demo the pages of a round wait;
+//! those of weapons and moves follow it. What the weapons do is what each carries when it is thrown or drawn ($24D52,
+//! $2331E, $25DBC).
 
 use crate::level::{self, Area, CAMERA_X, CAMERA_Y};
 use crate::pieces::FIXTURES_OUT;
@@ -175,6 +176,8 @@ impl View for Reader {
     fn read(&mut self, rom: &[u8], ram: &[u8], frame: u64) -> Seen {
         let stats = stats(ram);
         let arms = stats.map(|s| arms(ram, s));
+        // The demo's counters and movement are nobody's.
+        let stats = stats.filter(|_| !level::demo(ram));
         let player = ram.u32(PLAYER_POINTER);
         let scene = level::scene(ram);
         let (Some(now), Some(_), true) = (stats, scene, player == 0xff_0000 | PLAYER as u32) else {
@@ -199,5 +202,38 @@ impl View for Reader {
         (self.scene, self.previous, self.health, self.lives) = (scene, Some(frame), now.health, now.lives);
         let camera = Camera { x: ram.s16(CAMERA_X), y: ram.s16(CAMERA_Y) };
         Seen { arms, camera: Some(camera), ground: ground(rom, ram), stats, trail: self.points.clone() }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_demo_is_nobodys_round() {
+        let mut ram = vec![0u8; 0x10000];
+        // A status window, 8 of 16 health, two lives and the player's record.
+        (ram[0x66], ram[0x37e8], ram[0x37e9], ram[0x37e0]) = (3, 16, 8, 2);
+        ram[0x5ec2..0x5ec6].copy_from_slice(&0xff_412e_u32.to_be_bytes());
+        let mut reader = Reader::default();
+        let mut at = |ram: &mut Vec<u8>, routine: u32, under: u32, step: u8, frame: u64| {
+            ram[0x2a..0x2e].copy_from_slice(&routine.to_be_bytes());
+            ram[0x2e..0x32].copy_from_slice(&under.to_be_bytes());
+            ram[0x33] = step;
+            reader.read(&[], ram, frame)
+        };
+        // The demo, and the demo under a ninjitsu.
+        for (routine, under) in [(0x7c90, 0), (0x22a96, 0x7c90)] {
+            let seen = at(&mut ram, routine, under, 0x10, 1);
+            assert!(seen.stats.is_none() && seen.camera.is_none() && seen.trail.is_empty());
+            assert!(seen.arms.is_some());
+        }
+        // Play, with the demo's routine still left in the word under it.
+        let seen = at(&mut ram, 0xaeda, 0x7c90, 0x14, 2);
+        assert!(seen.stats.is_some() && seen.camera.is_some() && seen.trail.len() == 1);
+        // The title: no status window.
+        ram[0x66] = 0;
+        let seen = at(&mut ram, 0, 0x7c90, 0, 3);
+        assert!(seen.stats.is_none() && seen.camera.is_none() && seen.trail.is_empty() && seen.arms.is_none());
     }
 }

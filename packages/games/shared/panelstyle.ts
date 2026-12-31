@@ -234,8 +234,7 @@ export function panelStyle(game: string, facts: Pick<GameStyleFacts, "charOf" | 
       { value: "standard", label: "Standard" },
     ],
     normal: "game",
-    hint: () =>
-      "Game: the panels in the game's own window colours, frame and font, read from the game as it runs (Standard until the game has shown its first window). Standard: the companion's own look.",
+    hint: () => "Use the game's colours, frame and font when available. Until then, panels use the app's Standard style.",
     changed: (value) => {
       fallback = value;
       last?.();

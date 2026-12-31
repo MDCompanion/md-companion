@@ -156,7 +156,7 @@ const map: PagePanel<View> = {
       root.replaceChildren(box);
     }
     if (!at) {
-      box.replaceChildren(el("div", "wait", "In a world, this page shows the notes it asks for and its map."));
+      box.replaceChildren(el("div", "wait", "Enter a world to see its map and note target."));
       return;
     }
     const s: Shown = states.get(root) ?? { key: "", loading: "", picture: null, fold: null, sheet: null, map: null };
@@ -234,7 +234,7 @@ const how: PagePanel<View> = {
       root.replaceChildren(box);
     }
     if (!at) {
-      box.replaceChildren(el("div", "wait", "In a world, this page says how its notes are counted."));
+      box.replaceChildren(el("div", "wait", "Enter a world to see how notes count."));
       return;
     }
     const all = rules(at.notes);

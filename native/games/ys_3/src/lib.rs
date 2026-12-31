@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Ys III: Wanderers from Ys (Falcom, 1991), US release and the fan retranslation.
 
+pub mod added;
 mod areas;
 mod art;
 mod cart;
@@ -34,7 +35,7 @@ static PAGES: Pages = Pages {
     rows: &[THEME, HELPER],
     squares: Squares { left: false, top: false },
     open: |with| {
-        let game = pages::Pages::new(&with.kept, with.screen.ratio, with.run);
+        let game = pages::Pages::new(&with.kept, with.screen.ratio, with.run).with_rom(with.rom);
         with.show(game)
     },
     earlier: Some(pages::earlier),

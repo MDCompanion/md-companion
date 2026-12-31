@@ -179,19 +179,21 @@ pub fn warnings(g: &Guide) -> Vec<Warning> {
 pub fn warnings_page(p: &mut P, g: &Guide) {
     p.el("div", &["tp", "column"], |p| {
         if let Some(talk) = &g.talk {
-            let staff = talk.who == "staff";
             let percent = |n: i32| format!("{:.1}%", f64::from(n) / 10.0);
-            p.say("h3", &[], if staff { "Wage talks" } else { "Talks with suppliers" });
+            if talk.who == "staff" {
+                p.say("h3", &[], "Wage talks");
+                say(p, &format!("At current rates, wages cost {} a month.", thousands(g.money.wages)));
+                say(p, &format!("You offer to raise wages by {}. Staff ask for {}.", percent(talk.offer), percent(talk.asked)));
+                p.say("div", &["good"], "When staff ask for less, try pressing Right to raise your offer by 2 percentage points.");
+                say(p, "Smaller steps can stall the talks. Bigger steps can cost more.");
+                return say(p, "If talks fail, your staff go on strike.");
+            }
+            p.say("h3", &[], "Talks with suppliers");
             say(p, &format!("You offer {}. They ask {}.", percent(talk.offer), percent(talk.asked)));
             p.say("div", &["good"], "Each time their figure drops, press Right until yours is 2.0 higher.");
             say(p, "Hold still, or go up by 1.0 or less from the start, and there is no deal.");
             say(p, "Bigger steps settle sooner, but dearer: 3.0 at a time costs about twice as much.");
-            let fails = if staff {
-                "No deal means a strike: your staff walk out."
-            } else {
-                "No deal means no goods: your shops sell nothing."
-            };
-            return say(p, fails);
+            return say(p, "No deal means no goods: your shops sell nothing.");
         }
         for w in warnings(g) {
             p.el("div", &["row", "note"], |p| {

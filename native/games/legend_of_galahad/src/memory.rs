@@ -19,7 +19,8 @@ pub const BOMBS: i32 = 0x146a;
 /// Hits the armour still takes; one more is the end. And what a new life begins with.
 pub const ARMOUR: i32 = 0x1470;
 pub const NEW_LIFE: i32 = 0x1474;
-pub const SWORD: i32 = 0x147c;
+/// The shop writes the whole longword, which the lightning routine compares with 6.
+pub const SWORD: i32 = 0x147a;
 /// 0 easy, 1 normal, 2 hard.
 pub const DIFFICULTY: i32 = 0x14e2;
 /// The portal key is in hand.

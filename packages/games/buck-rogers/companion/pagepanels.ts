@@ -171,9 +171,9 @@ function notices(views: Pick<BuckViews, "partial" | "unread">): string[] {
   const out: string[] = [];
   if (views.unread)
     out.push(
-      "The record of your games could not be read whole: it is damaged, or another version of the app made it. It is left as it is. A new record is kept beside it from now on. What you see here goes into the new one, and places you walked before may be missing.",
+      "Your record could not be read whole. It may be damaged or from another app version. It is left as it is. A new record is kept beside it. Earlier visits may be missing.",
     );
-  if (views.partial) out.push("A part of this game is not on record for certain, so some places and events may be missing here.");
+  if (views.partial) out.push("The record may be incomplete. Some places and events may be missing.");
   return out;
 }
 
@@ -285,10 +285,7 @@ const mapPanel: PagePanel<BuckViews> = {
       return;
     if (!views.on) {
       b.classList.remove("wide");
-      b.replaceChildren(
-        el("div", "sub", "Begin or restore a game to see the map."),
-        ...notices(views).map((text) => el("div", "sub", text)),
-      );
+      b.replaceChildren(el("div", "sub", "Begin or restore a game."), ...notices(views).map((text) => el("div", "sub", text)));
       return;
     }
     const wide = size.width >= size.height * 1.15;
@@ -335,8 +332,8 @@ const journalPanel: PagePanel<BuckViews> = {
       section.append(el("h3", "", p.title), ...(p.lines.length ? [list] : []));
       return section;
     });
-    if (!views.on) parts.push(el("section", "", "Begin or restore a game to see its journal."));
-    else if (!parts.length) parts.push(el("section", "", "Nothing has happened yet."));
+    if (!views.on) parts.push(el("section", "", "Begin or restore a game."));
+    else if (!parts.length) parts.push(el("section", "", "No entries yet."));
     // The latest place on top.
     parts.reverse();
     for (const text of notices(views)) parts.push(el("section", "sub", text));
@@ -368,7 +365,7 @@ const teamPanel: PagePanel<BuckViews> = {
   draw(root, views, size) {
     const b = box(root, "team");
     if (drewAlready(b, [views.on, views.team, views.credits], size)) return;
-    if (!views.on || !views.team.length) b.replaceChildren(el("div", "sub", "Begin or restore a game to see the team."));
+    if (!views.on || !views.team.length) b.replaceChildren(el("div", "sub", "Begin or restore a game."));
     else b.replaceChildren(el("div", "", `${views.credits.toLocaleString("en-GB")} credits`), ...views.team.map(member));
   },
 };
@@ -381,7 +378,7 @@ const gearPanel: PagePanel<BuckViews> = {
   title: "Gear",
   draw(root, views, size, tools) {
     if (views.on && views.gear) compare.draw(root, { compare: views.gear }, size, tools);
-    else box(root, "gear").replaceChildren(el("div", "", "Begin or restore a game to see the team's gear."));
+    else box(root, "gear").replaceChildren(el("div", "", "Begin or restore a game."));
   },
 };
 
@@ -474,16 +471,12 @@ const fightPanel: PagePanel<BuckViews> = {
     const b = box(root, "fight");
     if (drewAlready(b, [views.on, views.fight, views.ship], size)) return;
     const { fight, ship } = views;
-    if (!views.on) b.replaceChildren(el("div", "", "Begin or restore a game to see its fights."));
+    if (!views.on) b.replaceChildren(el("div", "", "Begin or restore a game."));
     else if (ship) b.replaceChildren(...space(ship));
     else if (fight) b.replaceChildren(...foot(fight));
     else
       b.replaceChildren(
-        el(
-          "div",
-          "",
-          "In a fight this page shows each foe, its strength left, and what every weapon of the member whose turn it is would do.",
-        ),
+        el("div", "", "During a fight, compare the active member's weapons against each foe's remaining health."),
         el("div", "", "Between ships it shows both ships part by part, and every gun."),
       );
   },
@@ -517,7 +510,7 @@ const skillsPanel: PagePanel<BuckViews> = {
     if (drewAlready(b, [views.on, views.skills], size)) return;
     const s = views.skills;
     if (!s) {
-      b.replaceChildren(el("div", "", "Begin or restore a game to see the team's skills."));
+      b.replaceChildren(el("div", "", "Begin or restore a game."));
       return;
     }
     if (s.hand) {
@@ -601,7 +594,7 @@ const goalsPanel: PagePanel<BuckViews> = {
     if (drewAlready(b, [views.on, views.goals, told("way"), told("missed")], size)) return;
     const g = views.goals;
     if (!views.on || !g) {
-      b.replaceChildren(el("div", "", "Begin or restore a game to see its goals."));
+      b.replaceChildren(el("div", "", "Begin or restore a game."));
       return;
     }
     const out: HTMLElement[] = [];

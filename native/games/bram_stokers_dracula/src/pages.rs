@@ -2,14 +2,16 @@
 //! The two pages. Map: the stage in the game's own art, the player's place and, once asked for, what to do next and
 //! where. Weapons: what is in hand, what is left of it, and what each weapon does.
 
-use crate::stage::{ground, in_play, name_of, opened, part, same_code, stage_number, Place};
+use crate::stage::{
+    arms, feared, fighting_guardian, ground, in_play, name_of, opened, part, same_code, stage_number, Place,
+};
 use crate::status::{Reader, Seen};
 use crate::weapons::{draw, pictures, Pictures};
 use crate::wideview::shows_stage;
 use mdpages::artmap::{Builder, Facts, Pace};
 use mdpages::console::is_dark;
 use mdpages::map::{At, Folding, Follow, Map, MapView, Open};
-use mdpages::ui::{when, Colour, Gesture, Page, Pen};
+use mdpages::ui::{when, Colour, Gesture, Look, Page, Pen};
 use mdpages::{Act, Console, Entry, Game, Kept, Room, Style, Wanted};
 use shared::serde_json;
 use shared::watched::Watched;
@@ -38,6 +40,17 @@ const STYLE: &str = "
 .bsw { height: 100%; background: #120d12; color: #ffffff; }
 .bsw .room { height: 100%; }
 .bsw .wait { padding: 1em; font-size: calc(var(--mm) * 5.2); }
+";
+
+const THEMED: &str = "
+.look .bsd, .look .bsw { background: var(--gs-back); color: var(--gs-text); }
+.look .bsd .room, .look .bsw .room { font-family: game; }
+.look .bsd .wait, .look .bsw .wait { height: 100%; box-sizing: border-box; display: flex; align-items: center; justify-content: center; text-align: center; font-size: var(--gs-head); color: var(--gs-red); }
+.look .bsd .row { border-top: 2px solid var(--gs-red); }
+.look .bsd .message { flex: 1; min-width: 0; }
+.look .bsd button, .themed .pp-nav .pp-name, .themed .pp-list button { color: var(--gs-text); background: var(--gs-back); border: 2px solid var(--gs-red); border-radius: 0; frame: none; }
+.look .bsd button.on { color: var(--gs-back); background: var(--gs-gold); border-color: var(--gs-gold); }
+.themed .pp-list button.on { color: var(--gs-gold); border-color: var(--gs-gold); }
 ";
 
 fn area_key(ram: &[u8]) -> String {
@@ -84,12 +97,14 @@ pub enum Ask {
 }
 
 pub struct Pages {
+    look: Option<Look>,
     pub watched: Watched<Reader>,
     land: Builder<Art>,
     view: MapView,
     show: bool,
     /// The stage is on the screen.
     playing: bool,
+    fighting: bool,
     pictures: Option<Pictures>,
 }
 
@@ -168,13 +183,21 @@ impl Pages {
     /// `ratio` is that of the screen; `run` any number, another one each time the program runs.
     pub fn new(kept: &Kept, ratio: f32, run: u32) -> Pages {
         Pages {
+            look: None,
             watched: Watched::new(Reader),
             land: Builder::new(Art, Pace::default(), run),
             view: MapView::new(ratio),
             show: kept.is_on(SHOW_KEY, false),
             playing: false,
+            fighting: false,
             pictures: None,
         }
+    }
+
+    /// Read the prompt once, before the first page or tab is drawn.
+    pub fn with_rom(mut self, rom: &[u8]) -> Self {
+        self.look = crate::look::read(rom);
+        self
     }
 
     /// What the pages are told: the player's place and arms only while the stage is on the screen.
@@ -194,8 +217,10 @@ impl Pages {
         let at = self.watched.seen().and_then(|seen| seen.at.as_ref()).filter(|_| self.playing);
         let here = |key: &str| at.is_some_and(|at| key.split(&[',', '#'][..]).next() == Some(&format!("stage {}", at.stage)));
         let made = self.land.picture().filter(|made| here(&made.key));
+        let themed = room.look.is_some();
         let (Some(place), Some(made)) = (at, made) else {
-            let words = if at.is_some() { "Drawing the stage…" } else { "The map shows once a stage is under way." };
+            let words = if at.is_some() { "Drawing the stage…" } else { "Enter a stage." };
+            let words = if themed { words.trim_end_matches(['…', '.']) } else { words };
             return p.el("div", &["bsd"], |p| p.say("div", &["wait"], words));
         };
         let (show, letter) = (self.show, LETTER * room.unit);
@@ -212,15 +237,26 @@ impl Pages {
                 self.view.draw(pen, room.now, &map, |pen, to| marks(pen, to, place, show, letter, room.ratio));
             });
             p.el("div", &["row"], |p| {
-                p.el("div", &[], |p| {
+                p.el("div", &["message"], |p| {
                     if show {
                         p.say("div", &["task"], &place.task);
                         if !place.more.is_empty() {
-                            p.say("div", &[], &place.more);
+                            // The sprites cover letters and figures but no punctuation.
+                            if !themed {
+                                p.say("div", &[], &place.more);
+                            } else {
+                                let detail = place.more.trim_end_matches('.');
+                                if let Some((weapon, benefit)) = detail.split_once(": ") {
+                                    p.say("div", &[], &format!("{benefit} with {weapon}"));
+                                } else {
+                                    p.say("div", &[], detail);
+                                }
+                            }
                         }
                     } else {
                         let arms = self.watched.seen().and_then(|seen| seen.arms.as_ref()).filter(|arms| arms.missile > 0);
-                        let carried = arms.map_or("No missiles".to_string(), |a| format!("{}: {} left", name_of(a.missile), a.left));
+                        let sep = if themed { "" } else { ":" };
+                        let carried = arms.map_or("No missiles".to_string(), |a| format!("{}{sep} {} left", name_of(a.missile), a.left));
                         p.say("div", &[], &carried);
                     }
                 });
@@ -235,8 +271,12 @@ impl Pages {
 impl Game for Pages {
     type Ask = Ask;
 
-    const STYLE: Style = Style { sheets: &[STYLE], letters: [5.2, 6.4], look: &[] };
+    const STYLE: Style = Style { sheets: &[STYLE], letters: [5.2, 7.5], look: &[THEMED] };
     const FIRST: &'static str = "map";
+
+    fn look(&self) -> Option<&Look> {
+        self.look.as_ref()
+    }
 
     fn after_frame(&mut self, c: &Console, _kept: &mut Kept) {
         let known = same_code(c.rom);
@@ -247,7 +287,28 @@ impl Game for Pages {
                 self.pictures = Some(pictures(c.rom));
             }
         }
-        self.watched.after_frame(c);
+        let sampled = self.watched.after_frame(c);
+        let fighting = self.playing && fighting_guardian(c.rom, c.ram);
+        // The last shot can go between map updates. Keep the usual page switching cadence.
+        if !sampled && self.playing && (fighting || self.fighting) {
+            if let Some(seen) = self.watched.seen_mut() {
+                seen.arms = Some(arms(c.rom, c.ram));
+                seen.feared = feared(c.rom, c.ram);
+            }
+        }
+        self.fighting = fighting;
+    }
+
+    fn added_now(&self, key: &str) -> mdpages::Now {
+        use mdpages::Now;
+        // Only a matching cartridge passes same_code and supplies the weapon pictures.
+        if self.pictures.is_none() {
+            return Now::Absent;
+        }
+        match key {
+            "way" => Now::Chosen(if self.show { "On" } else { "Off" }.into()),
+            _ => Now::Unknown,
+        }
     }
 
     fn entries(&self) -> Vec<Entry> {
@@ -269,12 +330,13 @@ impl Game for Pages {
         if id == "map" {
             return self.map_page(p, room);
         }
-        let arms = self.watched.seen().and_then(|seen| seen.arms.as_ref().map(|a| (a, seen.feared, seen.guardian)));
+        let arms = self.watched.seen().and_then(|seen| seen.arms.as_ref().map(|a| (a, seen.feared)));
+        let fighting = self.fighting;
         p.el("div", &["bsw"], |p| match (arms.filter(|_| self.playing), &self.pictures) {
-            (Some((arms, feared, guardian)), Some(art)) => {
-                p.drawing(&["room"], move |pen| draw(pen, arms, feared, guardian, art, room.unit));
+            (Some((arms, feared)), Some(art)) => {
+                p.drawing(&["room"], move |pen| draw(pen, arms, feared, fighting, art, room.unit, room.look));
             }
-            _ => p.say("div", &["wait"], "Your weapons show here once a stage is under way."),
+            _ => p.say("div", &["wait"], if room.look.is_some() { "Enter a stage" } else { "Enter a stage." }),
         });
     }
 

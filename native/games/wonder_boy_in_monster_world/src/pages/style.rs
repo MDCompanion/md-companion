@@ -85,12 +85,19 @@ const SHEET: &str = "
 .wb .label { display: flex; align-items: center; gap: calc(var(--mm) * 1.7); }
 ";
 
-/// In the game's style the letters and colours are the game's.
+/// In the game's style the letters, colours and frame are the game's. The frame is drawn over a button's edge, so the
+/// chosen one drops it for a gold line, which also shows on a button that holds only a picture.
 const LOOK: &str = "
 .look .wb { color: var(--gs-text); }
 .look .wb h3, .look .wb .prominent, .look .wb .key { font-size: var(--gs-head); }
+.look .wb .quiet { color: var(--gs-text); }
 .look .wb h3, .look .wb .gold, .look .wb button.on { color: var(--gs-gold); }
-.look .wb button.on { background: #4c3117; border-color: var(--gs-gold); }
+.look .wb .score, .look .wb .quick, .look .wb .enemy, .look .wb .record, .look .wb .inventory .item, .look .wb .selected, .look .wb .answer { background: var(--gs-back); border: 2px solid var(--gs-light); border-radius: 0; }
+.look .wb .quest { background: var(--gs-back); border: 2px solid var(--gs-gold); border-radius: 0; }
+.look .wb button { background: var(--gs-back); color: var(--gs-text); border: 4px solid transparent; border-radius: 0; frame: calc(var(--gs-step) * 1.6); }
+.look .wb .geargrid button, .look .wb .stock button { frame: var(--gs-button-fw); }
+.look .wb button.on { color: var(--gs-gold); border-color: var(--gs-gold); frame: none; }
+.look .wb .key:not(.a):not(.b):not(.c) { background: var(--gs-back); color: var(--gs-gold); border: 2px solid var(--gs-gold); }
 ";
 
 pub const STYLE: Style = Style { sheets: &[SHEET], letters: [5.0, 6.2], look: &[LOOK] };

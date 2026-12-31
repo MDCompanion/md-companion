@@ -1,0 +1,143 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! What the pages do by themselves.
+
+use shared::added::{Added, Needs, Reviewed};
+
+pub static ADDED: Reviewed = Reviewed {
+    all: true,
+    list: &[
+        Added {
+            key: "panel-race",
+            label: "Race",
+            what: "Follow the cars on a map of the whole track as it fills in, with a bright ring around each player's car.",
+            when: "During a race",
+            needs: Needs::Panel("race"),
+        },
+        Added {
+            key: "panel-season",
+            label: "Season",
+            what: "Outside Vs. mode, see the planet, division, race number and each player's progress towards the points target.",
+            when: "Garage",
+            needs: Needs::Panel("season"),
+        },
+        Added {
+            key: "shop-panel",
+            label: "Shop",
+            what: "See the figures for the highlighted car or part, with changes to your current car's performance listed first.",
+            when: "Car or parts shop",
+            needs: Needs::Panel("shop"),
+        },
+        Added {
+            key: "track-items",
+            label: "Pickups and hazards",
+            what: "Race marks cash, repair kits, mines and oil while they lie on the track and shows a key for the marks in use.",
+            when: "During a race",
+            needs: Needs::Pages,
+        },
+        Added {
+            key: "standings",
+            label: "Laps and places",
+            what: "Race lists all four drivers by place with their lap or finish status and numbers the cars on the map after the start.",
+            when: "During a race",
+            needs: Needs::Pages,
+        },
+        Added {
+            key: "armour",
+            label: "Armour and wrecks",
+            what: "Race shows each car's remaining armour in coloured blocks and flags wrecks before the finish.",
+            when: "During a race",
+            needs: Needs::Pages,
+        },
+        Added {
+            key: "charges",
+            label: "Charges left",
+            what: "Race counts each player's remaining uses against the allowance for this lap and highlights empty supplies in red.",
+            when: "During a race",
+            needs: Needs::Pages,
+        },
+        Added {
+            key: "track-view",
+            label: "More of the track",
+            what: "A wider or taller view can show more road, cars and shots around you during a solo race. Split screen keeps its original view.",
+            when: "Solo race",
+            needs: Needs::Picture,
+        },
+        Added {
+            key: "shop-budget",
+            label: "Money after buying",
+            what: "Outside Vs. mode, Shop shows the price and how much you'd have left or need to save when it can read your balance.",
+            when: "Items for sale",
+            needs: Needs::Pages,
+        },
+        Added {
+            key: "shop-rivals",
+            label: "Rival comparison",
+            what: "Outside Vs. mode, Shop shows the computer drivers' figures alongside yours, including how they can change with your purchase.",
+            when: "Car or parts shop",
+            needs: Needs::Pages,
+        },
+        Added {
+            key: "shop-parts",
+            label: "Part upgrades",
+            what: "Shop explains what the next engine, armour, tyre or shock upgrade changes on the track, or tells you when you have the best part.",
+            when: "Parts shop",
+            needs: Needs::Pages,
+        },
+        Added {
+            key: "shop-weapons",
+            label: "Charges per lap",
+            what: "Shop compares uses per lap before and after buying a charge and tells you when you reach capacity.",
+            when: "Parts shop",
+            needs: Needs::Pages,
+        },
+        Added {
+            key: "shop-damage",
+            label: "Weapon damage",
+            what: "Shop shows damage per hit. Outside Vs. mode, it also counts hits to wreck a rival while you can still add charges.",
+            when: "Parts shop",
+            needs: Needs::Pages,
+        },
+        Added {
+            key: "shop-current",
+            label: "Next race setup",
+            what: "Pointing at the parts shop exit shows your current car's figures and weapon supplies.",
+            when: "Parts shop exit",
+            needs: Needs::Pages,
+        },
+        Added {
+            key: "shop-car",
+            label: "Weapons and oil",
+            what: "Shop lists the displayed car's equipment and can say whether it slips on oil when you're looking at a different car.",
+            when: "Car shop",
+            needs: Needs::Pages,
+        },
+        Added {
+            key: "lost-upgrades",
+            label: "Upgrades you lose",
+            what: "Outside Vs. mode, Shop totals the cost of upgrades you'd lose by replacing your car. This amount isn't a refund.",
+            when: "Car shop",
+            needs: Needs::Pages,
+        },
+        Added {
+            key: "shop-fitted",
+            label: "Fitted upgrades",
+            what: "When Shop can read your balance and upgrades, it counts extra charges you'd lose and lists fitted upgrades if space allows.",
+            when: "Solo car shop",
+            needs: Needs::Pages,
+        },
+        Added {
+            key: "points-needed",
+            label: "What you need",
+            what: "The Season page says what finishes are enough to move up, or that too few races are left. Not in Vs. mode.",
+            when: "Garage",
+            needs: Needs::Pages,
+        },
+        Added {
+            key: "prizes",
+            label: "Race prizes",
+            what: "Outside Vs. mode, Season shows the money and points for finishing first through fourth on this planet.",
+            when: "Garage",
+            needs: Needs::Pages,
+        },
+    ],
+};

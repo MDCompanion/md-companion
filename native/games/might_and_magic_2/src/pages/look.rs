@@ -5,8 +5,9 @@
 //! - the window: corners $084 to $087, edges $088 to $08B, and $081 plain blue, in colours 4 to 7 of the first
 //!   palette line.
 
-use mdpages::gamestyle::StyleFacts;
-use mdpages::ui::Look;
+use mdpages::gamestyle::{read_from, Source, StyleFacts};
+use mdpages::ui::{contrast, Look};
+use shared::Bytes;
 
 /// The character of each tile, from the first tile on; a space stands for a tile without a character here.
 const LETTERS: &str = "!\"”’'()*+,.-/:;0123456789✓ <=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_ abcdefghijklmnopqrstuvwxyz←→↑↓";
@@ -22,6 +23,31 @@ pub const FACTS: StyleFacts = StyleFacts {
     accept: carved,
     ..StyleFacts::new(0x0af, 0x5e, |code| LETTERS.chars().nth(code - 1).filter(|c| *c != ' '))
 };
+
+/// Before the first frame, read the same tiles the game loads at $4374. The unpacked picture
+/// starts with a tile count, then the game copies the next $2000 bytes to VRAM at $1000.
+pub(super) fn from_rom(rom: &[u8]) -> Option<Look> {
+    let block = rom.get(0x6e9a2..)?;
+    let packed = block.u32(0) as usize;
+    let unpacked = block.u32(4) as usize;
+    if packed != 0x936 || unpacked != 0x2002 {
+        return None;
+    }
+    let sheet = crate::foes::unpack(block.get(8..8 + packed)?, unpacked)?;
+    if sheet.u16(0) != 0x100 {
+        return None;
+    }
+    let mut vram = vec![0; 0x1000];
+    vram.extend_from_slice(&sheet[2..]);
+
+    // The menu takes the first palette line from $6F858 ($6FD4).
+    let mut cram = [0; 64];
+    for (colour, word) in cram.iter_mut().zip(rom.get(0x6f858..0x6f878)?.chunks_exact(2)) {
+        *colour = u16::from_be_bytes([word[0], word[1]]);
+    }
+    let look = read_from(&FACTS, &Source { vram: &vram, cram: &cram, reg: &[0; 24] })?;
+    (carved(&look) && contrast(look.text, look.back) >= 4.5).then_some(look)
+}
 
 /// True for the wooden frame round dark blue, false for another screen's graphics in the same tiles.
 fn carved(look: &Look) -> bool {

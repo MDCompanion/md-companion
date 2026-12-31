@@ -660,7 +660,7 @@ const beforePanel: PagePanel<View> = {
     if (v.compare) return table.draw(root, v, size, tools);
     const box = root.querySelector<HTMLElement>(".godsShop") ?? el("div", "ledger godsShop");
     if (drewAlready(box, 0, size)) return;
-    box.textContent = "In a shop, this page shows what a thing changes before you buy it.";
+    box.textContent = "Visit a shop to compare items before buying.";
     if (box.parentElement !== root) root.replaceChildren(box);
   },
 };

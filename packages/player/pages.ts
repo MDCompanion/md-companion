@@ -136,7 +136,7 @@ function gamePage(v: PageView): MenuPage {
       id: "reset",
       label: "Reset game",
       kind: "action",
-      hint: "Restart the game. Saves and save states are kept.",
+      hint: "Restart and lose unsaved progress. Saves and states stay intact.",
     },
     tweaksRow(v),
     // Only for a game module that can tell when the player is needed.

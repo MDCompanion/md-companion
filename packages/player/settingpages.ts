@@ -11,7 +11,7 @@ import {
   STRENGTH_HINT,
   STRENGTHS,
 } from "./filters.ts";
-import { companionChoices, PANELS_PLACE, SECOND_SCREEN_KEY } from "./menu.ts";
+import { companionChoices, OVER_PAUSE_KEY, PANELS_PLACE, SECOND_SCREEN_KEY } from "./menu.ts";
 import type { MenuChoice, MenuItem, MenuPage } from "./menu.ts";
 import { REWIND_CHOICES } from "./rewind.ts";
 import { CPU_SPEEDS, FAST_BUTTON, FAST_SPEEDS, GAME_SPEEDS } from "./speed.ts";
@@ -23,18 +23,16 @@ import { isDocked } from "./layouts.ts";
 import { pageHelpers } from "./pagekit.ts";
 import type { PageView } from "./pagekit.ts";
 
-/**
- * Display: everything about the screens. How much of the world is shown first (View, then Zoom: the
- * two rows changed most), then the Second screen page, Single screen for the overlay and Layout, how
- * the picture is drawn (Picture), then the game's own rows under its name.
- */
+/** Display starts with View and Zoom, followed by panels, picture settings and the game's own rows. */
 export function displayPage(id: string, v: PageView): MenuPage {
   const { settings, presentMode } = v;
-  const { choice } = pageHelpers(v);
+  const { choice, extraRows } = pageHelpers(v);
   // Filter and Screen effect: without WebGL only what CSS can do is offered, and a remembered
   // choice it cannot do is shown as what is actually drawn (the choice itself is kept).
   const mode = presentMode();
   const view = viewRows(v);
+  // The layer can change this outside the menu. Read it the same way as the Single screen page.
+  const pause = extraRows("single").find((row) => row.id === OVER_PAUSE_KEY)?.value;
   const picture: MenuItem[] = [
     {
       id: "filter",
@@ -46,19 +44,20 @@ export function displayPage(id: string, v: PageView): MenuPage {
     },
   ];
   if (mode === "gl") {
+    const effect = effectiveEffect(settings.effect, mode);
     picture.push({
       id: "effect",
       label: "Screen effect",
       kind: "choice",
-      value: effectiveEffect(settings.effect, mode),
+      value: effect,
       choices: effectChoices(mode),
-      hint: effectHint(settings.effect),
+      hint: effect === "none" ? "Choose Scanlines or CRT to adjust effect strength." : effectHint(effect),
     });
     // Always there, so the rows do not move under the pointer when an effect is switched on;
     // it cannot be chosen while there is no effect.
     picture.push({
       ...choice("strength", "Effect strength", STRENGTHS, STRENGTH_HINT),
-      disabled: effectiveEffect(settings.effect, mode) === "none",
+      disabled: effect === "none",
     });
   }
   return {
@@ -74,8 +73,8 @@ export function displayPage(id: string, v: PageView): MenuPage {
               "Zoom",
               ZOOM,
               settings.view === "fill"
-                ? `How big each game pixel is. Lower shows more of the map. Auto is ${v.autoZoomNow()}x on this screen.`
-                : "How big each game pixel is. Auto fits the screen, as Scaling says.",
+                ? `Lower the zoom to see more. Auto is ${v.autoZoomNow()}x on this screen.`
+                : "Auto fits the picture using your Scaling setting.",
             ),
           ]
         : []),
@@ -86,7 +85,7 @@ export function displayPage(id: string, v: PageView): MenuPage {
               "hudZoom",
               "Status and speech size",
               ZOOM,
-              "How big health, money and speech are in widescreen, apart from Zoom. Auto is one step above Zoom's Auto.",
+              "Resize health, money and speech independently of Zoom. Auto adds one step to automatic Zoom.",
             ),
           ]
         : []),
@@ -97,7 +96,8 @@ export function displayPage(id: string, v: PageView): MenuPage {
               id: "single",
               label: "Single screen",
               kind: "page" as const,
-              hint: "Choose panel shortcuts and whether opening panels over the game pauses play.",
+              detail: pause === "run" ? "Play with panels" : pause === "pause" ? "Pause with panels" : undefined,
+              hint: "Panel shortcuts and pause options.",
             },
           ]
         : []),
@@ -108,40 +108,25 @@ export function displayPage(id: string, v: PageView): MenuPage {
         kind: "choice",
         value: document.fullscreenElement ? "on" : "off",
         choices: OFF_ON,
-        hint: controllerFirst() ? "Use the whole screen." : "Use the whole screen. Also F11, Alt+Enter or a double click on the game.",
+        hint: controllerFirst() ? "Use the whole screen." : "Press F11 or Alt+Enter, or double-click the game.",
         group: "Picture",
       },
-      choice(
-        "scaling",
-        "Scaling",
-        SCALING,
-        "Fit: as big as the window, keeping its shape. Whole pixels: integer scaling, the sharpest, but it can leave a border.",
-      ),
+      choice("scaling", "Scaling", SCALING, "Fit keeps the picture's shape. Choose Whole pixels for sharper edges with a possible border."),
       choice(
         "shape",
         "Pixel shape",
         SHAPES,
-        "As on a TV: the shape a television gave it, so circles are round. Square pixels: a little sharper, but the image is slightly too narrow or too wide.",
+        "Choose As on a TV for round circles. Square pixels can look sharper but change the proportions.",
       ),
       ...picture,
-      choice(
-        "sprites",
-        "Sprite flicker",
-        SPRITES,
-        "As the console: the original sprite limit, so crowded lines flicker. Show all: removes the per-line sprite limit, which can reduce flicker.",
-      ),
+      choice("sprites", "Sprite flicker", SPRITES, "Show all lifts the console's sprite limit and can reduce flicker in busy scenes."),
       choice(
         "evenScroll",
         "Even scrolling",
         OFF_ON,
-        "For small regular jerks when the game scrolls on a 60 Hz screen at 100% speed. A picture may come a few thousandths of a second early. Game speed and sound stay the same.",
+        "Try this if scrolling stutters at 100% speed on a 60 Hz screen. Frames may appear slightly earlier. Speed and sound stay the same.",
       ),
-      choice(
-        "messages",
-        "On-screen messages",
-        MESSAGES,
-        "The short lines over the game. Only problems and answers leaves out notes such as Autosaved. Problems are always shown.",
-      ),
+      choice("messages", "On-screen messages", MESSAGES, "Hide notices like Autosaved. Problems always appear."),
       ...view.own,
     ],
   };
@@ -149,14 +134,17 @@ export function displayPage(id: string, v: PageView): MenuPage {
 
 /** The Second screen row (Display): its page, greyed when the game has no panels to place. */
 function secondRow(v: PageView): MenuItem {
-  const none = !secondPage("second", v).items.length;
+  const { items } = secondPage("second", v);
+  const panels = items.find((row) => row.id === PANELS_PLACE);
+  const place = panels?.choices?.find((c) => c.value === panels.value);
+  const auto = place?.value === "second";
   return {
     id: "second",
     label: "Second screen",
     kind: "page",
-    detail: none ? "No panels yet" : undefined,
-    disabled: none,
-    hint: "This game's panels: where they go and how they look.",
+    detail: !items.length ? "No panels yet" : auto ? "Auto" : place?.label,
+    disabled: !items.length,
+    hint: auto ? "Auto uses the second screen when available." : panels ? "Choose where panels appear." : undefined,
   };
 }
 
@@ -176,7 +164,7 @@ function layoutRow(v: PageView): MenuItem[] {
       label: "Layout",
       kind: "page",
       detail: besides ? "Beside the game" : LAYOUT_NAMES[shownLayout(mode, offered)],
-      hint: "How this screen is shared: the game alone, or panels beside it.",
+      hint: "Show the game alone or add panels beside it.",
     },
   ];
 }
@@ -195,34 +183,20 @@ function viewRows(v: PageView): { top: MenuItem[]; own: MenuItem[] } {
           "view",
           "View",
           viewChoices,
-          "Fill: as big as the window, showing more of the map; the game's boxes and menus stay in the middle. Original: the console's own image.",
+          settings.view === "original" ? "Show the original console picture." : "See more of the game. Menus stay centred.",
         ),
         // Only where the game's rules can keep parts of a map hidden until they have been seen.
         ...(state.wideView && state.wideView.showUnexplored !== undefined
-          ? [
-              choice(
-                "unexplored",
-                "Unexplored areas",
-                UNEXPLORED,
-                "Shown: the whole map around you. Hidden: only the parts you have already seen; the rest stays black.",
-              ),
-            ]
+          ? [choice("unexplored", "Unexplored areas", UNEXPLORED, "Shown reveals the surrounding map. Hidden blacks out unexplored areas.")]
           : []),
         // Only where the game's rules can move its status panel to the right edge.
         ...(state.wideView && state.wideView.panelAtRight !== undefined
-          ? [
-              choice(
-                "panelright",
-                "Status bars",
-                PANEL_RIGHT,
-                "Where the status bars sit in widescreen. At the right edge: moved aside, with the map drawn where they were.",
-              ),
-            ]
+          ? [choice("panelright", "Status bars", PANEL_RIGHT, "Move the bars to the right edge to see the map behind them.")]
           : []),
         // Only for games whose wide-view rules report when the party is on the world map.
         ...(hasWorldMap(state.wideView)
           ? [
-              choice("worldZoom", "Auto zoom on world map", OFF_ON, "On the world map, use World map zoom; elsewhere, your own Zoom."),
+              choice("worldZoom", "Auto zoom on world map", OFF_ON, "Use a separate zoom for the world map."),
               {
                 ...choice("worldZoomLevel", "World map zoom", ZOOM_STEPS, "The zoom used on the world map. Your own Zoom is kept."),
                 disabled: settings.worldZoom !== "on",
@@ -305,7 +279,7 @@ export function speedRow(v: PageView): MenuItem {
     label: "Speed and rewind",
     kind: "page",
     detail: speed?.label,
-    hint: "Rewind, game speed, fast forward and skipping the opening.",
+    hint: "Set play speed, fast forward and how far you can rewind.",
   };
 }
 
@@ -329,20 +303,20 @@ export function speedPage(id: string, v: PageView): MenuPage {
       "rewind",
       "Rewind",
       REWIND_CHOICES,
-      `How far back you can rewind. ${rewindHow ? `${rewindHow}; let go to play on.` : "Set a Rewind button in Controls > Shortcuts to use it."}`,
+      rewindHow ? `${rewindHow}. Release to resume.` : "Set a Rewind button in Controls > Shortcuts.",
     ),
-    choice("gameSpeed", "Game speed", GAME_SPEEDS, "Normal play speed; 100% is the console's. Sound plays only at 100%."),
+    choice("gameSpeed", "Game speed", GAME_SPEEDS, "100% is normal speed. Other speeds mute the sound."),
     choice(
       "fastButton",
       "Fast forward mode",
       FAST_BUTTON,
-      `Hold: fast while ${fastWhat} is held. Steps: each press goes up a step (2x, 4x, 8x, 16x, then normal); a long press${pad ? "" : ` or Shift+${keyOf("fast")}`} goes back to normal.${game.speedSteps ? " Steps is this game's default." : ""}`,
+      `Hold ${fastWhat} to run fast. In Steps, tap to cycle through 2x, 4x, 8x, 16x and normal. A long press${pad ? "" : ` or Shift+${keyOf("fast")}`} restores normal speed.${game.speedSteps ? " Steps is this game's default." : ""}`,
     ),
     choice(
       "fastSpeed",
       "Fast forward speed",
       FAST_SPEEDS,
-      `The speed in Hold mode${pad ? "" : `, held or kept on with Shift+${keyOf("fast")}`}. No sound while it runs.`,
+      `Applies in Hold mode${pad ? "" : ` (Shift+${keyOf("fast")} keeps it on)`}. Fast forward mutes sound.`,
     ),
     // Only when the game module can tell when the title screen is ready.
     ...(game.titleReady
@@ -361,11 +335,11 @@ export function systemRows(v: PageView): MenuItem[] {
         "console",
         "Console region",
         CONSOLE_CHOICES,
-        "Auto picks from the ROM: Europe 50 Hz, others 60 Hz. 60 Hz, 50 Hz and Japan force that console. Changing it resets the game.",
+        "Changing region resets the game. Auto uses 50 Hz for Europe and 60 Hz elsewhere.",
       ),
       group: "Console",
     },
-    choice("cpuSpeed", "Processor speed", CPU_SPEEDS, "Overclock the CPU so busy moments slow down less. 100% is the original."),
+    choice("cpuSpeed", "Processor speed", CPU_SPEEDS, "Raise above 100% to reduce slowdown in busy scenes. 100% is the original speed."),
   ];
 }
 
@@ -387,13 +361,11 @@ export function secondPage(id: string, v: PageView): MenuPage {
   const own = rows.filter((r) => !common.includes(r));
   if (places.length < 2 && !rows.length) return { id, title: "Second screen", why: "This game has no panels yet.", items: [] };
   const hints = [
-    "Hidden: the game only.",
-    state.companion ? `Beside the game: a column of panels${controllerFirst() ? "" : ` (${keyOf("companion")} shows or hides it)`}.` : "",
-    places.some((c) => c.value === "third") ? "Wide column: a third of the width, two panels stacked, the game a size smaller." : "",
-    places.some((c) => c.value === "window")
-      ? "In its own window: a separate window, for a second monitor; close it to bring them back."
-      : "",
-    twoScreens ? "On the second screen: panels, saves and Tweaks on the smaller screen; with one screen, the same as Hidden." : "",
+    "Hidden shows just the game.",
+    state.companion ? `Beside the game adds a column${controllerFirst() ? "" : ` (${keyOf("companion")} toggles it)`}.` : "",
+    places.some((c) => c.value === "third") ? "Wide column stacks two panels and shrinks the game." : "",
+    places.some((c) => c.value === "window") ? "Close a separate panel window to bring panels back." : "",
+    twoScreens ? "The second screen shows panels, saves and Tweaks. On one screen this acts like Hidden." : "",
   ];
   return {
     id,

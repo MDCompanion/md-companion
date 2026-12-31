@@ -1,6 +1,6 @@
 [package]
 name = "mdcompanion"
-version = "0.71.0"
+version = "0.72.0"
 edition = "2021"
 description = "MD Companion: the console, the games' own code, saves and settings behind one program"
 license = "GPL-3.0-only"
@@ -9,9 +9,16 @@ publish = false
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[features]
+default = ["mars"]
+# The 32X: the add-on, its games, and that its cartridges are accepted. Never one of these alone.
+mars = ["dep:md32x", "games/mars", "mdprogram/mars"]
+
 [dependencies]
-games = { path = "../games/all" }
+games = { path = "../games/all", default-features = false }
+md32x = { path = "../addon32x", optional = true }
 mdarchive = { path = "../archive" }
+mdcd = { path = "../addoncd" }
 mdengine = { path = "../engine" }
 mdhost = { path = "../host" }
 mdmenus = { path = "../menus" }
@@ -19,6 +26,7 @@ mdpages = { path = "../pages" }
 mdprogram = { path = "../program" }
 mdstate = { path = "../state" }
 mdui = { path = "../ui" }
+serde_json = "1"
 shared = { path = "../games/shared" }
 widescreen = { path = "../widescreen" }
 
@@ -26,4 +34,6 @@ widescreen = { path = "../widescreen" }
 png = "0.18"
 # Only a test writes the databases of an older version.
 rusqlite = { version = "0.44", features = ["bundled"] }
-serde_json = "1"
+# The guides' tables ask these two what a new playthrough starts with.
+phantasy_star_4 = { path = "../games/phantasy_star_4" }
+shining_force_2 = { path = "../games/shining_force_2" }

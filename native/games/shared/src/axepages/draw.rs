@@ -2,10 +2,10 @@
 //! The pages Fight, Magic and Journey, in plain pixels.
 
 use super::{AxeFoe, AxeHero, AxeView};
-use mdpages::sheet::{part, width, Sheet};
-use mdpages::ui::{small_width, SMALL_HIGH};
+use mdpages::sheet::{part, Sheet};
+use mdpages::ui::SMALL_HIGH;
 
-pub const BACK: u32 = 0x0b1018;
+const BACK: u32 = 0x0b1018;
 const PLATE: u32 = 0x18222f;
 const GROUND: u32 = 0x22301f;
 const LINE: u32 = 0x4d6480;
@@ -15,6 +15,9 @@ const HARM: u32 = 0xff9d3c;
 const BLOOD: u32 = 0xff5a4a;
 const EMPTY: u32 = 0x05080c;
 const PLAYER: [u32; 2] = [0x4aa8ff, 0x6df09a];
+/// The page's ground, plate, line and words, and the colours it means something by: what a game's look replaces.
+pub const OWN: [u32; 4] = [BACK, PLATE, LINE, TEXT];
+pub const MEANT: [u32; 5] = [GOLD, HARM, BLOOD, PLAYER[0], PLAYER[1]];
 /// A foe this strong or stronger is drawn large.
 const LARGE: i32 = 48;
 
@@ -36,12 +39,13 @@ pub fn nearest(v: &AxeView) -> Vec<&AxeFoe> {
     foes
 }
 
-pub fn fight(s: &mut Sheet, v: &AxeView, unit: f32) {
+/// `marks`: the foes are numbered. `themed`: the field and the empty part of a bar take the look's colours.
+pub fn fight(s: &mut Sheet, v: &AxeView, unit: f32, marks: bool, themed: bool) {
     let k = letters(s, unit);
     let pad = k * 3;
     // The ground seen from above: the screen's width across, the line of attack down.
     let high = (s.h as f32 * 0.3) as i32;
-    s.fill([0, 0, s.w, high], GROUND);
+    s.fill([0, 0, s.w, high], if themed { PLATE } else { GROUND });
     let mut foes = nearest(v);
     foes.truncate(6);
     let is_large = |f: &AxeFoe| f.full.unwrap_or(0) >= LARGE;
@@ -54,13 +58,14 @@ pub fn fight(s: &mut Sheet, v: &AxeView, unit: f32) {
         s.centred(words, [x, y, side, side], y + ((side - SMALL_HIGH * k) >> 1), k, BACK);
     };
     for (i, f) in foes.iter().enumerate() {
-        mark(f.x, f.z, &(i + 1).to_string(), if is_large(f) { GOLD } else { BLOOD });
+        let number = if marks { (i + 1).to_string() } else { String::new() };
+        mark(f.x, f.z, &number, if is_large(f) { GOLD } else { BLOOD });
     }
     for p in &v.players {
         mark(p.x, p.z, &format!("P{}", p.number), player_colour(p));
     }
     if foes.is_empty() {
-        s.centred("No foe on the screen.", [0, 0, s.w, s.h], high + pad * 3, k, TEXT);
+        s.centred("No foes in sight.", [0, 0, s.w, s.h], high + pad * 3, k, TEXT);
         return;
     }
     let parts = foes.iter().map(|f| if is_large(f) { 2 } else { 1 }).sum::<i32>().max(4);
@@ -75,15 +80,21 @@ pub fn fight(s: &mut Sheet, v: &AxeView, unit: f32) {
         let most = if is_large(f) { k * 2 } else { part(k, 1.5) };
         let big = most.min((h - pad) / SMALL_HIGH).max(1);
         let at = y + k + ((h - k - SMALL_HIGH * big) >> 1);
-        s.text(&(i + 1).to_string(), pad, at, big, rgb);
+        if marks {
+            s.text(&(i + 1).to_string(), pad, at, big, rgb);
+        }
         let full = f.full.filter(|&full| full != 0);
         let count = full.map_or(format!("{} left", f.left), |full| format!("{} of {full}", f.left));
-        let count_at = s.w - pad - width(&count, big);
+        let count_at = s.w - pad - s.width(&count, big);
         s.text(&count, count_at, at, big, TEXT);
-        let from = pad * 2 + small_width("8") * big + pad;
+        // Without the number the bar takes its room.
+        let from = if marks { pad * 2 + s.width("8", big) + pad } else { pad };
         let wide = count_at - from - pad * 2;
         if let Some(full) = full.filter(|_| wide > 0) {
-            s.fill([from, at, wide, SMALL_HIGH * big], EMPTY);
+            s.fill([from, at, wide, SMALL_HIGH * big], if themed { BACK } else { EMPTY });
+            if themed {
+                s.frame([from, at, wide, SMALL_HIGH * big], k, LINE);
+            }
             let left = (wide * f.left) as f32 / full as f32;
             s.fill([from, at, left.round() as i32, SMALL_HIGH * big], rgb);
         }
@@ -91,13 +102,17 @@ pub fn fight(s: &mut Sheet, v: &AxeView, unit: f32) {
     }
 }
 
-/// What the next cast does, and what one more would do.
-fn spell_words(p: &AxeHero) -> Vec<String> {
+/// What the next cast does, and what one more would do. Without the forecast, only that there is nothing to cast.
+fn spell_words(p: &AxeHero, forecast: bool) -> Vec<String> {
     let (Some(harm), Some(most)) = (p.harm, p.most) else { return Vec::new() };
     let of = |held: usize, all: &[i32]| all.get(held).copied().unwrap_or(0);
     let held = p.magic as usize;
     let now = of(held, harm);
     let mut lines = vec![if now != 0 { format!("Cast now: each foe loses {now}") } else { "No magic to cast.".into() }];
+    if !forecast {
+        lines.retain(|_| now == 0);
+        return lines;
+    }
     let spent = p.spends.map_or(0, |all| of(held, all));
     if spent != 0 {
         lines.push(format!("That cast uses {spent}."));
@@ -111,8 +126,9 @@ fn spell_words(p: &AxeHero) -> Vec<String> {
     lines
 }
 
-/// `word`: what the game's magic is counted in, such as "Magic books".
-pub fn magic(s: &mut Sheet, v: &AxeView, unit: f32, word: &str) {
+/// `word`: what the game's magic is counted in, such as "Magic books". `forecast`: what a cast would do is said.
+/// `themed`: in the game's own letters, a line too long for its column takes two rather than smaller letters.
+pub fn magic(s: &mut Sheet, v: &AxeView, unit: f32, word: &str, forecast: bool, themed: bool) {
     let k = letters(s, unit);
     let pad = k * 3;
     let wide = s.w / (v.players.len() as i32).max(1);
@@ -134,11 +150,20 @@ pub fn magic(s: &mut Sheet, v: &AxeView, unit: f32, word: &str) {
         }
         y += high + pad * 2;
         let held = p.most.map_or(format!("{word}: {}", p.magic), |most| format!("{word}: {} of {most}", p.magic));
-        s.say(&held, x + pad, y, w, k * 2, GOLD);
-        y += SMALL_HIGH * k * 2 + pad * 3;
-        for words in spell_words(p) {
-            s.say(&words, x + pad, y, w, part(k, 1.5), TEXT);
-            y += SMALL_HIGH * k + pad * 3;
+        let wrap = |s: &Sheet, words: &str| themed && s.width(words, k) > w;
+        if wrap(s, &held) {
+            y = s.write(&held, x + pad, y, w, k, GOLD) + pad * 3;
+        } else {
+            s.say(&held, x + pad, y, w, k * 2, GOLD);
+            y += SMALL_HIGH * k * 2 + pad * 3;
+        }
+        for words in spell_words(p, forecast) {
+            if wrap(s, &words) {
+                y = s.write(&words, x + pad, y, w, k, TEXT) + pad * 2;
+            } else {
+                s.say(&words, x + pad, y, w, part(k, 1.5), TEXT);
+                y += SMALL_HIGH * k + pad * 3;
+            }
         }
     }
 }
@@ -171,5 +196,19 @@ pub fn journey(s: &mut Sheet, v: &AxeView, unit: f32) {
     }
     if let Some(continues) = v.continues {
         row(format!("Continues: {continues}"), TEXT);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn without_the_forecast_only_an_empty_hand_is_told() {
+        let hero = |magic| AxeHero { magic, most: Some(2), harm: Some(&[0, 4, 8]), spends: Some(&[0, 1, 2]), ..AxeHero::default() };
+        assert_eq!(spell_words(&hero(1), true), ["Cast now: each foe loses 4", "That cast uses 1.", "With one more: loses 8"]);
+        assert_eq!(spell_words(&hero(1), false), Vec::<String>::new());
+        assert_eq!(spell_words(&hero(2), false), Vec::<String>::new());
+        assert_eq!(spell_words(&hero(0), false), ["No magic to cast."]);
     }
 }

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Looking round with the right stick, and gliding on a shoulder. The game moves its picture to a side while C and that side
+//! Looking round with the right stick, and gliding on a fourth button. The game moves its picture to a side while C and that side
 //! are held, up while Up is held, and down while Down is. C stops a running Bubsy dead, and in the air it takes the
 //! steering away, so the stick looks only while he is on the ground and nothing else is held. X, Y and Z, which the game's
 //! three-button pad does not have, stand for gliding and for looking left and right. The game's memory is only read.

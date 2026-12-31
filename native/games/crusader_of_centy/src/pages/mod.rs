@@ -11,7 +11,7 @@ use art::Art;
 use mdpages::explored::{Cells, Explored};
 use mdpages::map::MapView;
 use mdpages::ui::{Gesture, Look, Page, Unseen};
-use mdpages::{Act, Console, Entry, Game, Kept, Room, Style, Wanted};
+use mdpages::{Act, Console, Entry, Game, Kept, Now, Room, Style, Wanted};
 use shared::pages::PictureShown;
 use shared::serde_json::{self, Value};
 use shared::watched::Watched;
@@ -55,6 +55,8 @@ pub struct Pages {
     pub watched: Watched<Reader>,
     last: Option<Views>,
     differs: bool,
+    room_info: bool,
+    auto_partners: bool,
     /// The number of the next frame, unless another moment is loaded.
     next: Option<u64>,
     art: Art,
@@ -64,6 +66,8 @@ pub struct Pages {
     cells: Option<(i32, i32, Cells)>,
     /// The game's own look, read from the cartridge at the first frame.
     look: Option<Option<Look>>,
+    /// Whether this cartridge has the tables of the places, and the one of the pairs, where the pages look for them.
+    tables: Option<(bool, bool)>,
 }
 
 /// What a page is written from.
@@ -74,6 +78,12 @@ pub struct Sight<'a> {
 }
 
 impl Pages {
+    /// Read once on opening, or at the first frame for callers without a cartridge at construction.
+    pub(crate) fn prepare_look(&mut self, rom: &[u8]) {
+        self.look.get_or_insert_with(|| style::look(rom));
+        self.tables.get_or_insert_with(|| (crate::places::tables(rom).is_some(), crate::animals::combos(rom).is_some()));
+    }
+
     /// `ratio` is that of the screen; `run` any number, another one each time the program runs.
     pub fn new(kept: &Kept, ratio: f32, run: u32) -> Pages {
         let mut reader = Reader::default();
@@ -84,12 +94,15 @@ impl Pages {
             watched: Watched::new(reader),
             last: None,
             differs: true,
+            room_info: kept.is_on(crate::ROOM_INFO.name, false),
+            auto_partners: kept.is_on(crate::AUTO_PARTNERS.name, true),
             next: None,
             art: Art::new(run),
             view: MapView::new(ratio),
             unseen: None,
             cells: None,
             look: None,
+            tables: None,
         }
     }
 
@@ -115,10 +128,24 @@ impl Game for Pages {
     const STYLE: Style = style::STYLE;
 
     fn after_frame(&mut self, c: &Console, kept: &mut Kept) {
-        self.look.get_or_insert_with(|| style::look(c.rom));
+        self.prepare_look(c.rom);
+        self.auto_partners = kept.is_on(crate::AUTO_PARTNERS.name, true);
+        let room_info = kept.is_on(crate::ROOM_INFO.name, false);
+        if self.room_info != room_info {
+            self.room_info = room_info;
+            self.differs = true;
+        }
         if self.next.replace(c.frame + 1).is_some_and(|next| next != c.frame) {
             self.watched.view.jumped();
             self.art.reset();
+            // The next reading can be a few frames away. Retire the old goal
+            // and its marker together as soon as a different moment loads.
+            if let Some(seen) = self.watched.seen_mut() {
+                seen.next = None;
+                seen.map = None;
+                self.last = None;
+                self.differs = true;
+            }
         }
         self.watched.view.watch(c.ram, c.vdp);
         self.watched.view.picture = PictureShown::of(kept);
@@ -142,6 +169,20 @@ impl Game for Pages {
         self.look.as_ref()?.as_ref()
     }
 
+    fn added_now(&self, key: &str) -> Now {
+        let chosen = |on: bool| Now::Chosen(if on { "On" } else { "Off" }.into());
+        let (places, pairs) = self.tables.unwrap_or((true, true));
+        let reader = &self.watched.view;
+        match key {
+            "secrets" | "way-mark" | "exits" if !places => Now::Absent,
+            "panel-partners" | "pairs" | "swap" | "forward" | "tried" if !pairs => Now::Absent,
+            "secrets" => chosen(reader.things),
+            "way" => chosen(reader.way),
+            "pairs" => chosen(reader.pairs),
+            _ => Now::Unknown,
+        }
+    }
+
     fn entries(&self) -> Vec<Entry> {
         vec![Entry::new("map", "Map"), Entry::new("next", "Next"), Entry::new("partners", "Partners")]
     }
@@ -149,7 +190,8 @@ impl Game for Pages {
     /// The animal menu is where pairs are chosen.
     fn wanted(&self) -> Option<Wanted> {
         let partners = &self.watched.seen()?.partners;
-        (partners.menu && !partners.animals.is_empty()).then_some(Wanted { page: "partners", scene: "" })
+        (self.auto_partners && partners.menu && !partners.animals.is_empty())
+            .then_some(Wanted { page: "partners", scene: "" })
     }
 
     fn page<'a>(&'a self, id: &str, room: Room<'a>, p: &mut P<'a>) {
@@ -160,8 +202,8 @@ impl Game for Pages {
             ("partners", _) => cards::partners(p, &v.partners, v.all_pairs),
             ("map", Views { map: Some(here), next, .. }) => map::map(p, s, here, next.as_ref()),
             ("next", Views { next: Some(next), .. }) => cards::next(p, next),
-            ("map", _) => waiting(p, "The map shows once a game is under way."),
-            _ => waiting(p, "This page follows the story once a game is under way."),
+            ("map", _) => waiting(p, "Start a game to see the map."),
+            _ => waiting(p, "Start a game to follow the story."),
         }
     }
 

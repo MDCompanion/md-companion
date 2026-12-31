@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Gauntlet IV (Tengen, 1993). Addresses are those of the US/Europe release.
 
+pub mod added;
 pub mod game;
 pub mod maze;
 pub mod pages;
@@ -25,7 +26,7 @@ static PAGES: Pages = Pages {
     rows: &[THEME],
     squares: Squares { left: false, top: false },
     open: |with| {
-        let game = pages::Pages::new(&with.kept, with.screen.ratio, with.run);
+        let game = pages::Pages::new(&with.kept, with.screen.ratio, with.run).with_rom(with.rom, &with.kept);
         with.show(game)
     },
     earlier: None,

@@ -117,7 +117,7 @@ function picture(root: HTMLElement, view: unknown, size: PanelSize, draw: (s: Sh
   canvas.getContext("2d")?.putImageData(new ImageData(new Uint8ClampedArray(sheet.px.buffer), w, h), 0, 0);
 }
 const note = (root: HTMLElement): void => {
-  root.replaceChildren(el("div", "street-status", "This page fills when a stage starts."));
+  root.replaceChildren(el("div", "street-status", "Enter a stage."));
 };
 
 const old = panel(status);

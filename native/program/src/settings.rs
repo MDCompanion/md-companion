@@ -72,6 +72,8 @@ pub enum When {
     SlowDown,
     /// The game's menus can be tapped or typed in. The label and the hint come from the game.
     MenuInput,
+    /// The game lets the player choose between its own use of the right stick and the tabs.
+    RightStick,
     /// A name can be typed.
     Typing,
     /// The device has a touch screen.
@@ -129,129 +131,132 @@ const ROW: Setting = Setting {
 /// In the order of the menu.
 pub const ALL: &[Setting] = &[
     Setting { key: "slot", label: "State slot", choices: SLOTS, normal: "0", per_game: true, group: Some("Save states"),
-        hint: "The slot Save state and Load state use.", ..ROW },
+        hint: "Slot for saving and loading.", ..ROW },
     Setting { key: "volume", label: "Volume", group: Some("Play"), normal: "0.5",
         choices: &[("0", "Off"), ("0.25", "Quiet"), ("0.5", "Normal"), ("1", "Loud")],
         hint: "The game's music and effects.", ..ROW },
     Setting { key: "slowdown", normal: "on", per_game: true, under_game: true, when: When::SlowDown, ..ROW },
 
     Setting { key: "exitsave", label: "Auto save state on exit", page: Page::AllStates, group: Some("Leaving and coming back"),
-        hint: "Save an Exit state when you leave the game or the app. The twelve slots are untouched.", ..ROW },
+        hint: "Save on exit without using a slot.", ..ROW },
     Setting { key: "exitload", label: "Auto load state on start", page: Page::AllStates,
-        hint: "Resume from the Exit state when you start this game again.", ..ROW },
+        hint: "Resume where you left off.", ..ROW },
     Setting { key: "autosave", label: "How often", page: Page::Autosave, normal: "5",
         choices: &[("0", "Off"), ("1", "Every minute"), ("5", "Every 5 minutes"), ("10", "Every 10 minutes")],
-        hint: "How often a save state is made while you play. The last 3 are kept; the twelve slots and the game's own saves are untouched.", ..ROW },
+        hint: "Keeps the last 3 autosaves separate from your slots and in-game saves.", ..ROW },
 
     Setting { key: "rewind", label: "Rewind", page: Page::Speed, normal: "0.5",
         choices: &[("0", "Off"), ("0.25", "15 seconds"), ("0.5", "30 seconds"), ("1", "1 minute"), ("2", "2 minutes"), ("5", "5 minutes")],
-        hint: "How far back you can rewind. Hold {rewind} to rewind; let go to play on.", ..ROW },
+        hint: "Hold {rewind} to rewind. Release to resume.", ..ROW },
     Setting { key: "gameSpeed", label: "Game speed", page: Page::Speed, normal: "1",
         choices: &[("0.5", "50%"), ("0.75", "75%"), ("1", "100%"), ("1.25", "125%"), ("1.5", "150%"), ("2", "200%")],
-        hint: "Normal play speed; 100% is the console's. Sound plays only at 100%.", ..ROW },
+        hint: "100% is normal speed. Other speeds mute sound.", ..ROW },
     Setting { key: "fastButton", label: "Fast forward mode", page: Page::Speed, normal: "hold", per_game: true,
         choices: &[("hold", "Hold"), ("steps", "Steps")],
-        hint: "Hold: fast while {fast} is held. Steps: each press goes up a step (2x, 4x, 8x, 16x, then normal); a long press goes back to normal.", ..ROW },
+        hint: "Hold {fast} to speed up. In Steps, tap for 2x, 4x, 8x, 16x or normal. Hold to reset speed.", ..ROW },
     Setting { key: "fastSpeed", label: "Fast forward speed", page: Page::Speed, normal: "8",
         choices: &[("2", "2x"), ("4", "4x"), ("8", "8x"), ("16", "16x")],
-        hint: "The speed in Hold mode. No sound while it runs.", ..ROW },
+        hint: "Hold mode only. Mutes sound.", ..ROW },
     Setting { key: "skipOpening", label: "Skip the opening", page: Page::Speed, per_game: true, when: When::TitleReady,
-        hint: "Fast-forward the logos and intro to the title screen.", ..ROW },
+        hint: "Fast-forward to the title screen.", ..ROW },
 
     Setting { key: "view", label: "View", page: Page::Display, group: Some("How much you see"), normal: "fill", per_game: true,
         choices: &[("fill", "Fill"), ("original", "Original")], when: When::Wide,
-        hint: "Fill: as big as the window, showing more of the map; the game's boxes and menus stay in the middle. Original: the console's own image.", ..ROW },
+        hint: "Fill shows more of the map and keeps menus centred. Original shows the console view.", ..ROW },
     Setting { key: "zoom", label: "Zoom", page: Page::Display, normal: "0", per_game: true, choices: ZOOM, when: When::Wide,
-        hint: "How big each game pixel is. Lower shows more of the map.", ..ROW },
+        hint: "Zoom out to see more.", ..ROW },
     Setting { key: "hudZoom", label: "Status and speech size", page: Page::Display, normal: "0", per_game: true, choices: ZOOM, when: When::OwnSizes,
-        hint: "How big health, money and speech are in widescreen, apart from Zoom. Auto is one step above Zoom's Auto.", ..ROW },
+        hint: "With Fill and At the edges, set one size for health, money and speech without changing Zoom. Auto goes one step above Auto zoom if it fits.", ..ROW },
     // The menu shows Second screen, Single screen and Layout here, under "Screens and panels", then Full screen under "Picture".
     Setting { key: "scaling", label: "Scaling", page: Page::Display, normal: "fit", choices: &[("fit", "Fit"), ("whole", "Whole pixels")],
-        hint: "Fit: as big as the window, keeping its shape. Whole pixels: integer scaling, the sharpest, but it can leave a border.", ..ROW },
+        hint: "Fit keeps the image shape. Whole pixels give sharper edges but may leave a border.", ..ROW },
     Setting { key: "shape", label: "Pixel shape", page: Page::Display, normal: "tv", choices: &[("tv", "As on a TV"), ("square", "Square pixels")],
-        hint: "As on a TV: the shape a television gave it, so circles are round. Square pixels: a little sharper, but the image is slightly too narrow or too wide.", ..ROW },
+        hint: "TV keeps circles round. Square pixels look sharper but can stretch the image.", ..ROW },
     Setting { key: "filter", label: "Filter", page: Page::Display, normal: "sharp",
         choices: &[("sharp", "Sharp"), ("sharp-bilinear", "Sharp bilinear"), ("bilinear", "Bilinear"), ("scale2x", "Scale2x"), ("xbr", "xBR")], ..ROW },
     Setting { key: "effect", label: "Screen effect", page: Page::Display, normal: "none",
         choices: &[("none", "None"), ("scanlines", "Scanlines"), ("crt", "CRT")], ..ROW },
     Setting { key: "strength", label: "Effect strength", page: Page::Display, normal: "light", choices: &[("light", "Light"), ("strong", "Strong")],
-        hint: "How strong the screen effect is. Strong is darker between the lines.", ..ROW },
+        hint: "Strong makes the gaps between lines darker.", ..ROW },
     Setting { key: "sprites", label: "Sprite flicker", page: Page::Display, normal: "console", per_game: true,
         choices: &[("console", "As the console"), ("all", "Show all")],
-        hint: "As the console: the original sprite limit, so crowded lines flicker. Show all: removes the per-line sprite limit, which can reduce flicker.", ..ROW },
+        hint: "Show all can reduce flicker in crowded scenes.", ..ROW },
     Setting { key: "evenScroll", label: "Even scrolling", page: Page::Display,
-        hint: "For small regular jerks when the game scrolls on a 60 Hz screen at 100% speed. A picture may come a few thousandths of a second early. Game speed and sound stay the same.", ..ROW },
+        hint: "Smooths scrolling at 60 Hz and 100% speed. Game speed and sound stay the same.", ..ROW },
     Setting { key: "messages", label: "On-screen messages", page: Page::Display, normal: "all",
         choices: &[("all", "All"), ("problems", "Only problems and answers")],
-        hint: "The short lines over the game. Only problems and answers leaves out notes such as Autosaved. Problems are always shown.", ..ROW },
+        hint: "Hide routine messages like Autosaved. Problems always appear.", ..ROW },
     Setting { key: "unexplored", label: "Unexplored areas", page: Page::Display, normal: "on", per_game: true, under_game: true,
         choices: &[("on", "Shown"), ("off", "Hidden")], when: When::Unexplored,
-        hint: "Shown: the whole map around you. Hidden: only the parts you have already seen; the rest stays black.", ..ROW },
+        hint: "Hidden keeps unseen areas black. Shown reveals the surrounding map.", ..ROW },
     Setting { key: "panelright", label: "Status bars", page: Page::Display, per_game: true, under_game: true,
         choices: &[("off", "In the middle"), ("on", "At the right edge")], when: When::PanelAtRight,
-        hint: "Where the status bars sit in widescreen. At the right edge: moved aside, with the map drawn where they were.", ..ROW },
+        hint: "Move the bars right to see more map.", ..ROW },
     Setting { key: "worldZoom", label: "Auto zoom on world map", page: Page::Display, per_game: true, under_game: true, when: When::WorldMap,
-        hint: "On the world map, use World map zoom; elsewhere, your own Zoom.", ..ROW },
+        hint: "Switch zoom levels on the world map.", ..ROW },
     Setting { key: "worldZoomLevel", label: "World map zoom", page: Page::Display, normal: "3", per_game: true, under_game: true,
         choices: ZOOM.split_at(1).1, when: When::WorldMap,
-        hint: "The zoom used on the world map. Your own Zoom is kept.", ..ROW },
+        hint: "Applies only to the world map.", ..ROW },
     Setting { key: "panels", label: "Status bars", page: Page::Display, normal: "edges", under_game: true,
         choices: &[("edges", "At the edges"), ("middle", "In the middle")], when: When::MovesPanels,
-        hint: "Where the game's status bars and boxes go in widescreen.", ..ROW },
+        hint: "Position bars and boxes in widescreen.", ..ROW },
     Setting { key: "margin", kept: "psc.margin", label: "Dashboard beside the picture", page: Page::Display, normal: "on", under_game: true,
-        when: When::Dashboard, hint: "Show the game's stats and goal in the empty space at the left.", ..ROW },
+        when: When::Dashboard, hint: "On one screen, show available game details if there's room on the left.", ..ROW },
     Setting { key: "refreshRate", label: "Screen refresh", page: Page::Display, normal: "60", under_game: true,
         choices: &[("60", "60 Hz"), ("device", "Device default")], when: When::Android,
         hint: "Ask for 60 Hz or let your device choose. Game speed stays the same.", ..ROW },
     Setting { key: "screenSleep", label: "Screen sleep", page: Page::Display, normal: "auto", under_game: true,
         choices: &[("auto", "Auto"), ("device", "Device setting"), ("1", "1 minute"), ("3", "3 minutes"), ("5", "5 minutes"),
             ("10", "10 minutes"), ("15", "15 minutes"), ("30", "30 minutes"), ("never", "Never")], when: When::Android,
-        hint: "How long the app keeps the screen on after your last press or touch; then your device's own screen time starts. Auto: 10 minutes while a game runs, not at all in the list, in menus or while paused. Device setting: not at all. Never: on as long as the app is in front.", ..ROW },
+        hint: "Delay sleep after your last input. Auto adds 10 minutes during play only. Device setting adds none. Never keeps the screen on while the app is in front.", ..ROW },
 
     // The row Panels sets this together with the layout: see `Settings::panels_place`.
     Setting { key: "secondScreen", label: "Second screen", page: Page::SecondScreen, choices: &[("auto", "Auto"), ("off", "Off")], when: When::Android,
-        hint: "Auto: panels, saves and Tweaks on the smaller screen when there are two; they pause while it is off. Off: one screen only.", ..ROW },
+        hint: "Auto shows panels, saves and Tweaks on the second screen. Turning that screen off pauses its updates.", ..ROW },
     Setting { key: "tall", kept: "tall.*", label: "Table", page: Page::SecondScreen, normal: "whole", under_game: true,
         choices: &[("whole", "Whole table"), ("wide", "Full width"), ("one", "One screen")], when: When::TallTable,
-        hint: "Whole table: all of it over both screens. Full width: bigger, over both screens, and it scrolls with the ball. One screen: the ordinary picture.", ..ROW },
+        hint: "Whole table spans both screens. Full width follows the ball. One screen restores the original view.", ..ROW },
     Setting { key: "tallGap", kept: "tall.*.gap", label: "Table behind the hinge", page: Page::SecondScreen, normal: "0", under_game: true,
         choices: HINGE, when: When::TallTable,
-        hint: "Raise it until a slanting wall runs straight on from one screen to the other. An arrow shows where the ball is behind it.", ..ROW },
+        hint: "Increase until walls line up across the hinge. An arrow tracks the hidden ball.", ..ROW },
     Setting { key: "tallSize", kept: "tall.*.size", label: "Lower half's size", page: Page::SecondScreen, normal: "0", under_game: true,
         choices: &[("-15", "-15%"), ("-10", "-10%"), ("-5", "-5%"), ("0", "Measured"), ("5", "+5%"), ("10", "+10%"), ("15", "+15%")], when: When::TallTable,
-        hint: "Change it only if the table is wider on one screen than on the other.", ..ROW },
+        hint: "Match the table width on both screens.", ..ROW },
 
     Setting { key: "overPause", kept: "psc.over.pause", label: "Pause while panels are open", page: Page::SingleScreen, normal: "pause",
         choices: &[("pause", "On"), ("run", "Off")], hint: "Pause the game while panels are open ({panels}).", ..ROW },
     Setting { key: "overTabs", kept: "psc.over.tabs", label: "Panel shortcuts", page: Page::SingleScreen,
         choices: &[("on", "Squares"), ("off", "One button"), ("hidden", "Hidden")], when: When::Panels,
-        hint: "Squares: a button per panel where there is room. One button: a single Panels button. Hidden: none; {panels} still opens them.", ..ROW },
+        hint: "Squares give each panel a button if space allows. {panels} works even when shortcuts are hidden.", ..ROW },
 
     Setting { key: "touch", label: "Touch buttons", page: Page::Controls, normal: "auto", choices: &[("auto", "Auto"), ("on", "On"), ("off", "Off")], when: When::Touch,
-        hint: "Auto: always hidden on Retroid Pocket Flip 2 and Duo. Elsewhere, hidden while a controller is in use, and a tap on the screen shows them. All games.", ..ROW },
+        hint: "Auto hides buttons on Flip 2 and Duo. Elsewhere, a controller hides them and a tap shows them. Applies to all games.", ..ROW },
     Setting { key: "typebar", label: "Type a name", page: Page::Controls, normal: "on", when: When::Typing,
-        hint: "On the naming screen, choose the box to type a name. Done enters it with the game's buttons.", ..ROW },
+        hint: "Select the name box to type. Done enters the name.", ..ROW },
     Setting { key: "menuinput", page: Page::Controls, per_game: true, under_game: true, when: When::MenuInput, ..ROW },
+    Setting { key: "rightStick", label: "Right stick", page: Page::Controls, normal: "tabs", per_game: true, under_game: true,
+        choices: &[("tabs", "Tabs"), ("aim", "Aim")], when: When::RightStick,
+        hint: "Choose whether left and right switch tabs or fire.", ..ROW },
 
     Setting { key: "console", label: "Console region", page: Page::Advanced, group: Some("Console"), normal: "auto",
         choices: &[("auto", "Auto"), ("60", "60 Hz"), ("50", "50 Hz"), ("japan", "Japan")],
-        hint: "Auto picks from the ROM: Europe 50 Hz, others 60 Hz. 60 Hz, 50 Hz and Japan force that console. Changing it resets the game.", ..ROW },
+        hint: "Auto uses 50 Hz for Europe and 60 Hz elsewhere. Changing region resets the game.", ..ROW },
     Setting { key: "cpuSpeed", label: "Processor speed", page: Page::Advanced, normal: "1",
         choices: &[("1", "100%"), ("1.5", "150%"), ("2", "200%")],
-        hint: "Overclock the CPU so busy moments slow down less. 100% is the original.", ..ROW },
-    Setting { key: "log", label: "Log", page: Page::Advanced, group: Some("Diagnostics"), hint: "Show the input and error log over the foot of the game.", ..ROW },
-    Setting { key: "input", label: "Input display", page: Page::Advanced, hint: "Show the buttons the game receives, and the controller's name.", ..ROW },
+        hint: "Increase to reduce slowdown. 100% is the original speed.", ..ROW },
+    Setting { key: "log", label: "Log", page: Page::Advanced, group: Some("Diagnostics"), hint: "Show inputs and errors at the bottom.", ..ROW },
+    Setting { key: "input", label: "Input display", page: Page::Advanced, hint: "Show button presses and controller name.", ..ROW },
     Setting { key: "fps", label: "Frame rate", page: Page::Advanced,
-        hint: "Show the game's rate, new pictures, frame time and image size.", ..ROW },
+        hint: "Show frame rates, frame time and image size.", ..ROW },
     Setting { key: "gpu", label: "Widescreen on GPU", page: Page::Advanced, normal: "on", when: When::Wide,
-        hint: "Draw the Fill map on the GPU (much faster at Zoom 1x). Turn off if the edges look wrong.", ..ROW },
+        hint: "Speeds up Fill at 1x zoom. Turn off if edges look wrong.", ..ROW },
     Setting { key: "markbutton", label: "Mark button", page: Page::TestReport,
-        hint: "Mark while playing: a Mark button on the touch screen, or Select with Y on a controller.", ..ROW },
+        hint: "Tap Mark or press Select + Y during play.", ..ROW },
     Setting { key: "secondScreenWay", label: "Second screen way", page: Page::Advanced, normal: "presentation",
         choices: &[("presentation", "Presentation"), ("activity", "Activity")], when: When::Android,
-        hint: "Debug: how the panels reach the second screen. Presentation: a window that never takes the controller (Activity if Android refuses). Activity: a second part of the app.", ..ROW },
+        hint: "Presentation keeps controller focus on the game. Android may switch to Activity if needed.", ..ROW },
     Setting { key: "secondScreenEdgeCheck", label: "Second screen edge check", page: Page::Advanced, when: When::Android,
-        hint: "Debug: colour each layer of the second screen to find a gap at an edge.", ..ROW },
+        hint: "Colour each layer to spot gaps at the edges.", ..ROW },
 ];
 
 /// A row that a single game adds.
@@ -289,13 +294,13 @@ pub struct GameTraits {
 const FIRST_GAME: &str = "phantasy-star-4";
 
 impl GameTraits {
-    /// `extras`: this copy gets the game's widescreen.
-    pub fn of(facts: &Facts, extras: bool) -> GameTraits {
+    /// `extras` and `version` are those of the copy.
+    pub fn of(facts: &Facts, extras: bool, version: &str) -> GameTraits {
         let (game, listed) = (facts.game, facts.listed);
         GameTraits {
             id: game.id.into(),
             first: game.id == FIRST_GAME,
-            wide: extras && listed.wide,
+            wide: facts.wide(extras, version),
             speed_steps: game.speed_steps,
             taps: listed.typing,
             taps_with_touch: listed.taps,
@@ -303,6 +308,11 @@ impl GameTraits {
             defaults: game.settings.0.iter().map(|(key, value)| (key.to_string(), value.to_string())).collect(),
             ..GameTraits::default()
         }
+    }
+
+    /// The game has the setting Right stick. It says so by a starting value for it in `facts::Game::settings`.
+    pub fn chooses_right_stick(&self) -> bool {
+        self.defaults.iter().any(|(key, _)| key == "rightStick")
     }
 }
 
@@ -506,6 +516,25 @@ impl Settings {
         at.insert(game.into(), now as f64);
         self.set_table(PLAYED_AT, &at);
         self.set_raw("psc.lastGame", Some(game));
+    }
+
+    /// Takes over what the player chose while the program did not know this cartridge, stored under its checksum id `old`,
+    /// where nothing is stored for `game` yet. Only the settings that every game has. The old ones stay for older versions.
+    /// Nothing if the game was played here before or has `other_states`: another copy was known already, and its slot is the
+    /// default if none is stored.
+    pub fn become_known(&mut self, old: &str, game: &str, other_states: impl FnOnce() -> bool) {
+        if self.played_at().contains_key(game) || self.time_played().contains_key(game) || other_states() {
+            return;
+        }
+        let traits = |id: &str| GameTraits { id: id.into(), first: id == FIRST_GAME, ..Default::default() };
+        let (old, game) = (traits(old), traits(game));
+        for setting in ALL.iter().filter(|s| s.per_game && s.when == When::Always) {
+            let chosen = self.raw(&Self::kept_as(setting, &old)).filter(|value| has(setting.choices, value)).map(String::from);
+            let kept = Self::kept_as(setting, &game);
+            if chosen.is_some() && self.raw(&kept).is_none() {
+                self.set_raw(&kept, chosen.as_deref());
+            }
+        }
     }
 
     /// Takes over the settings that older versions stored on this device. A choice already made here is newer and stays.

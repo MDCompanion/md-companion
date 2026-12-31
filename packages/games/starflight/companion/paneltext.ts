@@ -79,7 +79,7 @@ export const DISPLAY_SETTINGS: readonly PanelDisplaySetting[] = [
       { value: "large", label: "Large" },
     ],
     normal: "compact",
-    hint: () => "Text size in Starflight's panels. Compact fits the most.",
+    hint: () => "Compact fits the most text.",
     changed: (value) => keepPanelText(value),
   },
   {
@@ -90,7 +90,7 @@ export const DISPLAY_SETTINGS: readonly PanelDisplaySetting[] = [
       { value: "off", label: "Off" },
     ],
     normal: "on",
-    hint: () => "Show scanned ore on the surface map, coloured by element, brighter where a dig is likelier to work.",
+    hint: () => "Scanned ore is coloured by element. Try brighter spots for better odds.",
     changed: (value) => {
       keep(ORE_MAP_KEY, value === "off" ? "off" : "on");
       for (const m of live()) m.fill();
@@ -104,8 +104,7 @@ export const DISPLAY_SETTINGS: readonly PanelDisplaySetting[] = [
       { value: "game", label: "As in the game" },
     ],
     normal: "easy",
-    hint: () =>
-      "The game's lines on the panels: in sentence case, or in the game's own capitals (the Game theme's letters are capitals either way).",
+    hint: () => "Choose sentence case or capitals. The Game theme always uses capitals.",
     changed: (value) => {
       keep(GAME_TEXT_KEY, value);
       easyText(value !== "game");

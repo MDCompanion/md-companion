@@ -25,7 +25,7 @@ pub fn goals_of(t: &[String]) -> Vec<Goal> {
         },
         Goal {
             aim: "Find the hurt miner".into(),
-            how: vec!["Leave town by the bridge at its right end and choose the mine.".into(), format!("{} sits in a cave past the plank stairs and gives you a key.", n.miner)],
+            how: vec![format!("{} sits in a cave past the plank stairs and gives you a key.", n.miner)],
             at: 27,
             done: |r| has(r, 25),
         },
@@ -85,7 +85,7 @@ pub fn goals_of(t: &[String]) -> Vec<Goal> {
         },
         Goal {
             aim: "Take the statue of the old mine".into(),
-            how: vec!["Go down the shaft to its foot and left: the locked door there is open now.".into(), "Take the old shaft down, the long gallery and the caves under it to the guardian at the end.".into()],
+            how: vec!["At the foot of the shaft, go left into the gate room. The door is open now.".into(), "Take the old shaft down, the long gallery and the caves under it to the guardian at the end.".into()],
             at: 23,
             done: |r| flag(r, 0xe2e8, 3),
         },
@@ -254,7 +254,7 @@ pub struct Told<'a> {
     pub chests: &'a [Chest],
 }
 
-pub fn story_now(told: &Told, ram: &[u8], area: i32) -> Story {
+pub fn story_now(told: &Told, ram: &[u8], area: Option<i32>) -> Story {
     let Told { goals, things, crystal, ways, chests } = *told;
     let names = names_of(things);
     // The road has one order: the furthest step done says all before it are.
@@ -271,18 +271,56 @@ pub fn story_now(told: &Told, ram: &[u8], area: i32) -> Story {
             Some(Missed { name, r#where })
         })
         .collect();
-    let way = goal.and_then(|goal| route(ways, ram, area, goal.at));
+    let mut how = goal.map_or_else(Vec::new, |g| g.how.clone());
+    // The miner stays the goal even when Adol doubles back through the tunnels.
+    if goal.is_some_and(|g| g.at == 27) && area.is_some_and(|a| place_of(a, names) == names.town) {
+        how.insert(0, "Leave town by the bridge at its right end and choose the mine.".into());
+    }
+    let way = goal.zip(area).and_then(|(goal, area)| route(ways, ram, area, goal.at));
     let said = |(next, steps): (Way, i32)| {
-        let far = if steps == 1 { "It leads there.".to_string() } else { format!("{steps} ways in all.") };
-        format!("Next way: {}, green on the Map. {far}", area_name(next.to))
+        let far = if steps == 1 { "One exit to go.".to_string() } else { format!("{steps} exits in all.") };
+        format!("{} is next. {far}", area_name(next.to))
     };
     Story {
         done: step,
         total: goals.len(),
         aim: goal.map_or_else(|| "The story is told".into(), |g| g.aim.clone()),
-        how: goal.map_or_else(Vec::new, |g| g.how.clone()),
+        how,
         way: way.map(said),
         next: way.map(|w| w.0),
         missed,
+    }
+}
+
+impl Story {
+    /// Only name a letter that the Map actually shows. In the mine a folded tunnel
+    /// or a close view of the shaft can put the exit outside the current view.
+    pub fn mark_exit(&mut self, mark: &str) {
+        let (Some(next), Some(way)) = (self.next, &mut self.way) else { return };
+        let side = match (next.from, next.to) {
+            (3, 2) => " at the left end",
+            (3, 4) => " at the right end",
+            (4, 3) => " at the top left",
+            (4, 14) => " at the bottom left",
+            (4, 24) => " at the top right",
+            (4, 5) => " at the bottom right",
+            _ => "",
+        };
+        way.insert_str(0, &format!("Take exit {mark}{side}. "));
+    }
+}
+
+#[test]
+fn directions_to_leave_town_only_appear_in_town() {
+    let things = vec![String::new(); 36];
+    let goals = goals_of(&things);
+    let told = Told { goals: &goals, things: &things, crystal: "", ways: &[], chests: &[] };
+    let mut ram = vec![0; 0x10000];
+    ram[0xe2e7] = 1 << 1; // Mine on the travel map, no key yet.
+    let hints = |area| story_now(&told, &ram, area).how;
+    let town = hints(Some(1));
+    assert!(town[0].contains("bridge"));
+    for area in [Some(4), Some(3), Some(5), None] {
+        assert_eq!(hints(area), town[1..]);
     }
 }

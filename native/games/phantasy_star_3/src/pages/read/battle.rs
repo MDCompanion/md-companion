@@ -16,7 +16,7 @@ use super::cart::Cart;
 use super::gear::{members, weapons, Member};
 use super::party::foes;
 use super::techniques::{strength, work, GROUPS};
-use crate::japanese::name;
+use crate::japanese::{name, shown};
 use crate::ram::*;
 use mdpages::say;
 use shared::Bytes;
@@ -89,6 +89,7 @@ pub struct List {
     pub who: String,
     pub tp: i32,
     pub group: &'static str,
+    pub(crate) targets_party: bool,
     pub heads: Vec<String>,
     pub rows: Vec<Line>,
 }
@@ -236,7 +237,7 @@ fn kind(rom: &[u8], cart: &Cart, foe: &Foe) -> Kind {
     let shrugs = [("Resists", names(&[0, 1, 2, 3])), ("Immune to", names(&[10, 11, 13]))];
     let shrugs: Vec<String> = shrugs.into_iter().filter(|(_, names)| !names.is_empty()).map(|(what, names)| format!("{what} {names}")).collect();
     Kind {
-        name: Some(name(rom, foe.named, 12, cart.japanese)).filter(|n| !n.is_empty()).unwrap_or("Enemy".into()),
+        name: shown(name(rom, foe.named, 12, cart.japanese), cart.look.as_ref(), || "Enemy".into(), || "Enemy".into()),
         hp: foe.left.clone(),
         hp_max: rom.u16(foe.at + 0x0a).max(foe.hp),
         casts: casts(rom, cart, foe),
@@ -327,8 +328,9 @@ fn list(rom: &[u8], ram: &[u8], cart: &Cart, party: &[Member], m: &Member, shown
         };
         Line { name: cart.technique(rom, index), tp: cost, what, cells, on: row == i, short: cost > tp }
     };
-    let heads = if group == 1 { party.iter().map(|m| m.name.clone()).collect() } else { shown.iter().map(|k| k.name.clone()).collect() };
-    List { who: m.name.clone(), tp, group: GROUPS[group as usize], heads, rows: (0..4).map(line).collect() }
+    let targets_party = group == 1;
+    let heads = if targets_party { party.iter().map(|m| m.name.clone()).collect() } else { shown.iter().map(|k| k.name.clone()).collect() };
+    List { who: m.name.clone(), tp, group: GROUPS[group as usize], targets_party, heads, rows: (0..4).map(line).collect() }
 }
 
 /// One of the first four on an enemy.

@@ -2,11 +2,13 @@
 //! The second screen: what the level asks for, in the game's own pictures, and a map of the level with the dolphin and the
 //! wanted things on it.
 
+use crate::look;
 use crate::tasks::{Icon, JrViews, Reader};
+use mdpages::gamestyle::Source;
 use mdpages::map::{Follow, Folding, Map, MapView, Open};
 use mdpages::signs::tick_in;
-use mdpages::ui::{when, Gesture, Page};
-use mdpages::{Act, Console, Entry, Game, Kept, Room, Shelf, Style};
+use mdpages::ui::{when, Gesture, Look, Page};
+use mdpages::{Act, Console, Entry, Game, Kept, Now, Room, Shelf, Style};
 use shared::ecco::pages::{self as common, Sheet};
 use shared::hash_bytes;
 use shared::watched::Watched;
@@ -35,6 +37,12 @@ const STYLE: &str = "
 .jr .actions button.on { border-color: #dfe4ec; }
 ";
 
+const LOOK: &str = "
+.look .jr .find strong { font-size: var(--gs-head); }
+.look .jr .task, .look .jr .actions button { background: var(--gs-deep); border-color: var(--gs-border); }
+.look .jr .actions button.on { border-color: var(--gs-text); }
+";
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Ask {
     Map,
@@ -48,6 +56,8 @@ pub struct Pages {
     sheet: Sheet,
     view: MapView,
     whole: bool,
+    /// The game's own letters, once read; the words that hold them leave video memory.
+    look: Option<Look>,
 }
 
 /// The name of a picture on the shelf.
@@ -66,7 +76,7 @@ fn left(left: i32, total: i32) -> String {
 impl Pages {
     /// `ratio` is that of the screen.
     pub fn new(ratio: f32) -> Pages {
-        Pages { watched: Watched::new(Reader::default()), sheet: Sheet::new(FINER), view: MapView::new(ratio), whole: true }
+        Pages { watched: Watched::new(Reader::default()), sheet: Sheet::new(FINER), view: MapView::new(ratio), whole: true, look: None }
     }
 
     fn map<'a>(&'a self, p: &mut Page<'a, Act<Ask>>, views: &'a JrViews, room: Room<'a>) {
@@ -127,14 +137,28 @@ impl Pages {
 impl Game for Pages {
     type Ask = Ask;
 
-    const STYLE: Style = Style { sheets: &[common::STYLE, STYLE], letters: [5.0, 6.0], look: &[] };
+    const STYLE: Style = Style { sheets: &[common::STYLE, STYLE], letters: [5.0, 6.0], look: &[common::LOOK, LOOK] };
 
     fn after_frame(&mut self, c: &Console, _kept: &mut Kept) {
+        if self.look.is_none() && c.frame % 8 == 0 {
+            self.look = look::live(&Source { vram: &c.vdp.vram[..], cram: &c.vdp.cram, reg: &c.vdp.reg[..] });
+        }
         View::after_frame(&mut self.watched.view, &Machine { rom: c.rom, ram: c.ram, vdp: c.vdp });
         if self.watched.after_frame(c) {
             if let Some(views) = self.watched.seen() {
                 self.sheet.update(&views.map);
             }
+        }
+    }
+
+    fn look(&self) -> Option<&Look> {
+        self.look.as_ref()
+    }
+
+    fn added_now(&self, key: &str) -> Now {
+        match key {
+            "view" => Now::Chosen(if self.whole { "Level" } else { "Follow" }.into()),
+            _ => Now::Unknown,
         }
     }
 
@@ -173,7 +197,11 @@ impl Game for Pages {
     }
 
     fn set_state(&mut self, _state: &str, _frame: u64) {
-        self.watched.view.chart.forget();
+        self.watched.view.forget();
+        // The next scheduled read may still be several frames away.
+        if let Some(views) = self.watched.seen_mut() {
+            *views = JrViews::default();
+        }
     }
 
     fn moving(&self, now: f64) -> bool {

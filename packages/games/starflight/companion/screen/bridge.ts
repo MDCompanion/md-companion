@@ -35,7 +35,7 @@ function corridorHtml(s: Scene): string {
   );
   return (
     `<div class="doors">${doors.join("")}</div>` +
-    `<div class="row foot"><span class="grow dim">Tap a door: the crew walks there</span>${button(`Walk: ${ui.roomsFast ? "fast" : "normal"}`, "walk")}</div>`
+    `<div class="row foot"><span class="grow dim">Tap a door to walk there</span>${button(`Walk: ${ui.roomsFast ? "fast" : "normal"}`, "walk")}</div>`
   );
 }
 
@@ -57,17 +57,17 @@ function stationHtml(s: Scene, i: number, waiting: boolean): string {
 export function bridgeHtml(s: Scene): string {
   const { v } = s,
     pilot = v.pilot;
-  if (!v.state?.ship) return `<p class="dim">The crew and the orders you can give them show here once a game is under way.</p>`;
+  if (!v.state?.ship) return `<p class="dim">Start a game to see your crew.</p>`;
   if (pilot?.known && (pilot.corridor || pilot.going)) return corridorHtml(s);
   const offs = new Set(pilot?.known ? pilot.commands.map((c) => c.off) : []);
   const one = offs.size === 1 ? [...offs][0] : "";
   const m = moment(v);
   const note = !pilot
-    ? "Orders work on the page that is playing"
+    ? "Give orders on the game page"
     : !pilot.known
-      ? "Orders work with the verified copies of the game only"
+      ? "Orders unavailable for this version"
       : m === "surface" || m === "starport"
-        ? "Orders wait until the ship flies"
+        ? "Give orders in flight"
         : one && one !== "busy"
           ? `Orders wait: ${one}`
           : "";

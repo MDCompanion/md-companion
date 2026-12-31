@@ -79,6 +79,15 @@ pub struct Way {
 say::fields!(Way { kind, x, y, w, h });
 
 #[derive(Clone)]
+pub struct Floor {
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub one_way: bool,
+}
+say::fields!(Floor { x, y, w, one_way });
+
+#[derive(Clone)]
 pub struct Guardian {
     pub name: &'static str,
     pub left: i32,
@@ -99,8 +108,8 @@ pub struct Seen {
     pub near: Option<TvSet>,
     pub ways: Vec<Way>,
     pub photons: Vec<[i32; 2]>,
-    /// Day 9 draws its floors behind the ground, so the picture lacks them: left, top and width of each.
-    pub floors: Vec<[i32; 3]>,
+    /// Day 9 draws its floors on the other plane, so the map needs their outlines.
+    pub floors: Vec<Floor>,
 }
 say::fields!(Seen { status, me, guardian, sets, near, ways, photons, floors });
 
@@ -245,21 +254,39 @@ fn blocks(rom: &[u8], ram: &[u8]) -> Option<(i32, i32, Vec<u8>)> {
     Some((wide, high, kinds))
 }
 
-fn floors(rom: &[u8], ram: &[u8]) -> Vec<[i32; 3]> {
-    let Some((wide, high, kinds)) = blocks(rom, ram).filter(|_| day_of(ram) == Some(8)) else { return Vec::new() };
+fn floors(rom: &[u8], ram: &[u8]) -> Vec<Floor> {
+    if day_of(ram) != Some(8) {
+        return Vec::new();
+    }
+    let Some((wide, high, kinds)) = blocks(rom, ram) else { return Vec::new() };
     let mut found = Vec::new();
     for y in 1..high {
-        let floor = |x: i32| x < wide && kinds[(y * wide + x) as usize] == 1 && kinds[((y - 1) * wide + x) as usize] != 1;
+        // The normal player's foot probe ($A63A) ignores kind 2 on the way up but
+        // catches its top on the way down ($9C42). Kind 8 acts as ground until drilled.
+        // Only show tops exposed to air or a marker the falling probe ignores.
+        let floor = |x: i32| {
+            let i = (y * wide + x) as usize;
+            if !matches!(kinds[i - wide as usize], 0 | 7 | 17 | 18 | 20) {
+                return None;
+            }
+            match kinds[i] {
+                1 | 8 => Some(false),
+                2 => Some(true),
+                _ => None,
+            }
+        };
         let mut x = 0;
         while x < wide {
+            let Some(one_way) = floor(x) else {
+                x += 1;
+                continue;
+            };
             let from = x;
-            while floor(x) {
+            x += 1;
+            while x < wide && floor(x) == Some(one_way) {
                 x += 1;
             }
-            if x > from {
-                found.push([from * BLOCK, y * BLOCK, (x - from) * BLOCK]);
-            }
-            x += 1;
+            found.push(Floor { x: from * BLOCK, y: y * BLOCK, w: (x - from) * BLOCK, one_way });
         }
     }
     found
@@ -327,6 +354,11 @@ impl Reader {
     /// The game's own pictures; empty for an unknown cartridge and before the first look.
     pub fn art(&self) -> Arc<[u8]> {
         self.art.clone().unwrap_or_default()
+    }
+
+    /// The cartridge was looked at and is not the one the pages were read from, so they show nothing.
+    pub fn unknown(&self) -> bool {
+        self.art.as_ref().is_some_and(|art| art.is_empty())
     }
 }
 

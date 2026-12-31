@@ -15,6 +15,7 @@
 mod boxes;
 mod cells;
 mod chip;
+mod ownsize;
 mod panel;
 mod round;
 mod sprites;
@@ -23,6 +24,7 @@ mod unseen;
 
 pub use boxes::Moves;
 pub use chip::{h_scroll, is_dark, mirrored, nearest, plane_cell, plane_row, v_scroll};
+pub use ownsize::{OwnPiece, OwnSizes};
 pub use panel::{Bar, Caps, Corners, Ends, Panel, Part, Places, To};
 pub use round::{before, Around, Asked, Bank, Layer, Margins, Place, Round, Sprite};
 pub use turn::{Change, Grow, HOLD_FRAMES};
@@ -72,6 +74,13 @@ pub trait Scene: Default {
     /// map may be drawn around it; if not, that area is black.
     fn ready(&mut self, m: &Machine, round: &mut Round) -> bool;
 
+    /// The sprites of the status display that belong to the parts `below` (`Asked::status_below`), found in the VDP's
+    /// table at a picture's first line: X, Y, size and attribute as the table has them. They are left out of the
+    /// picture, with or without a map around it. Not called while `below` is 0.
+    fn status_pieces(_vdp: &Vdp, _below: u8) -> Vec<[i32; 4]> {
+        Vec::new()
+    }
+
     /// Fills `row` with the nametable entries of cells `x`, `x` + 1 ... of row `y` of a layer's map (0 what plane A
     /// shows, 1 plane B), in that layer's own coordinates. The tile of an entry from $10000 on lies in `Round::bank`.
     /// `row` comes filled with 0, an empty cell.
@@ -103,6 +112,16 @@ pub trait Scene: Default {
 
     /// See `Picture::on_world_map`.
     fn on_world_map(&self) -> Option<bool> {
+        None
+    }
+
+    /// See `Picture::figures`.
+    fn figures(&self) -> &[i32] {
+        &[]
+    }
+
+    /// See `Picture::own_sizes`. A scene that has them empties them in `before_frame` and fills them in `ready`.
+    fn own_sizes(&self) -> Option<&OwnSizes> {
         None
     }
 
@@ -182,6 +201,25 @@ pub trait Picture: Game {
         Vec::new()
     }
 
+    /// How many columns to the left and to the right of the console's own picture the screen shows a scene in, counted
+    /// from its edges outwards on the line in the middle: black and what a zoom cuts off end them. For the picture last
+    /// drawn; 0 where a picture does not tell.
+    fn sides(&self) -> [i32; 2] {
+        [0; 2]
+    }
+
+    /// The figures drawn in that picture, those beside the console's own included, by the addresses of the game's records
+    /// in work RAM. Empty for a game that does not tell.
+    fn figures(&self) -> &[i32] {
+        &[]
+    }
+
+    /// The pieces to be drawn over the picture last drawn, while `Asked::own_sizes` is on. None for a game that never has
+    /// any.
+    fn own_sizes(&self) -> Option<&OwnSizes> {
+        None
+    }
+
     /// Called before each frame with what the player has seen of the map, if the rest is to be black around the
     /// console's picture; None when all of it shows.
     fn hide_unseen(&mut self, _seen: Option<Seen>) {}
@@ -189,6 +227,20 @@ pub trait Picture: Game {
     /// Whether the player is on the world map, which may have a zoom of its own. None for a game that has none.
     fn on_world_map(&self) -> Option<bool> {
         None
+    }
+
+    /// The part of the picture last drawn that is worth showing alone, as x, y, width and height in its pixels: the
+    /// window of a game that draws its world in one and its menus around it. With View on Fill the screen shows only
+    /// this part, enlarged, while the pages are in view, as they show what it leaves out; see also `rest_is_empty`.
+    /// None while something else in the picture has to be read, and for every other game.
+    fn part(&self) -> Option<[usize; 4]> {
+        None
+    }
+
+    /// Whether nothing is to be seen in what `part` leaves out. The part is then shown without the pages too, wherever
+    /// that makes it larger.
+    fn rest_is_empty(&self) -> bool {
+        false
     }
 }
 
@@ -213,6 +265,8 @@ pub struct Wide<S> {
     console: Renderer,
     /// The area around the console's picture comes from the map in the current frame.
     map_drawn: bool,
+    /// The display was off or all black as the current frame began.
+    dark: bool,
     /// `Scene::lines` of the current frame.
     lines: Option<u64>,
     /// The rows being drawn come from the map in their whole width: those from `Round::blank_from` on.
@@ -238,6 +292,7 @@ impl<S: Scene> Default for Wide<S> {
             margins: None,
             console: Renderer::new(),
             map_drawn: false,
+            dark: false,
             lines: None,
             whole_rows: false,
             frame: 0,
@@ -272,6 +327,29 @@ impl<S: Scene> Picture for Wide<S> {
     fn marks(&self, m: &Machine) -> Vec<Mark> {
         let Margins { left, top, .. } = self.round.margins;
         self.scene.marks(m).into_iter().map(|mark| Mark { x: mark.x + left, y: mark.y + top, ..mark }).collect()
+    }
+
+    fn sides(&self) -> [i32; 2] {
+        if self.margins.is_none() || !self.map_drawn || self.dark {
+            return [0; 2];
+        }
+        let r = &self.console;
+        let row = (r.top + MARGIN_ROWS_AT_LINE) * r.out_width;
+        let line = &r.dots[row as usize..(row + r.out_width) as usize];
+        let (left, right) = (&line[..r.left as usize], &line[(r.left + r.width) as usize..]);
+        let shown = |drawn: usize, room: i32| (drawn as i32).min(room - self.round.cut.0).max(0);
+        [
+            shown(left.iter().rev().take_while(|&&dot| dot != BLACK).count(), r.left),
+            shown(right.iter().take_while(|&&dot| dot != BLACK).count(), r.right - self.panels.columns()),
+        ]
+    }
+
+    fn figures(&self) -> &[i32] {
+        self.scene.figures()
+    }
+
+    fn own_sizes(&self) -> Option<&OwnSizes> {
+        self.scene.own_sizes()
     }
 
     fn hide_unseen(&mut self, seen: Option<Seen>) {
@@ -310,6 +388,11 @@ impl<S: Scene> Game for Wide<S> {
     }
 
     fn render_line(&mut self, vdp: &mut Vdp, mem: &Mem, y: i32) {
+        if y == 0 {
+            let below = self.asked.status_below;
+            self.round.left_out = if below == 0 { Vec::new() } else { S::status_pieces(vdp, below) };
+            self.console.leave_out(&self.round.left_out);
+        }
         if self.margins.is_none() {
             return self.console.render_line(vdp, mem, y);
         }
@@ -398,6 +481,7 @@ impl<S: Scene> Wide<S> {
         }
         self.console.begin(m.vdp);
         self.frame = self.frame.wrapping_add(1);
+        self.dark = is_dark(m.vdp);
         let round = &mut self.round;
         round.cut = round.asked.cut(self.console.out_width, self.console.out_height);
         // Scroll by columns is not a plainly scrolled map, and neither is an interlaced picture.
@@ -474,11 +558,13 @@ impl<S: Scene> Wide<S> {
         self.drawn[row as usize] = 0;
         self.console.colour_row(vdp, row);
         let on = vdp.reg[1] & 0x40 != 0;
-        if let Some(plane) = self.panels.plane(y) {
+        if self.panels.see_through(y) {
             // What was between the pixels in the picture before has to go.
             if let Some(drawn) = self.drawn.get_mut(self.panels.row(y) as usize) {
                 *drawn = 0;
             }
+        }
+        if let Some(plane) = self.panels.plane(y) {
             if on {
                 self.console_layers(vdp, y, from, to);
             }

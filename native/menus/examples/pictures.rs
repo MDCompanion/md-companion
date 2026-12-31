@@ -103,11 +103,14 @@ fn shelves(out: &Path, only: &str) {
     }
 }
 
+const UP: u32 = 12;
 const DOWN: u32 = 13;
 const RIGHT: u32 = 15;
 const A: u32 = 0;
 const R1: u32 = 5;
 const SELECT: u32 = 8;
+/// Longer than one line under the games.
+const SAID: &str = "Import interrupted. Previous saves restored. Save not copied. Original and existing copy kept. Other data copied. ";
 
 fn main() {
     let mut words = std::env::args().skip(1);
@@ -116,19 +119,26 @@ fn main() {
     std::fs::create_dir_all(&out).unwrap();
     shelves(Path::new(&out), &only);
     // Name, whether it is the list or the menu, and the buttons pressed there.
-    let pages: [(&str, bool, &[u32]); 13] = [
+    let pages: [(&str, bool, &[u32]); 20] = [
         ("list", true, &[]),
+        ("list-said", true, &[]),
+        ("list-said-much", true, &[]),
         ("list-search", true, &[3, RIGHT, A]),
         ("list-menu", true, &[SELECT]),
         ("add-games", true, &[SELECT, A]),
+        ("add-first", true, &[SELECT, A]),
         ("add-files", true, &[SELECT, A, A, A, DOWN, A]),
         ("game", false, &[]),
-        ("display", false, &[R1]),
-        ("display-lower", false, &[R1, DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, DOWN]),
-        ("layout", false, &[R1, DOWN, DOWN, DOWN, DOWN, DOWN, A]),
+        ("features-row", false, &[UP, RIGHT]),
+        ("features", false, &[R1]),
+        ("features-lower", false, &[R1, UP, UP, UP]),
+        ("features-panel", false, &[R1, DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, A]),
+        ("display", false, &[R1, R1]),
+        ("display-lower", false, &[R1, R1, DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, DOWN]),
+        ("layout", false, &[R1, R1, DOWN, DOWN, DOWN, DOWN, DOWN, A]),
         ("states", false, &[DOWN, DOWN, DOWN, DOWN, A]),
-        ("controls", false, &[R1, R1]),
-        ("buttons", false, &[R1, R1, DOWN, DOWN, A]),
+        ("controls", false, &[R1, R1, R1]),
+        ("buttons", false, &[R1, R1, R1, DOWN, DOWN, A]),
         ("quit", false, &[12, 12, RIGHT, A]),
     ];
     for (name, glass, device) in [("duo", DUO_LOWER, handheld as fn() -> Device), ("flip2", FLIP, handheld), ("pc", PC, desk)] {
@@ -138,6 +148,14 @@ fn main() {
                 continue;
             }
             let mut player = Player::new(glass, device());
+            if page.starts_with("list-said") {
+                let much = if page.ends_with("much") { 12 } else { 1 };
+                player.program.facts.list.line = SAID.repeat(much);
+            }
+            if page == "add-first" {
+                let facts = &mut player.program.facts;
+                (facts.folder.name, facts.folder.files) = Default::default();
+            }
             if list { player.menus.open_list(&player.program) } else { player.menus.open_menu() }
             player.menus.show(&player.program);
             player.press(presses);

@@ -2,22 +2,16 @@
 //! The game's look for the pages: the dark brown letters of its story card and inventory on the light tan of the parchment,
 //! and the figures of the strip under the picture.
 //!
-//! The letters are 8 by 16 dots on plane A in palette line 1: glyph g is tile [$FF8058] + g, 40 more for the capitals, with
-//! its lower half 40 tiles on. The table at $5626 has the glyph of each character from the space on. Of the figures the
-//! font has only 1, 3 and 9, so all ten are those of the strip, tiles $780 to $789. The letters are in video memory only
-//! while a page of text shows, and the figures only in play, so a second console runs through both. There is no frame.
+//! The letters are 8 by 16 dots: glyph g is tile g, 40 more for the capitals, with its lower half 40 tiles on. The table at
+//! $5626 has the glyph of each character from the space on. Of the figures the font has only 1, 3 and 9, so all ten are
+//! those of the strip. Both are packed in the cartridge as the tiles of the areas are. There is no frame.
 
-use crate::area::IN_PLAY;
-use mdengine::genesis::Genesis;
+use crate::art::{registers, BUILD_TABLES, STEPS, TILES, UNPACK};
 use mdpages::gamestyle::{read_from, Source, StyleFacts};
 use mdpages::ui::{contrast, Look};
-use mdpages::{Console, Kept};
-use shared::blind::{self, Blind};
-use shared::Bytes;
+use shared::twin::Twin;
 
-const FONT: i32 = 0x8058;
 const GLYPHS: usize = 0x5626 - 0x20;
-const FIGURES: usize = 0x780;
 /// Where the look is laid out for the shared reader, in tiles of a video memory of its own: at each character's code.
 const LETTERS: usize = 0x200;
 const LOWER: usize = 0x80;
@@ -42,80 +36,57 @@ const FACTS: StyleFacts = StyleFacts {
     ..StyleFacts::new(LETTERS, CURLY, letter)
 };
 
-/// When the second console holds Start, for 8 frames each, and when it has the letters and the figures.
-const STARTS: [u64; 4] = [300, 504, 708, 912];
-const START: u32 = 1 << 7;
-const LETTERS_AT: u64 = 450;
-const FIGURES_AT: u64 = 1250;
-/// Frames of the second console to one of the player's.
-const PACE: usize = 4;
+/// The packed letters and figures in the cartridge, with their numbers of tiles, and the colours of a page of text.
+const LETTERS_AT: (u32, usize) = (0x73638, 160);
+const FIGURES_AT: (u32, usize) = (0x735cc, 18);
+const COLOURS_AT: usize = 0x13852;
 
-pub struct LookWatch {
-    look: Option<Look>,
-    second: Option<Box<Genesis<Blind>>>,
-    /// Video memory laid out for the reader, with the letters, and the colours of that moment.
-    laid: Option<(Vec<u8>, [u16; 64])>,
-    done: bool,
+/// The look from the cartridge, unpacked by the game's own routine on a processor with a copy of it.
+pub fn look(rom: &[u8]) -> Option<Look> {
+    let mut twin = Twin::new(rom.to_vec());
+    twin.start(BUILD_TABLES, registers(0));
+    if !twin.run(0, STEPS, |_, _| {}) {
+        return None;
+    }
+    let mut unpack = |(at, tiles): (u32, usize)| {
+        twin.start(UNPACK, registers(at));
+        let done = twin.run(0, 10 * STEPS, |_, _| {}) && twin.cpu.r[1] as usize == tiles * 32;
+        done.then(|| twin.ram()[TILES..][..tiles * 32].to_vec())
+    };
+    let laid = letters(rom, &unpack(LETTERS_AT)?)?;
+    let figures = unpack(FIGURES_AT)?;
+    let mut cram = [0; 64];
+    for (to, two) in cram[16..32].iter_mut().zip(rom.get(COLOURS_AT..)?.get(..32)?.chunks_exact(2)) {
+        *to = u16::from_be_bytes([two[0], two[1]]);
+    }
+    read(laid, &cram, &figures)
 }
 
-impl LookWatch {
-    /// A look kept from an earlier run makes the second console unnecessary.
-    pub fn new(kept: &Kept) -> LookWatch {
-        LookWatch { look: None, second: None, laid: None, done: kept.get("look").is_some() }
-    }
-
-    pub fn look(&self) -> Option<&Look> {
-        self.look.as_ref()
-    }
-
-    pub fn after_frame(&mut self, c: &Console) {
-        if self.done {
-            return;
-        }
-        let second = self.second.get_or_insert_with(|| blind::console(c.rom));
-        for _ in 0..PACE {
-            let starts = STARTS.iter().any(|&at| (at..at + 8).contains(&second.frame));
-            second.set_buttons(0, if starts { START } else { 0 });
-            blind::run_frame(second);
-            let (ram, vdp) = (&second.board.mem.ram[..], &second.board.vdp);
-            if second.frame == LETTERS_AT {
-                self.laid = letters(c.rom, &vdp.vram[..], ram.u16(FONT) as usize).map(|laid| (laid, vdp.cram));
-            }
-            if second.frame >= FIGURES_AT {
-                let laid = self.laid.take().filter(|_| ram.u8(IN_PLAY) == 1);
-                self.look = laid.and_then(|(laid, cram)| read(laid, &cram, &vdp.vram[..]));
-                (self.second, self.done) = (None, true);
-                return;
-            }
-        }
-    }
-}
-
-/// Lays out the letters of a page of text whose font begins at tile `font`.
-fn letters(rom: &[u8], vram: &[u8], font: usize) -> Option<Vec<u8>> {
+/// Lays out the letters of the font.
+fn letters(rom: &[u8], font: &[u8]) -> Option<Vec<u8>> {
     let glyph = |code: usize| usize::from(rom.get(GLYPHS + code).copied().unwrap_or(0xff));
-    if font == 0 || glyph(0x41) != 40 || glyph(0x61) != 0 {
+    if glyph(0x41) != 40 || glyph(0x61) != 0 {
         return None;
     }
     let mut laid = vec![0; 0x10000];
     for code in (1..=CURLY).filter(|&code| letter(code).is_some_and(|c| !c.is_ascii_digit())) {
         let g = glyph(if code == CURLY { 0x27 } else { code });
-        let top = font + g + if g >= 40 { 40 } else { 0 };
+        let top = g + if g >= 40 { 40 } else { 0 };
         for (half, tile) in [top, top + 40].into_iter().enumerate() {
             let to = (LETTERS + code + half * LOWER) * 32;
-            laid[to..to + 32].copy_from_slice(vram.get(tile * 32..)?.get(..32)?);
+            laid[to..to + 32].copy_from_slice(font.get(tile * 32..)?.get(..32)?);
         }
     }
     Some(laid)
 }
 
-/// The look, with the figures out of the video memory of play: their own colour alone, without the plate behind them, and
+/// The look, with the figures of the strip: their own colour alone, without the plate behind them, and
 /// a row lower, on the letters' line.
-fn read(mut laid: Vec<u8>, cram: &[u16; 64], vram: &[u8]) -> Option<Look> {
+fn read(mut laid: Vec<u8>, cram: &[u16; 64], figures: &[u8]) -> Option<Look> {
     for figure in 0..10 {
-        let (from, to) = ((FIGURES + figure) * 32, (LETTERS + 0x30 + figure) * 32 + 4);
+        let (from, to) = (figure * 32, (LETTERS + 0x30 + figure) * 32 + 4);
         for i in 0..28 {
-            let two = vram[from + i];
+            let two = figures[from + i];
             laid[to + i] = if two >> 4 == 3 { 0x30 } else { 0 } | if two & 15 == 3 { 3 } else { 0 };
         }
     }

@@ -6,12 +6,12 @@ mod marks;
 mod style;
 
 use crate::map::{block_cell, FRONT};
-use crate::round::{self, bonus_name, Mark, Reader, Seen, CHUNK, PLAN};
+use crate::round::{self, bonus_name, Mark, Reader, RoundMap, Seen, CHUNK, PLAN};
 use marks::Signs;
 use mdpages::artmap::{Builder, Facts, Pace};
 use mdpages::map::{Folding, Follow, Map, MapView, Open};
 use mdpages::ui::{Gesture, Look, Page};
-use mdpages::{Act, Console, Entry, Game, Kept, Room, Style, Wanted};
+use mdpages::{Act, Console, Entry, Game, Kept, Now, Room, Style, Wanted};
 use shared::pages::button_names;
 use shared::watched::Watched;
 use shared::Bytes;
@@ -86,7 +86,7 @@ pub struct Pages {
     map: Builder<Ground>,
     view: MapView,
     signs: Signs,
-    look: Option<Look>,
+    look: std::sync::OnceLock<Option<Look>>,
     /// The game's buttons as they are named where the player's hands are.
     names: [String; 4],
     secrets: bool,
@@ -116,14 +116,36 @@ fn row(p: &mut P, label: &str, figure: &str, mood: &str) {
     p.say("span", &["fig", mood], figure);
 }
 
+/// The time to beat, and how far the best time is from it: "60 s -3.21". Compares only the hundredths shown on the page. A
+/// tie is not under the target.
+fn prize_time(p: &mut P, best: Option<f64>, target: Option<f64>, digits: usize) {
+    let Some(target) = target.filter(|&time| time > 0.0) else { return p.say("span", &[], "") };
+    let hundredths = |time: f64| (time * 100.0).round() as i32;
+    let (mood, text) = match best.map(|time| hundredths(time) - hundredths(target)) {
+        None => ("", format!("under {target:.digits$} s")),
+        Some(0) => ("low", format!("Tied {target:.digits$} s")),
+        Some(delta) => {
+            let gap = delta.unsigned_abs();
+            let (mood, sign) = if delta < 0 { ("good", '-') } else { ("low", '+') };
+            (mood, format!("{target:.digits$} s {sign}{}.{:02}", gap / 100, gap % 100))
+        }
+    };
+    p.say("span", &["fig", mood], &text);
+}
+
 impl Pages {
+    pub(crate) fn with_rom(self, rom: &[u8]) -> Self {
+        self.look.get_or_init(|| style::read(rom));
+        self
+    }
+
     pub fn new(kept: &Kept, ratio: f32, run: u32) -> Pages {
         Pages {
             watched: Watched::new(Reader::default()),
             map: Builder::new(Ground::default(), Pace::default(), run),
             view: MapView::new(ratio),
             signs: Signs::default(),
-            look: None,
+            look: std::sync::OnceLock::new(),
             names: button_names(kept),
             secrets: kept.is_on("secrets", false),
             how: kept.is_on("how", false),
@@ -149,8 +171,11 @@ impl Pages {
             row(p, "Continues", &me.continues.to_string(), "");
             if let Some(t) = &v.treasures {
                 row(p, "Treasures", &format!("{} of 12", t.had.iter().filter(|&&had| had).count()), "");
+                if let Some(&had) = round::bonus_for(at.round).and_then(|n| t.had.get(n as usize)) {
+                    row(p, "Round treasure", if had { "Taken" } else { "Not yet" }, if had { "good" } else { "" });
+                }
                 if let Some(finds) = t.finds {
-                    row(p, "Hidden finds here", &format!("{finds} of 6"), if finds == 6 { "good" } else { "" });
+                    row(p, "Finds this round", &format!("{finds} of 6"), if finds == 6 { "good" } else { "" });
                 }
             }
             if let (Some(_), Some(time)) = (at.bonus, v.time) {
@@ -164,34 +189,39 @@ impl Pages {
         p.say("h3", &[], &format!("Treasures {} of 12", t.had.iter().filter(|&&had| had).count()));
         p.el("div", &["table"], |p| {
             let heads = if v.prizes.is_empty() { ["", ""] } else { ["Continue", "100000 points"] };
-            for words in ["Bonus stage", "Treasure", heads[0], heads[1]] {
+            for words in ["Bonus stage", "Best time", heads[0], heads[1]] {
                 p.say("span", &[], words);
             }
-            let here = v.place.as_ref().and_then(|at| at.bonus);
+            let here = v.place.as_ref().and_then(|at| round::bonus_for(at.round));
             for (n, (&had, best)) in (0..).zip(t.had.iter().zip(&t.best)) {
                 let now = if here == Some(n) { "good" } else { "" };
                 p.say("span", &["fig", now], &bonus_name(n));
-                let time = match (had, best.filter(|&best| best != 0.0)) {
+                let best = best.filter(|&time| had && time > 0.0);
+                let time = match (had, best) {
+                    (false, _) if here == Some(n) => "Not yet".to_string(),
                     (false, _) => "-".to_string(),
                     (true, Some(best)) => format!("{best:.2} s"),
-                    (true, None) => "Yes".to_string(),
+                    (true, None) => "Taken".to_string(),
                 };
                 p.say("span", &["fig", if had { "good" } else { "" }], &time);
                 let prize = v.prizes.get(n as usize);
-                p.say("span", &["fig", now], &prize.map_or(String::new(), |prize| format!("under {} s", prize.life)));
-                p.say("span", &["fig", now], &prize.map_or(String::new(), |prize| format!("under {:.2} s", prize.points)));
+                prize_time(p, best, prize.map(|prize| f64::from(prize.life)), 0);
+                prize_time(p, best, prize.map(|prize| prize.points), 2);
             }
         });
     }
 
     fn guardian<'a>(&self, p: &mut P<'a>, v: &Seen) {
-        let Some(g) = &v.guardian else { return p.say("p", &[], "A guardian’s strength shows here while you fight one.") };
+        let Some(g) = &v.guardian else { return p.say("p", &[], "The strength of a guardian shows here during a fight.") };
         p.say("h3", &[], g.name);
         p.say("div", &["huge"], &g.left.to_string());
         p.say("p", &[], &format!("of {} blows left", g.all));
         p.el("div", &["bar"], |p| {
             p.sized("div", &[], mdpages::ui::Own::percent(100.0 * g.left as f32 / g.all as f32), |_| {});
         });
+        if g.how.is_empty() {
+            return;
+        }
         if self.how {
             p.say("p", &[], g.how);
         }
@@ -216,7 +246,6 @@ impl Pages {
                 ("Strike", "Grab a foe: he pulls himself in and strikes it"),
                 ("Chest", "Grab it to open it, then grab what comes out"),
                 ("Walls", "Grab a wall, floor or ceiling too: some hide things"),
-                ("Star handle", &format!("Grab it and hold {grab} to swing round. Let go to fly off")),
             ] {
                 p.say("b", &[], name);
                 p.say("span", &[], words);
@@ -235,14 +264,20 @@ impl Pages {
         let finds = v.treasures.as_ref().and_then(|t| t.finds);
         let count = match (at.bonus, finds) {
             (Some(_), _) => v.time.map_or(String::new(), |time| format!("{time} s left")),
-            (None, Some(finds)) if self.secrets => format!("Hidden: {finds} of 6"),
+            (None, Some(finds)) if self.secrets => format!("Round finds {finds}/6"),
             _ if chests > 0 => format!("{chests} {} left", if chests == 1 { "chest" } else { "chests" }),
             _ => String::new(),
         };
         let low = at.bonus.is_some() && v.time.is_some_and(|time| time <= 20);
         let way = tour.len() >= 6;
-        let hides = way || m.marks.iter().any(|mark| mark.secret() || mark.kind == "chest");
+        let bonus = at.bonus.is_some();
+        let goal = if bonus { "treasure" } else { "bonus" };
+        let mut goals = m.marks.iter().filter(|mark| mark.kind == goal);
+        let destination = goals.next();
+        let hides = way || destination.is_some() || (!bonus && finds.is_some()) || chests > 0 || m.marks.iter().any(Mark::secret);
         let (secrets, whole) = (self.secrets, self.whole);
+        let rooms = at.round == round::ROUND_6_2 && !bonus;
+        let overview = if rooms { "Whole room" } else { "Whole map" };
         p.el("div", &["rs"], |p| {
             p.el("div", &["top"], |p| {
                 p.say("h3", &[], &at.title);
@@ -257,13 +292,34 @@ impl Pages {
                 self.view.draw(pen, room.now, &map, |pen, at| marks::marks(pen, at, m, secrets, tour, &self.signs, room.unit));
             });
             p.el("div", &["taps"], |p| {
-                button(p, if whole { "Near me" } else { "Whole map" }, false, Ask::Whole);
+                button(p, if whole { "Near me" } else { overview }, false, Ask::Whole);
                 if hides {
                     button(p, if secrets { "Hide secrets" } else { "Show secrets" }, secrets, Ask::Secrets);
                 }
             });
             p.el("div", &["key"], |p| {
-                for (sign, names, words) in key_of(&m.marks, secrets, way) {
+                if let Some(mark) = destination.filter(|mark| secrets || !mark.secret()) {
+                    p.el("span", &[], |p| {
+                        if bonus {
+                            p.say("b", &["box", "handle"], "");
+                            p.say("span", &[], "Treasure");
+                        } else {
+                            p.say("b", &["bonus"], "B");
+                            p.say("span", &[], "Bonus handle");
+                        }
+                        if secrets && goals.next().is_none() {
+                            bearing(p, m, mark);
+                        }
+                    });
+                }
+                if secrets && rooms {
+                    let here = m.marks.iter().filter(|mark| mark.kind == "find").count();
+                    p.el("span", &[], |p| {
+                        p.say("b", &["box", "hidden"], "");
+                        p.say("span", &[], &format!("{here} marked in this room"));
+                    });
+                }
+                for (sign, names, words) in key_of(&m.marks, secrets, way, rooms) {
                     p.el("span", &[], |p| {
                         if sign == "star" {
                             p.drawing(&["star"], |pen| marks::whole_star(pen, marks::HANDLE));
@@ -278,8 +334,22 @@ impl Pages {
     }
 }
 
+/// Point from Ristar to the object in the round, independent of how the map is folded or panned.
+fn bearing(p: &mut P<'_>, m: &RoundMap, mark: &Mark) {
+    let inside = |x, y| (0..m.width).contains(&x) && (m.top..m.top + m.height).contains(&y);
+    if !inside(m.x, m.y) || !inside(mark.x, mark.y) || (m.x, m.y) == (mark.x, mark.y) {
+        return;
+    }
+    let angle = ((mark.y - m.y) as f32).atan2((mark.x - m.x) as f32).to_degrees();
+    p.drawing(&["star"], move |pen| {
+        let centre = [pen.width / 2.0, pen.height / 2.0];
+        let length = pen.width.min(pen.height) * 0.8;
+        mdpages::signs::arrow(pen, centre, angle, length);
+    });
+}
+
 /// The key: what each sign means, with its look. A box is the edge round one of the game's pictures.
-fn key_of(marks: &[Mark], secrets: bool, way: bool) -> Vec<(&'static str, &'static [&'static str], &'static str)> {
+fn key_of(marks: &[Mark], secrets: bool, way: bool, rooms: bool) -> Vec<(&'static str, &'static [&'static str], &'static str)> {
     let seen = |what: &dyn Fn(&Mark) -> bool| marks.iter().any(|mark| (secrets || !mark.secret()) && what(mark));
     let mut out: Vec<(&str, &[&str], &str)> = Vec::new();
     let mut add = |when: bool, sign: &'static str, names: &'static [&'static str], words: &'static str| {
@@ -288,15 +358,13 @@ fn key_of(marks: &[Mark], secrets: bool, way: bool) -> Vec<(&'static str, &'stat
         }
     };
     add(seen(&|k| k.kind == "handle"), "star", &[], "Star handle");
-    add(seen(&|k| k.kind == "treasure"), "", &["box", "handle"], "Treasure");
     if !secrets {
         add(seen(&|k| k.kind == "chest"), "", &["box", "chest"], "Chest");
         return out;
     }
     add(way, "", &["box", "bonus"], "The way, as the game shows it");
-    add(seen(&|k| k.kind == "bonus"), "B", &["bonus"], "To the bonus stage");
     add(seen(&|k| k.kind == "chest"), "", &["box", "chest"], "In a chest");
-    add(seen(&|k| k.kind == "find"), "", &["box", "hidden"], "Hidden: grab here");
+    add(!rooms && seen(&|k| k.kind == "find"), "", &["box", "hidden"], "Hidden: grab here");
     add(seen(&|k| k.holds == Some("all")), "", &["box", "all"], "All stars back");
     add(seen(&|k| k.holds == Some("maybe")), "?", &["hidden"], "May be a foe");
     add(seen(&|k| k.holds == Some("statue")), "S", &["chest"], "Statue of Ristar");
@@ -309,13 +377,27 @@ impl Game for Pages {
     const STYLE: Style = Style { sheets: &[style::STYLE], letters: [5.2, 6.4], look: &[style::LOOK] };
     const FIRST: &'static str = "map";
 
-    fn after_frame(&mut self, c: &Console, _kept: &mut Kept) {
-        if self.look.is_none() && c.frame % 60 == 0 {
-            self.look = style::read(c.rom);
-        }
+    fn after_frame(&mut self, c: &Console, kept: &mut Kept) {
+        // A page opened without a cartridge first sees it here.
+        self.look.get_or_init(|| style::read(c.rom));
         self.map.after_frame(c);
         self.signs.after_frame(c, self.map.picture().map(|made| made.key.as_str()));
-        self.watched.after_frame(c);
+        if self.watched.after_frame(c) {
+            self.names = button_names(kept);
+        }
+    }
+
+    fn added_now(&self, key: &str) -> Now {
+        let chosen = |on: bool| Now::Chosen(if on { "On" } else { "Off" }.into());
+        match key {
+            // Without the cartridge's table of targets the page has nothing to set the times against.
+            "bonus-gap" if !self.watched.seen().is_some_and(|v| !v.prizes.is_empty()) => Now::Absent,
+            "bonus-route" if !self.watched.seen().is_some_and(|v| v.prizes.iter().any(|p| p.tour.len() >= 6)) => Now::Absent,
+            "secrets" => chosen(self.secrets),
+            "whole-map" => chosen(self.whole),
+            "how" => chosen(self.how),
+            _ => Now::Unknown,
+        }
     }
 
     fn entries(&self) -> Vec<Entry> {
@@ -328,11 +410,12 @@ impl Game for Pages {
         let v = self.watched.seen()?;
         let bonus = v.place.as_ref().is_some_and(|at| at.bonus.is_some());
         let page = if v.guardian.is_some() { "guardian" } else if bonus { "map" } else { return None };
-        Some(Wanted { page, scene: "" })
+        // With a scene the map of a bonus stage is one that goes again.
+        Some(Wanted { page, scene: page })
     }
 
     fn look(&self) -> Option<&Look> {
-        self.look.as_ref()
+        self.look.get()?.as_ref()
     }
 
     fn page<'a>(&'a self, id: &str, room: Room<'a>, p: &mut P<'a>) {

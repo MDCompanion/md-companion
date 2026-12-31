@@ -222,12 +222,20 @@ pub fn in_stage(ram: &[u8], status: &Status) -> Option<Choice> {
     Some(Choice { hero, count: MAGNETO + joined as i32, bars: status.health })
 }
 
+/// Show both values for comparisons and while the next life's health is unknown.
+fn harm([low, high]: [i32; 2], bars: i32) -> String {
+    match bars {
+        0 if low != high => format!("{low}/{high}"),
+        STRONG_BARS.. => high.to_string(),
+        _ => low.to_string(),
+    }
+}
+
 /// All heroes beside each other, the one of the choice marked and told of in words.
-pub fn compare(at: &Choice) -> CompareTable {
+pub fn compare(at: &Choice, starting: bool) -> CompareTable {
     let now = &HEROES[at.hero as usize];
     let row = |(i, h): (usize, &Hero)| {
-        let power = if h.power[0] == h.power[1] { h.power[0].to_string() } else { format!("{}/{}", h.power[0], h.power[1]) };
-        let cells = [h.blow.to_string(), power, h.speed.to_string(), h.jump.to_string(), h.climb.into()];
+        let cells = [h.blow.to_string(), harm(h.power, 0), h.speed.to_string(), h.jump.to_string(), h.climb.into()];
         CompareRow {
             label: CHARACTERS[i].into(),
             on: Some(i as i32 == at.hero),
@@ -237,8 +245,12 @@ pub fn compare(at: &Choice) -> CompareTable {
     };
     CompareTable {
         title: "Heroes".into(),
-        sub: "Powers are free: their harm under / from 8 bars. Walk and jump: the best is 100.".into(),
-        price: if at.bars != 0 { format!("Health {} of {HEALTH_BARS}", at.bars) } else { String::new() },
+        sub: "Power at 1-7 / 8-9 health bars. Max per hit, no cost. Best walk and jump 100.".into(),
+        price: match at.bars {
+            0 => String::new(),
+            bars if starting => format!("Start at {bars}/{HEALTH_BARS}"),
+            bars => format!("Health {bars} of {HEALTH_BARS}"),
+        },
         layout: "many",
         heads: ["Hit", "Power", "Walk", "Jump", "Climb"].map(String::from).into(),
         rows: HEROES.iter().enumerate().take(at.count as usize).map(row).collect(),
@@ -248,11 +260,10 @@ pub fn compare(at: &Choice) -> CompareTable {
     }
 }
 
-/// A hero's moves: the buttons, what they do, and the harm of a hit with the health of now.
+/// A hero's moves and the harm per hit at the indicated health.
 pub fn moves(at: &Choice, buttons: &[String]) -> Vec<(String, String, String)> {
     let named = |words: &str| ["{A}", "{B}", "{C}"].iter().zip(buttons).fold(words.to_string(), |s, (sign, name)| s.replace(sign, name));
-    let strong = (at.bars >= STRONG_BARS) as usize;
-    let one = |m: &Move| (named(m.keys), named(m.does), m.harm.map_or(String::new(), |harm| harm[strong].to_string()));
+    let one = |m: &Move| (named(m.keys), named(m.does), m.harm.map_or(String::new(), |pair| harm(pair, at.bars)));
     HEROES[at.hero as usize].moves.iter().map(one).collect()
 }
 
@@ -266,6 +277,16 @@ mod tests {
         let list = moves(&cyclops, &["X", "Y", "Z"].map(String::from));
         assert_eq!(list[1], ("Tap X".into(), "Beam through all foes up to a wall".into(), "2".into()));
         assert_eq!(moves(&Choice { bars: 7, ..cyclops }, &["A", "B", "C"].map(String::from))[1].2, "1");
-        assert_eq!(compare(&cyclops).rows.len(), 6);
+        assert_eq!(compare(&cyclops, false).rows.len(), 6);
+    }
+
+    #[test]
+    fn unknown_health_keeps_both_beam_values_and_one_punch_value() {
+        let cyclops = Choice { hero: 1, count: 6, bars: 0 };
+        let list = moves(&cyclops, &["A", "B", "C"].map(String::from));
+        assert_eq!(list[0].2, "2");
+        assert_eq!(list[1].2, "1/2");
+        assert_eq!(list[2].2, "2/4");
+        assert!(compare(&cyclops, true).price.is_empty());
     }
 }

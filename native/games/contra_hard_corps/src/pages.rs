@@ -3,11 +3,12 @@
 //! through the game.
 
 use crate::buttons::WEAPON;
-use crate::facts::{Guardian, Way, BOMB, BOMB_SLOT, HEROES};
-use crate::status::{Player, Reader, Weapons};
-use mdpages::sheet::{fitting, lines, part, width, Rect, Sheet};
-use mdpages::ui::{when, Page, Pen, SMALL_HIGH};
-use mdpages::{Act, Console, Entry, Game, Kept, Room, Style, Wanted, Wish};
+use crate::facts::{is_us, Guardian, Way, BOMB, BOMB_SLOT, HEROES};
+use crate::look;
+use crate::status::{Player, Reader, Weapons, NO_GAME};
+use mdpages::sheet::{part, Rect, Sheet};
+use mdpages::ui::{when, Look, Page, Pen, SMALL_HIGH};
+use mdpages::{Act, Console, Entry, Game, Kept, Now, Room, Style, Wanted, Wish};
 use shared::watched::Watched;
 
 const BACK: u32 = 0x0b1018;
@@ -25,6 +26,9 @@ const FAR: u32 = 0x5fc4ff;
 const BLOOD: u32 = 0xff5a4a;
 const EMPTY: u32 = 0x05080c;
 const DARK: u32 = 0x201400;
+/// With the game's look its own colours stand for the ground, plates, lines and words; those with a meaning stay.
+const OWN: [u32; 4] = [BACK, PLATE, LINE, TEXT];
+const MEANT: [u32; 6] = [AWAY, CHOSEN, HERE_LINE, NEAR, FAR, BLOOD];
 const LETTERS: [&str; 5] = ["A", "A", "B", "C", "D"];
 /// The harm a second at which a bar is full.
 const MOST: i32 = 350;
@@ -47,6 +51,9 @@ const STYLE: &str = "
 .chip { padding: 0 0.45em; border: 0.1em solid #b8bec6; border-radius: 0.3em; color: #b8bec6; }
 .chip.held { font-weight: bold; background: #ffd040; color: #201000; border-color: #ffd040; }
 .continues { margin-top: calc(2 * var(--mm)); }
+.look .player { background: var(--gs-back); border-radius: 0; }
+.look .chip { color: var(--gs-text); border-color: var(--gs-text); border-radius: 0; }
+.look .chip.held { color: #201000; border-color: #ffd040; }
 ";
 
 pub fn earlier(record: &mut dyn FnMut(&str) -> Option<Vec<u8>>, kept: &mut Kept) {
@@ -58,6 +65,9 @@ pub fn earlier(record: &mut dyn FnMut(&str) -> Option<Vec<u8>>, kept: &mut Kept)
 pub struct ContraPages {
     pub watched: Watched<Reader>,
     asked: Option<i32>,
+    look: Option<Look>,
+    /// The cartridge is the US build, the only one the pages draw for.
+    us: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -72,7 +82,15 @@ type P<'a> = Page<'a, Act<Ask>>;
 
 impl ContraPages {
     pub fn new(kept: &Kept) -> ContraPages {
-        ContraPages { watched: Watched::new(Reader { ways: kept.is_on(WAYS, false), ..Reader::default() }), asked: None }
+        let reader = Reader { ways: kept.is_on(WAYS, false), ..Reader::default() };
+        ContraPages { watched: Watched::new(reader), asked: None, look: None, us: false }
+    }
+
+    /// The game's look from its cartridge, so that already the first words wear it.
+    pub fn with_rom(mut self, rom: &[u8]) -> ContraPages {
+        self.look = look::from_rom(rom);
+        self.us = is_us(rom);
+        self
     }
 }
 
@@ -88,37 +106,57 @@ impl Game for ContraPages {
         self.watched.after_frame(c);
     }
 
+    fn look(&self) -> Option<&Look> {
+        self.look.as_ref()
+    }
+
+    fn added_now(&self, key: &str) -> Now {
+        match key {
+            "player-one-shortcuts" => Now::Unknown,
+            _ if !self.us => Now::Absent,
+            "show-ways" => Now::Chosen(if self.watched.view.ways { "On" } else { "Off" }.into()),
+            _ => Now::Unknown,
+        }
+    }
+
     fn entries(&self) -> Vec<Entry> {
         [("status", "Status"), ("weapons", "Weapons"), ("heroes", "Heroes"), ("ways", "Ways")].map(|(id, title)| Entry::new(id, title)).into()
     }
 
     fn wanted(&self) -> Option<Wanted> {
         let more = self.watched.seen()?.pages.as_ref()?;
-        let page = if more.choosing.is_some() { "heroes" } else { more.weapons.is_some().then_some("weapons")? };
+        let page = if more.choosing.is_some() {
+            "heroes"
+        } else if more.weapons.is_some() {
+            "weapons"
+        } else {
+            // Between two stages.
+            return Some(Wanted::STAY);
+        };
         Some(Wanted { page, scene: "" })
     }
 
     fn page<'a>(&'a self, id: &str, room: Room<'a>, p: &mut P<'a>) {
-        let Some(seen) = self.watched.seen() else { return };
-        let unit = room.unit;
         let note = |p: &mut P, words: &str| p.el("div", &["status"], |p| p.say("div", &[], words));
+        let Some(seen) = self.watched.seen() else { return note(p, NO_GAME) };
+        let (unit, look) = (room.unit, room.look);
         let without = seen.note.unwrap_or("");
         let weapons = seen.pages.as_ref().and_then(|more| more.weapons.as_ref());
         match (id, &seen.pages) {
             ("weapons", _) => match weapons {
                 Some(v) => {
                     let taken = rows_of(v.held).into_iter().filter(|slot| v.taps && v.held & 1 << slot != 0);
-                    p.board(&["board"], taken.map(|slot| Act::Do(Ask::Weapon(slot))), move |pen| draw_weapons(pen, v, unit));
+                    p.board(&["board"], taken.map(|slot| Act::Do(Ask::Weapon(slot))), move |pen| draw_weapons(pen, v, unit, look));
                 }
                 None => note(p, seen.note.unwrap_or("Out of lives.")),
             },
             ("heroes", Some(more)) => {
                 let mine = || weapons.map(|w| w.hero).into_iter().collect();
                 let chosen: Vec<i32> = more.choosing.clone().unwrap_or_else(mine);
-                p.board(&["board"], [], move |pen| draw_heroes(pen, &chosen, unit));
+                p.board(&["board"], [], move |pen| draw_heroes(pen, &chosen, unit, look));
             }
             ("ways", Some(more)) => {
-                p.board(&["board"], [Act::Do(Ask::Ways)], move |pen| draw_ways(pen, more.way.as_ref(), more.ways, unit));
+                p.board(&["board"], [Act::Do(Ask::Ways)], move |pen| draw_ways(pen, more.way.as_ref(), more.ways, unit, look));
             }
             ("status", _) => match &seen.players {
                 Some(players) => p.el("div", &["status"], |p| {
@@ -224,7 +262,7 @@ fn draw_guardians(s: &mut Sheet, v: &Weapons, [_, from, _, high]: Rect, k: i32) 
         let count = format!("{left} of {full}");
         let name = if big { "Guardian".into() } else { format!("Guardian {}", i + 1) };
         s.text(&name, pad, y + pad + (n - k) * SMALL_HIGH, k, TEXT);
-        s.text(&count, s.w - pad - width(&count, n), y + pad, n, TEXT);
+        s.text(&count, s.w - pad - s.width(&count, n), y + pad, n, TEXT);
         let top = y + pad * 2 + n * SMALL_HIGH;
         let gun = gun.filter(|_| big);
         let foot = if gun.is_some() { SMALL_HIGH * k + pad } else { 0 };
@@ -238,8 +276,8 @@ fn draw_guardians(s: &mut Sheet, v: &Weapons, [_, from, _, high]: Rect, k: i32) 
     }
 }
 
-fn draw_weapons(pen: &mut Pen, v: &Weapons, unit: f32) {
-    let s = &mut Sheet::new(pen, BACK);
+fn draw_weapons(pen: &mut Pen, v: &Weapons, unit: f32, look: Option<&Look>) {
+    let s = &mut Sheet::inked(pen, OWN, &MEANT, look);
     let k = letters(s, unit);
     let pad = k * 3;
     let hero = &HEROES[v.hero as usize];
@@ -279,7 +317,7 @@ fn draw_weapons(pen: &mut Pen, v: &Weapons, unit: f32) {
         s.centred(&mark, square, middle(square[1], square[3], m), m, ink);
         let colour = if in_hand { CHOSEN } else if has { TEXT } else { AWAY };
         let room = hit - badge - pad * 2;
-        let n = fitting(weapon.name, room, part(k, 1.25));
+        let n = s.fitting(weapon.name, room, part(k, 1.25));
         // A bomb is one more. A weapon he has already is worth points only.
         let does = match (flies, bomb, has) {
             (false, ..) => weapon.does,
@@ -302,10 +340,12 @@ fn draw_weapons(pen: &mut Pen, v: &Weapons, unit: f32) {
                 bar(s, [x, top + SMALL_HIGH * figure + k * 2, wide, k * 3], count, MOST, rgb);
             }
         }
-        if in_hand || v.wanted == slot {
+        // A pending tap belongs to player 1, who may have lost the weapon or dropped out.
+        let can_tap = has && v.taps;
+        if in_hand || (can_tap && v.wanted == slot) {
             s.frame(at, k, if in_hand { CHOSEN } else { TEXT });
         }
-        if has && v.taps {
+        if can_tap {
             s.spot(spots.next().unwrap_or(0), at);
         }
     }
@@ -324,8 +364,8 @@ fn draw_weapons(pen: &mut Pen, v: &Weapons, unit: f32) {
 }
 
 /// The four heroes side by side; `chosen` are the ones under the players' marks.
-fn draw_heroes(pen: &mut Pen, chosen: &[i32], unit: f32) {
-    let s = &mut Sheet::new(pen, BACK);
+fn draw_heroes(pen: &mut Pen, chosen: &[i32], unit: f32, look: Option<&Look>) {
+    let s = &mut Sheet::inked(pen, OWN, &MEANT, look);
     let k = letters(s, unit);
     let pad = k * 2;
     let line = SMALL_HIGH * k + k * 2;
@@ -342,7 +382,7 @@ fn draw_heroes(pen: &mut Pen, chosen: &[i32], unit: f32) {
         let (x, inside) = (at[0] + pad, at[2] - pad * 2);
         let mut y = top;
         for (words, usual) in [(hero.size, "Normal"), (hero.moves, "One jump")] {
-            for own in lines(words, k, inside) {
+            for own in s.lines(words, k, inside) {
                 s.centred(&own, at, y, k, if words == usual { TEXT } else { CHOSEN });
                 y += line;
             }
@@ -351,9 +391,9 @@ fn draw_heroes(pen: &mut Pen, chosen: &[i32], unit: f32) {
             let y = top + facts + n * each;
             s.fill([at[0], y, at[2], (k >> 1).max(1)], LINE);
             let letter = LETTERS[n as usize + 1];
-            let after = width(letter, k) + 4 * k;
+            let after = s.width(letter, k) + 4 * k;
             s.text(letter, x, y + pad, k, CHOSEN);
-            for (l, words) in (0..).zip(lines(weapon.name, k, inside - after)) {
+            for (l, words) in (0..).zip(s.lines(weapon.name, k, inside - after)) {
                 s.text(&words, x + after, y + pad + l * line, k, TEXT);
             }
             let low = y + each - k * 3 - pad;
@@ -370,9 +410,13 @@ fn draw_heroes(pen: &mut Pen, chosen: &[i32], unit: f32) {
     }
     let y = s.h - foot + pad;
     let mut x = pad;
-    for (words, rgb) in [("Harm a second", TEXT), ("close up,", NEAR), ("far off.", FAR), ("You find A to D on the way.", TEXT)] {
-        s.text(words, x, y, k, rgb);
-        x += width(words, k) + 4 * k;
+    let key = [("Harm a second", TEXT), ("close up,", NEAR), ("far off.", FAR), ("You find A to D on the way.", TEXT)];
+    let long = |n: i32| key.iter().map(|(words, _)| s.width(words, n) + 4 * n).sum::<i32>() - 4 * n;
+    // The game's own letters are wider.
+    let n = if look.is_some() { (1..=k).rev().find(|&n| long(n) <= s.w - pad).unwrap_or(1) } else { k };
+    for (words, rgb) in key {
+        s.text(words, x, y, n, rgb);
+        x += s.width(words, n) + 4 * n;
     }
     s.say("All run and slide alike, and start with the same gun.", pad, y + line, s.w - pad * 2, k, TEXT);
 }
@@ -420,8 +464,8 @@ const ARENA: [&str; 2] =
     ["Hidden door in the shaft of the junkyard, to arena fights.", "They end the game too. You are lost in the past."];
 
 /// The ways show only when asked for.
-fn draw_ways(pen: &mut Pen, way: Option<&Way>, shown: bool, unit: f32) {
-    let s = &mut Sheet::new(pen, BACK);
+fn draw_ways(pen: &mut Pen, way: Option<&Way>, shown: bool, unit: f32, look: Option<&Look>) {
+    let s = &mut Sheet::inked(pen, OWN, &MEANT, look);
     let most = letters(s, unit);
     if !shown {
         return ask_for_ways(s, most);
@@ -433,7 +477,7 @@ fn draw_ways(pen: &mut Pen, way: Option<&Way>, shown: bool, unit: f32) {
 
 fn button(s: &mut Sheet, words: &str, x: impl Fn(i32) -> i32, y: i32, k: i32, n: i32) -> Rect {
     let pad = k * 3;
-    let w = width(words, n) + pad * 6;
+    let w = s.width(words, n) + pad * 6;
     let at = [x(w), y, w, SMALL_HIGH * n + pad * 4];
     s.fill(at, LINE);
     s.frame(at, k, TEXT);
@@ -469,7 +513,7 @@ fn road_words(s: &Sheet, k: i32, road: &Road) -> [(Vec<String>, u32); 4] {
     let inside = (s.w - k * 6) / 4 - k * 4;
     let after = if road.first == "highway" { "After Joe" } else { "After the center" };
     [(after, TEXT), (road.choice, NEAR), (&format!("5. {}", road.place), TEXT), (road.ends, HERE_LINE)]
-        .map(|(words, rgb)| (lines(words, k, inside), rgb))
+        .map(|(words, rgb)| (s.lines(words, k, inside), rgb))
 }
 
 fn road_high(s: &Sheet, k: i32) -> i32 {
@@ -503,8 +547,8 @@ fn ways(s: &mut Sheet, way: Option<&Way>, k: i32) {
     place(s, [0, y, half, row], &["3. The junkyard"], here("junkyard"), true);
     place(s, [right, y, half, row], &["4. The jungle"], here("jungle"), true);
     y += row + gap;
-    if ARENA.iter().any(|words| width(words, k) > w) {
-        let words: Vec<String> = ARENA.iter().flat_map(|words| lines(words, k, w - k * 6)).collect();
+    if ARENA.iter().any(|words| s.width(words, k) > w) {
+        let words: Vec<String> = ARENA.iter().flat_map(|words| s.lines(words, k, w - k * 6)).collect();
         let words: Vec<&str> = words.iter().map(String::as_str).collect();
         place(s, [0, y, w, line * 3 + k * 6], &words, here("arena"), true);
     } else {

@@ -59,15 +59,27 @@ pub struct Views {
 }
 say::fields!(Views { act, map, hunt, stage, guardian });
 
-fn act_view(ram: &[u8]) -> Option<ActView> {
-    let zone = ram.u8(ZONE);
-    let name = ZONES.get(zone).filter(|_| is_act(ram))?;
+fn active_zone(ram: &[u8]) -> Option<&'static str> {
     let player = OBJECTS.first;
-    if ram.u8(player) == 0 || ram.u16(player + X) >= 16384 {
+    if !is_act(ram) || ram.u8(player) == 0 || ram.u16(player + X) >= 16384 {
         return None;
     }
+    ZONES.get(ram.u8(ZONE)).copied()
+}
+
+impl Views {
+    pub(crate) fn refresh_guardian(&mut self, ram: &[u8]) {
+        if let Some(g) = &self.guardian {
+            self.guardian = active_zone(ram).and_then(|_| g.refreshed(ram));
+        }
+    }
+}
+
+fn act_view(ram: &[u8]) -> Option<ActView> {
+    let name = active_zone(ram)?;
+    let player = OBJECTS.first;
     // Metropolis 3 is a zone of its own in memory.
-    let act = if zone == 5 { 3 } else { ram.u8(ZONE + 1) + 1 };
+    let act = if ram.u8(ZONE) == 5 { 3 } else { ram.u8(ZONE + 1) + 1 };
     // The countdown fills the air again as he begins to drown.
     let breathes = ram.u8(player + FLAGS) & UNDER_WATER == 0
         || ram.u8(player + ANIMATION) == DROWNING

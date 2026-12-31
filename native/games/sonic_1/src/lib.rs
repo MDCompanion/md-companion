@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Sonic the Hedgehog (Sega, 1991). Addresses are those of revision 01, from Sonic Retro's disassembly s1disasm.
 
+pub mod act;
+pub mod added;
 pub mod game;
 pub mod level;
 pub mod look;
@@ -27,7 +29,8 @@ static PAGES: Pages = Pages {
     rows: &[THEME],
     squares: Squares { left: false, top: false },
     open: |with| {
-        let game = pages::Pages::new(with.screen.ratio);
+        let mut game = pages::Pages::opened(with.screen.ratio, with.run);
+        game.read_look(with.rom);
         with.show(game)
     },
     earlier: None,

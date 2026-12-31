@@ -111,8 +111,11 @@ const SHEET: &str = "
 const LOOK: &str = "
 .look .cc, .look .ccm { color: var(--gs-text); }
 .look .cc h3 { font-size: var(--gs-head); }
-.look .cc h3, .look .cc b { color: var(--gs-vine); }
+.look .cc h3, .look .cc b, .look .ccm .bar b { color: var(--gs-vine); }
 .look .cc .part, .look .cc .cards .card { border-color: var(--gs-vine); }
+.look .cc .cards .card { border-radius: 0; }
+.look .cc button, .look .ccm button { color: var(--gs-text); background: var(--gs-back); border-color: transparent; border-radius: 0; frame: var(--gs-button-fw); }
+.look .cc button.on, .look .ccm button.on { color: var(--gs-vine); background: var(--gs-back); border-color: transparent; }
 ";
 
 pub const STYLE: Style = Style { sheets: &[SHEET], letters: [5.0, 6.2], look: &[LOOK] };

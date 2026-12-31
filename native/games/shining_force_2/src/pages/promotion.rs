@@ -9,8 +9,9 @@ use super::Ask;
 use crate::art::Art;
 use crate::decode::{flag, Member};
 use crate::guide::{Promotion, Way, LOOK_AHEAD, MITHRIL, SMITH_PRICE};
-use crate::romdata::{class_name, item_info, CLASS_NAMES, PROMOTION_LEVEL};
+use crate::romdata::{class_name, item_info, tables_fit, CLASS_NAMES, PROMOTION_LEVEL};
 use crate::story::{hints_now, SMITH_FROM, SMITH_WHERE};
+use crate::unread;
 use mdpages::ui::when;
 use mdpages::Act;
 
@@ -127,7 +128,7 @@ pub fn promotion(p: &mut P, s: &Sight) {
     let mut all: Vec<&Promotion> = s.c.shown.promotions.iter().collect();
     all.sort_by_key(|m| !m.ready);
     let Some(shown) = all.iter().find(|m| Some(m.member) == s.pages.candidate).or(all.first()) else {
-        let words = if s.model().roster.is_empty() { "The force shows here once a game is under way." } else { "Everybody in the force has been promoted." };
+        let words = if s.model().roster.is_empty() { "Start a game to see the Force." } else { unread::promotions(tables_fit(s.rom())) };
         return p.say("p", &[], words);
     };
     p.el("div", &["two"], |p| {
@@ -166,7 +167,7 @@ pub fn smith(p: &mut P, s: &Sight) {
         p.say("div", &["good"], &format!("Ordered: {}", orders.join(", ")));
     }
     match smith.forgings.iter().find(|f| Some(f.member) == s.pages.client).or(smith.forgings.first()) {
-        None => p.say("div", &[], "Only for promoted members, and nobody is promoted yet."),
+        None => p.say("div", &[], unread::smith(tables_fit(s.rom()))),
         Some(shown) => p.el("div", &["two smith"], |p| {
             p.el("div", &["left"], |p| {
                 for m in smith.forgings.iter().filter_map(|f| s.model().roster.get(&f.member)) {

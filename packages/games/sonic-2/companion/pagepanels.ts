@@ -96,7 +96,7 @@ const statusPanel: PagePanel<PanelView> = {
   draw(root, { act: v }, size) {
     const box = page(root, "", v ? [v.title, v.air, scores(v)] : null, size);
     if (!box) return;
-    box.replaceChildren(el("h3", "", v?.title ?? "Waiting for one player"));
+    box.replaceChildren(el("h3", "", v?.title ?? "Play in one-player mode"));
     if (!v) return;
     if (v.air != null) {
       const low = v.air <= 10;
@@ -158,7 +158,7 @@ const ringsPanel: PagePanel<PanelView> = {
       return;
     }
     if (!act || !h) {
-      box.replaceChildren(el("h3", "", "Waiting for one player"));
+      box.replaceChildren(el("h3", "", "Play in one-player mode"));
       return;
     }
     const grid = el("div", "scores");

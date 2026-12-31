@@ -18,8 +18,9 @@ const GREEN: Colour = [0x5d, 0xff, 0x8a, 255];
 const GOLD: Colour = [0xff, 0xe2, 0x5b, 255];
 
 /// A letter or figure on its sign: a square for a chest, a circle for a way.
-fn sign(pen: &mut Pen, [x, y]: Point, letters: f32, words: &str, fill: Colour, square: bool) {
+fn sign(pen: &mut Pen, at: &At, place: Point, letters: f32, words: &str, fill: Colour, square: bool) {
     let r = (letters * 0.72).round();
+    let [x, y] = at.mark(place, r + 2.0);
     // Whole on the page where its place is at the edge of what is shown; none for what is further off.
     if x < -r || y < -r || x > pen.width + r || y > pen.height + r {
         return;
@@ -41,23 +42,25 @@ fn sign(pen: &mut Pen, [x, y]: Point, letters: f32, words: &str, fill: Colour, s
 fn marks(pen: &mut Pen, at: &At, v: &Seen, letters: f32) {
     for w in &v.ways {
         let fill = if w.next { GREEN } else if w.shut { [0xff, 0x8a, 0x7a, 255] } else { GOLD };
-        sign(pen, at.to([w.x.max(0) as f32, w.y.max(0) as f32]), letters, &w.mark, fill, false);
+        sign(pen, at, [w.x.max(0) as f32, w.y.max(0) as f32], letters, &w.mark, fill, false);
     }
     for (i, c) in v.chests.iter().enumerate() {
         let fill = if c.open { [0xb8, 0xb8, 0xc4, 255] } else { GREEN };
-        sign(pen, at.to([c.x.max(0) as f32, c.y.max(0) as f32]), letters, &(i + 1).to_string(), fill, true);
+        sign(pen, at, [c.x.max(0) as f32, c.y.max(0) as f32], letters, &(i + 1).to_string(), fill, true);
     }
     // Adol: a ring, so that what is under it stays in sight.
     if let Some(target) = at.target {
-        let [x, y] = at.to(target);
         let r = letters * 0.95;
+        let [x, y] = at.mark(target, r + 3.0);
         pen.circle(x, y, r + 3.0, 7.0, BLACK);
         pen.circle(x, y, r + 2.0, 4.0, [0xff, 0x4a, 0x3d, 255]);
     }
 }
 
 pub fn map<'a>(p: &mut P<'a>, s: Sight<'a>) {
-    let Some(v) = &s.v.map else { return note(p, sheets::START) };
+    let Some(v) = &s.v.map else {
+        return note(p, if s.v.status.is_some() { "Waiting for the room..." } else { sheets::START });
+    };
     let guide = s.v.guide;
     let tall = v.height > 128;
     let letters = LETTER * s.room.unit;
@@ -82,7 +85,8 @@ pub fn map<'a>(p: &mut P<'a>, s: Sight<'a>) {
                 for w in &v.ways {
                     let how = if w.shut { ", shut" } else if w.fall { ", one way" } else { "" };
                     p.el("div", &["entry", if w.next { "next" } else { "" }], |p| {
-                        p.say("div", &["way"], &w.mark);
+                        let colour = if w.shut { "shut" } else if w.next { "next" } else { "way" };
+                        p.say("div", &[colour], &w.mark);
                         p.say("div", &[], &format!("{}{how}", w.name));
                     });
                 }

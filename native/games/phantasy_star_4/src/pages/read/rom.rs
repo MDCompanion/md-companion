@@ -17,7 +17,7 @@ const COMBO_NEEDS: usize = 0x28549c;
 const COMBOS: usize = 0x285424;
 const LEVELS: usize = 0x4074;
 const PORTRAITS: usize = 0x6a4b0;
-const WINDOW_COLOURS: usize = 0x9f2fc;
+pub const WINDOW_COLOURS: usize = 0x9f2fc;
 
 pub const ITEM_COUNT: i32 = 160;
 pub const TECH_COUNT: i32 = 40;
@@ -131,6 +131,11 @@ pub struct Item {
 impl Item {
     pub fn is_gear(&self) -> bool {
         (1..=7).contains(&self.kind)
+    }
+
+    /// A weapon that goes in either hand.
+    pub fn one_hand(&self) -> bool {
+        matches!(self.kind, 1 | 2)
     }
 
     pub fn two_hands(&self) -> bool {

@@ -53,6 +53,12 @@ pub fn name(rom: &[u8], art: i32) -> String {
     letters.map(|c| (54 + c as u8) as char).collect()
 }
 
+/// The routine that loads the table of techniques names the one read here.
+pub fn reads(rom: &[u8]) -> bool {
+    // $FF1C loads the table that this file reads.
+    rom.len() > 0xff28 && rom.u16(0xff22) == 0x47f9 && rom.address(0xff24) == TECHNIQUES
+}
+
 pub fn art(rom: &[u8], ram: &[u8], party: &[Member], names: &Names) -> Option<Art> {
     let window = ram.u16(WINDOW);
     let battle = window == 0x66;
@@ -77,8 +83,7 @@ pub fn art(rom: &[u8], ram: &[u8], party: &[Member], names: &Names) -> Option<Ar
     }
     let id = ram.u8(ARTS + 32 * caster + if battle { 16 } else { 0 } + index) & 63;
     let effect = *ART_EFFECTS.get(id as usize).filter(|e| !e.is_empty())?;
-    // $FF1C loads the table that this file reads.
-    if rom.u16(0xff22) != 0x47f9 || rom.address(0xff24) != TECHNIQUES {
+    if !reads(rom) {
         return None;
     }
     let row = TECHNIQUES + id * 8;

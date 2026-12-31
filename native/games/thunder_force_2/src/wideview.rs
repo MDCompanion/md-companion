@@ -69,7 +69,7 @@ impl Map<'_> {
     }
 }
 
-fn in_play(m: &Machine) -> bool {
+pub(crate) fn in_play(m: &Machine) -> bool {
     let reg = &m.vdp.reg;
     reg[1] & 0x40 != 0
         && reg[16] == 0x11

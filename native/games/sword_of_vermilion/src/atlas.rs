@@ -294,9 +294,12 @@ impl Atlas {
             let (x, y) = (i % SECTOR, i / SECTOR);
             if square == 0xff {
                 signs.push(Sign { x, y, kind: "out", mark: String::new(), words: "Way out".into() });
-            } else if square >= 0x10 {
-                let floor = cave_of(i32::from(square & 0x7f) - 0x10).map_or(0, |cave| cave.floor);
-                signs.push(Sign { x, y, kind: "stairs", mark: floor.to_string(), words: format!("Stairs to floor {floor}") });
+            } else if crate::world::letter(square) == b'c' {
+                let (mark, words) = match cave_of(i32::from(square & 0x7f) - 0x10) {
+                    Some(Cave { floor, .. }) => (floor.to_string(), format!("Stairs to floor {floor}")),
+                    None => (String::new(), "Stairs".into()),
+                };
+                signs.push(Sign { x, y, kind: "stairs", mark, words });
             }
         }
         signs.extend(numbered(self.left(ram, Some(room))));

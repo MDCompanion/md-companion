@@ -72,7 +72,7 @@ function status(compact: boolean): PagePanel<Journey> {
       if (drewAlready(b, [v.status, v.members, v.party, v.pin, v.done, v.goal, v.pace, v.casters], size)) return;
       b.replaceChildren();
       if (!v.status || !v.party) {
-        if (!compact) b.textContent = "Start or load a game to see the party.";
+        if (!compact) b.textContent = "Start or load a game.";
         return;
       }
       const s = v.status;
@@ -135,7 +135,7 @@ const goals: PagePanel<Journey> = {
     const all = listing.has(root);
     if (drewAlready(b, [v.on, v.done, v.goal, v.steps, v.quest, v.way, v.pattern, v.party, all], size)) return;
     if (!v.on) {
-      b.textContent = "Start or load a game to see the goals.";
+      b.textContent = "Start or load a game.";
       return;
     }
     const turn = (to: boolean) => {
@@ -197,7 +197,7 @@ const ringList: PagePanel<Journey> = {
     if (drewAlready(b, [v.on, v.rings], size)) return;
     const flags = v.rings;
     if (!v.on || flags === null) {
-      b.textContent = v.on ? "Waiting for the party inventory." : "Start or load a game to see the rings.";
+      b.textContent = v.on ? "Waiting for the party inventory." : "Start or load a game.";
       return;
     }
     b.replaceChildren(el("b", "head", "Rings held · " + rings.filter((_, i) => flags & (1 << i)).length + " / " + rings.length));
@@ -230,7 +230,7 @@ const spells: PagePanel<Journey> = {
     if (drewAlready(b, [v.spells, v.casters, v.caster, learn, from], size)) return;
     const who = v.casters.find((c) => c.slot === v.caster);
     if (!v.spells.length || !who) {
-      b.textContent = v.on ? "Waiting for the party." : "Start or load a game to see the spells.";
+      b.textContent = v.on ? "Waiting for the party." : "Start or load a game.";
       return;
     }
     const turn = (to: { learn: boolean; from: number }) => {
@@ -276,9 +276,7 @@ const fight: PagePanel<Journey> = {
       f = v.fight;
     if (drewAlready(b, [v.on, f, v.casters], size)) return;
     if (!f) {
-      b.textContent = v.on
-        ? "In a fight this page shows each foe's health, and which of your spells takes most from them."
-        : "Start or load a game first.";
+      b.textContent = v.on ? "In battle, check each foe's health and your strongest spell against them." : "Start or load a game.";
       return;
     }
     const heading = el("div", "heading");
@@ -323,7 +321,7 @@ const shop: PagePanel<Journey> = {
       s = v.shop;
     if (drewAlready(b, [v.on, s, s ? 0 : [v.goods, v.pace, v.status]], size)) return;
     if (!v.on || !v.status) {
-      b.textContent = "Start or load a game first.";
+      b.textContent = "Start or load a game.";
       return;
     }
     if (s) {
@@ -348,10 +346,7 @@ const shop: PagePanel<Journey> = {
       el("b", "head", "Goods to sell"),
     );
     for (const g of v.goods) b.append(line(g.n + " " + g.name, g.towns ? "Twice the price in " + g.towns : "No town pays more"));
-    if (!v.goods.length)
-      b.append(
-        el("div", "", "You hold none. When a shop's Buy list is open, this page shows what each thing gives you and the gold left."),
-      );
+    if (!v.goods.length) b.append(el("div", "", "No trade goods. Open a shop's Buy list to see item effects and gold left."));
   },
 };
 
@@ -620,7 +615,7 @@ const map: PagePanel<Journey> = {
   draw(root, v, size, tools) {
     const b = box(root);
     if (!v.party) {
-      b.textContent = "Start or load a game to see the map.";
+      b.textContent = "Start or load a game.";
       maps.delete(b);
       return;
     }

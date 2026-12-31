@@ -51,6 +51,7 @@ pub enum Ask {
 /// The state of the map page, and the player's choices.
 pub struct MapPage {
     view: MapView,
+    overview_hold: Option<f64>,
     /// The map and the cells that `simple` and `unseen` were made from.
     made: (i32, String),
     simple: Option<Arc<Land>>,
@@ -59,7 +60,7 @@ pub struct MapPage {
     whole: bool,
     pub is_simple: bool,
     pub hidden: bool,
-    track: bool,
+    pub track: bool,
 }
 
 /// What the page shows now. `own` are buttons of the game's own beside the menu's.
@@ -79,6 +80,7 @@ impl MapPage {
     pub fn new(kept: &Kept, ratio: f32) -> MapPage {
         let mut page = MapPage {
             view: MapView::new(ratio),
+            overview_hold: None,
             made: (-1, String::new()),
             simple: None,
             unseen: None,
@@ -90,6 +92,12 @@ impl MapPage {
         };
         page.settings(kept);
         page
+    }
+
+    /// Open game art at half scale and keep the chosen zoom as tracking resumes after a gesture.
+    pub fn with_overview(mut self, hold_seconds: f64) -> Self {
+        self.overview_hold = Some(hold_seconds);
+        self
     }
 
     pub fn settings(&mut self, kept: &Kept) {
@@ -178,7 +186,7 @@ impl MapPage {
     /// The map, or why there is none.
     fn middle<'a, A: 'a>(&'a self, p: &mut Page<'a, Act<A>>, room: Room<'a>, (area, art): (&'a Area, Option<&'a Art>), picture: Option<&'a Picture>, loading: bool, map: Act<A>) {
         let Some(art) = art.filter(|_| area.on) else { return };
-        let follow = if self.track { Follow::Walking } else { Follow::Never };
+        let follow = if self.track { self.overview_hold.map_or(Follow::Walking, Follow::After) } else { Follow::Never };
         let marks = move || Marks { party: art.party, screen: art.screen, chests: &art.chests, places: &art.places };
         if self.is_simple {
             let Some(land) = &self.simple else { return };
@@ -196,7 +204,13 @@ impl MapPage {
         p.grip(&["ps4-map"], map, move |pen| {
             let target = art.party.map(|at| [at.x as f32, at.y as f32]);
             let unseen = self.unseen.as_ref().filter(|_| self.hidden);
-            let shown = Map { follow, unseen, ..Map::new(&picture.key, &picture.land, target, Open::At(room.ratio)) };
+            let (key, scale) = if self.overview_hold.is_some() {
+                // A new rendering of the same area has a fresh picture serial, but keeps its view.
+                (picture.key.split_once('#').map_or(picture.key.as_str(), |(area, _)| area), room.ratio * 0.5)
+            } else {
+                (picture.key.as_str(), room.ratio)
+            };
+            let shown = Map { follow, unseen, ..Map::new(key, &picture.land, target, Open::At(scale)) };
             self.view.draw(pen, room.now, &shown, |pen, at| marks().draw(pen, at, &room, 1.0, |_, _| {}));
         });
     }

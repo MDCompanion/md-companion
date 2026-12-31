@@ -1,0 +1,143 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! Spell planning and automatic comparisons on the Party page.
+
+use shared::added::{Added, Needs, Reviewed};
+
+pub static ADDED: Reviewed = Reviewed {
+    all: true,
+    list: &[
+        Added {
+            key: "panel-spells",
+            label: "Spell range",
+            what: "Compare costs and effects for selected spell levels without assuming your ally knows them.",
+            when: "Any time",
+            needs: Needs::Panel("spells"),
+        },
+        Added {
+            key: "panel-party",
+            label: "Party",
+            what: "Check ally HP on the field, see details while moving, preview targets while aiming or compare shop equipment.",
+            when: "Battle or shop",
+            needs: Needs::Panel("party"),
+        },
+        Added {
+            key: "spell-choice",
+            label: "Spell",
+            what: "Choose Heal, Aura, Blaze, Freeze or Bolt to compare the listed levels.",
+            when: "Spell range",
+            needs: Needs::Pages,
+        },
+        Added {
+            key: "spell-distance",
+            label: "Spell distance",
+            what: "Choose one to three squares to the centre to see which levels reach that far, counting diagonals as two steps.",
+            when: "Spell range",
+            needs: Needs::Pages,
+        },
+        Added {
+            key: "ally-mp",
+            label: "Use ally MP",
+            what: "Use the acting ally’s MP in battle to estimate casts and MP left after one cast, or the shortfall, for levels in range if learned.",
+            when: "Spell range",
+            needs: Needs::Pages,
+        },
+        Added {
+            key: "spell-tips",
+            label: "Spell tips",
+            what: "The tip changes with your spell, from saving MP with Heal to comparing the areas covered by different Bolt levels.",
+            when: "Spell range",
+            needs: Needs::Pages,
+        },
+        Added {
+            key: "field-hp",
+            label: "Ally HP on the field",
+            what: "Party lists current and maximum HP for living allies it can match to their squares.",
+            when: "Battlefield, at rest",
+            needs: Needs::Pages,
+        },
+        Added {
+            key: "deployed",
+            label: "Deployed allies",
+            what: "Party counts deployed, hurt and fallen allies and lists levels, HP, MP where available, attack and defence.",
+            when: "Moving an ally",
+            needs: Needs::Pages,
+        },
+        Added {
+            key: "active-ally",
+            label: "Acting ally first",
+            what: "The ally taking a turn appears first in Party, marked Now.",
+            when: "Moving an ally",
+            needs: Needs::Pages,
+        },
+        Added {
+            key: "low-hp",
+            label: "Lowest HP percentage",
+            what: "Party highlights every wounded ally tied for the lowest share of HP left and shows the HP missing for each wounded ally.",
+            when: "Moving an ally",
+            needs: Needs::Pages,
+        },
+        Added {
+            key: "target-hp",
+            label: "Target health",
+            what: "Party shows the target’s current and maximum HP and flags missing HP or full health for an ally.",
+            when: "Aiming",
+            needs: Needs::Pages,
+        },
+        Added {
+            key: "target-range",
+            label: "Target diagram",
+            what: "For supported targets one to three squares away, Party shows distance, reach, choices and the cursor area around the ring.",
+            when: "Aiming",
+            needs: Needs::Pages,
+        },
+        Added {
+            key: "target-actor",
+            label: "Acting ally",
+            what: "Party marks the acting ally in green and shows their name and MP if they have a magic gauge.",
+            when: "Aiming",
+            needs: Needs::Pages,
+        },
+        Added {
+            key: "target-area",
+            label: "Target area",
+            what: "With several choices, Party counts selectable targets in the area and marks the largest groups in cyan if they cover more, without predicting hits.",
+            when: "Area targeting",
+            needs: Needs::Pages,
+        },
+        Added {
+            key: "group-hp",
+            label: "Missing HP in area",
+            what: "With several selectable allies in the cursor area, Party marks wounded allies in pink and totals their missing HP or reports full health.",
+            when: "Area targeting",
+            needs: Needs::Pages,
+        },
+        Added {
+            key: "shop-gear",
+            label: "Equipment comparison",
+            what: "When the shop shows figures, Party compares attack and defence before and after equipping the item for each visible ally.",
+            when: "Shop",
+            needs: Needs::Pages,
+        },
+        Added {
+            key: "shop-worn",
+            label: "Equipped items",
+            what: "Party lists readable equipment names for the selected ally when their name in the shop details uniquely identifies them.",
+            when: "Shop",
+            needs: Needs::Pages,
+        },
+        Added {
+            key: "shop-items",
+            label: "Items carried",
+            what: "Party numbers the visible recipients, marks the selected ally and shows how many of each ally’s four slots are filled.",
+            when: "Shop",
+            needs: Needs::Pages,
+        },
+        Added {
+            key: "shop-space",
+            label: "Free item slots",
+            what: "If the selected ally is carrying four items, Party lists visible allies with room or tells you none have space.",
+            when: "Shop",
+            needs: Needs::Pages,
+        },
+    ],
+};

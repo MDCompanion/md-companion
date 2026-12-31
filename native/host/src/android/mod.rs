@@ -5,6 +5,7 @@
 mod java;
 mod speaker;
 mod sys;
+mod update;
 
 use crate::pace::{monotonic, Pace};
 use crate::pad::{self, Axes, Change, Pad, Pads};
@@ -80,6 +81,8 @@ enum Post {
 struct Mail {
     posts: Vec<Post>,
     pads: Pads,
+    /// The controllers that are connected.
+    known: Vec<i32>,
     woken: bool,
     /// There was input from the player.
     touched: bool,
@@ -103,7 +106,7 @@ static MODEL: OnceLock<String> = OnceLock::new();
 
 impl Mail {
     const fn new() -> Mail {
-        Mail { posts: Vec::new(), pads: Pads::new(), woken: false, touched: false, ticking: false, asked: 0, done: 0 }
+        Mail { posts: Vec::new(), pads: Pads::new(), known: Vec::new(), woken: false, touched: false, ticking: false, asked: 0, done: 0 }
     }
 
     /// Queues an event. Successive moves of one finger are merged into one.
@@ -180,7 +183,7 @@ pub unsafe fn load(vm: Vm, make: Make) -> i32 {
         java::native(c"larger", c"([FI)I", larger as *const c_void),
         java::native(c"surface", c"(ILandroid/view/Surface;II[F)V", surface as *const c_void),
         java::native(c"awake", c"(Z)V", awake as *const c_void),
-        java::native(c"key", c"(IIZ)Z", key as *const c_void),
+        java::native(c"key", c"(IIZZ)Z", key as *const c_void),
         java::native(c"axes", c"(IFFFFFFFF)V", axes as *const c_void),
         java::native(c"gone", c"(I)V", gone as *const c_void),
         java::native(c"controller", c"(I[B)V", controller as *const c_void),
@@ -298,9 +301,10 @@ unsafe extern "system" fn awake(_: Env, _: Object, on: u8) {
     }
 }
 
-unsafe extern "system" fn key(_: Env, _: Object, device: i32, code: i32, down: u8) -> u8 {
+unsafe extern "system" fn key(_: Env, _: Object, device: i32, code: i32, down: u8, again: u8) -> u8 {
     let button = pad::button(code);
-    if button != 0 {
+    // A repeat is no press: a button that is not known as held was held since before the window had the focus.
+    if button != 0 && again == 0 {
         HOST.leave(|mail| {
             let change = mail.pads.key(device, button, down != 0);
             mail.buttons(change);
@@ -324,24 +328,35 @@ unsafe extern "system" fn axes(
     right: f32,
 ) {
     HOST.leave(|mail| {
-        let change =
-            mail.pads.axes(device, &Axes { sticks: [x, y, z, rz], hat: [hat_x, hat_y], triggers: [left, right] });
-        mail.buttons(change);
+        let axes = Axes { sticks: [x, y, z, rz], hat: [hat_x, hat_y], triggers: [left, right] };
+        match mail.pads.axes_unless_held(device, &axes) {
+            Some(change) => mail.buttons(change),
+            None => mail.event(Event::LetGo(None)),
+        }
     });
 }
 
 unsafe extern "system" fn gone(_: Env, _: Object, device: i32) {
     HOST.leave(|mail| {
         if let Some(change) = mail.pads.gone(device) {
+            mail.event(Event::LetGo(Some(device)));
             mail.buttons(change);
         }
+        mail.known.retain(|known| *known != device);
         mail.event(Event::Controller { pad: device, name: None });
     });
 }
 
 unsafe extern "system" fn controller(env: Env, _: Object, device: i32, name: Object) {
     let name = Some(java::text(env, name));
-    HOST.leave(|mail| mail.event(Event::Controller { pad: device, name }));
+    HOST.leave(|mail| {
+        mail.event(Event::Controller { pad: device, name });
+        // Android also calls this when something about a connected one changes.
+        if !mail.known.contains(&device) {
+            mail.known.push(device);
+            mail.event(Event::LetGo(None));
+        }
+    });
 }
 
 unsafe extern "system" fn letter(_: Env, _: Object, code: i32, sign: i32, down: u8, alone: u8, again: u8) -> u8 {
@@ -365,6 +380,7 @@ unsafe extern "system" fn typed(env: Env, _: Object, text: Object, done: u8) {
 
 unsafe extern "system" fn let_go(_: Env, _: Object) {
     HOST.leave(|mail| {
+        mail.event(Event::LetGo(None));
         while let Some(change) = mail.pads.clear() {
             mail.buttons(change);
         }
@@ -520,6 +536,17 @@ impl Shell for Android {
             Err(io::Error::other("the system did not remove it"))
         }
     }
+
+    fn updates(&self) -> Option<&dyn crate::update::Updates> {
+        Some(self)
+    }
+
+    fn stopped(&self, version: &str) -> Option<String> {
+        let marker = crate::stopped::marker(version);
+        // Silent without a record, and when Android refuses.
+        let record = java::bytes(Method::Stopped, &[Give::Bytes(marker.as_bytes())]).ok()?;
+        crate::stopped::line(version, &record)
+    }
 }
 
 /// Receives vsyncs from the choreographer, each requested separately.
@@ -576,7 +603,13 @@ unsafe fn ask_tick(clock: *mut Clock) {
     }
 }
 
-/// Frame timing for the log: `adb shell setprop log.tag.mdc DEBUG` before the app starts.
+/// Whether the detailed log is on: `adb shell setprop log.tag.mdc DEBUG` before the app starts.
+pub fn measured() -> bool {
+    // SAFETY: the tag ends in a zero byte. 3 is DEBUG, 6 ERROR.
+    unsafe { sys::__android_log_is_loggable(3, TAG.as_ptr(), 6) != 0 }
+}
+
+/// Frame timing for the log, when the detailed log is on.
 struct Report {
     on: bool,
     from: Instant,
@@ -585,8 +618,8 @@ struct Report {
     dropped: u64,
     /// How often the thread woke up.
     wakings: u32,
-    /// Nanoseconds spent on frames, sound and pictures: the total, and the longest.
-    spent: [(i64, i64); 3],
+    /// Nanoseconds spent on frames, sound, pictures and, while playing, before the frames: the total, and the longest.
+    spent: [(i64, i64); 4],
 }
 
 impl Report {
@@ -607,18 +640,19 @@ impl Report {
         let (waiting, underruns, dropped) = speaker.report();
         let ms = |pairs: f64| pairs * 1000.0 / crate::RATE as f64;
         note(&format!(
-            "{:.2} frames and {:.1} wakings a second; ms mean/worst: frame {} sound {} pictures {}; late frames {}; sound waiting {:.1} ms, ran dry {} times, dropped {:.1} ms",
+            "{:.2} frames and {:.1} wakings a second; ms mean/worst: frame {} sound {} pictures {} before frames {}; late frames {}; sound waiting {:.1} ms, ran dry {} times, dropped {:.1} ms",
             self.frames as f64 / seconds,
             self.wakings as f64 / seconds,
             part(0),
             part(1),
             part(2),
+            part(3),
             late - self.late,
             ms(waiting as f64),
             underruns,
             ms((dropped - self.dropped) as f64),
         ));
-        *self = Report { on: true, from: Instant::now(), frames: 0, late, dropped, wakings: 0, spent: [(0, 0); 3] };
+        *self = Report { on: true, from: Instant::now(), frames: 0, late, dropped, wakings: 0, spent: [(0, 0); 4] };
     }
 }
 
@@ -641,10 +675,8 @@ fn run(about: About) {
     let mut pace = Pace::default();
     let mut rule = Rule::default();
     let start = Instant::now();
-    // SAFETY: the tag ends in a zero byte. 3 is DEBUG, 6 ERROR.
-    let measured = unsafe { sys::__android_log_is_loggable(3, TAG.as_ptr(), 6) } != 0;
     let mut report =
-        Report { on: measured, from: start, frames: 0, late: 0, dropped: 0, wakings: 0, spent: [(0, 0); 3] };
+        Report { on: measured(), from: start, frames: 0, late: 0, dropped: 0, wakings: 0, spent: [(0, 0); 4] };
     let since = |at: Instant| at.elapsed().as_nanos() as i64;
 
     let (mut awake, mut playing, mut kept_on) = (false, false, false);
@@ -782,6 +814,9 @@ fn run(about: About) {
             }
         }
 
+        if report.on && playing {
+            report.note(3, since(begun));
+        }
         // An event may have opened a menu.
         if count > 0 && awake && matches!(program.next(), Next::Frames(_)) {
             for i in 1..=count {

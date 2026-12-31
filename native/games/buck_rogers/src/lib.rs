@@ -6,6 +6,7 @@
 //!
 //! There is no widescreen picture: the first-person window is a fixed set of pictures, with nothing beside it to show.
 
+pub mod added;
 pub mod advice;
 pub mod companion;
 pub mod facts;
@@ -42,7 +43,7 @@ static PAGES: Pages = Pages {
     rows: &[THEME, MAP, NOTES],
     squares: Squares { left: false, top: false },
     open: |with| {
-        let game = pages::Pages::new(&with.kept);
+        let game = pages::Pages::new(&with.kept).with_rom(with.rom);
         with.show(game)
     },
     earlier: None,

@@ -5,18 +5,21 @@
 //! - `disk`, `store`, `keeper`: safe file writes, on their own thread
 //! - `saves`, `rewind`: a game's saves and states, and rewinding
 //! - `carry`, `shared_folder`: export, import and sync of saves
+//! - `legacy`: what the saves folder of the older desktop program holds; it only reads
 //! - `settings`, `portable`, `tweaks`, `keys`: the player's settings and controls
 //! - `proof`: checks of single games' saves
-//! - `rom`, `packed`, `library`, `gamelist`: from a folder of files to the game list
+//! - `rom`, `discs`, `packed`, `zipped`, `library`, `gamelist`: from a folder of files to the game list
 //! - `speed`, `picture`: the fast-forward button, and the thumbnail of a state
 
 pub use ::facts;
 
 pub mod carry;
+pub mod discs;
 pub mod disk;
 pub mod gamelist;
 pub mod keeper;
 pub mod keys;
+pub mod legacy;
 pub mod library;
 pub mod packed;
 pub mod picture;
@@ -30,3 +33,4 @@ pub mod shared_folder;
 pub mod speed;
 pub mod store;
 pub mod tweaks;
+pub mod zipped;

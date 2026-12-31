@@ -51,6 +51,7 @@ pub struct NextView {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Views {
     pub partners: Partners,
+    pub small_room: bool,
     pub all_pairs: bool,
     pub map: Option<MapView>,
     pub next: Option<NextView>,
@@ -242,7 +243,11 @@ impl View for Reader {
     type Seen = Views;
 
     fn read(&mut self, rom: &[u8], ram: &[u8], _frame: u64) -> Views {
-        match places::room_now(ram) {
+        // A retained map during a transition must not inherit the new party.
+        let room = places::room_now(ram);
+        let small_room = !self.dark && !self.menu
+            && room.is_some_and(|r| r.area != 0 && r.width == 320 && r.height == 224);
+        match room {
             // On a black screen the camera of the next area still stands at its corner, land the hero has not seen:
             // nothing is marked, and the last map stays up.
             Some(room) if !self.dark => {
@@ -262,7 +267,7 @@ impl View for Reader {
         }
         let next = self.map.is_some().then(|| self.next(ram));
         let partners = self.tried.look(combos(rom), ram, self.menu, self.pairs);
-        self.last = Views { partners, all_pairs: self.pairs, map: self.map.clone(), next };
+        self.last = Views { partners, small_room, all_pairs: self.pairs, map: self.map.clone(), next };
         self.last.clone()
     }
 

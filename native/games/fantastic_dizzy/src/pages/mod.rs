@@ -10,11 +10,11 @@ mod style;
 use crate::art::Art;
 use crate::icons::{Icon, SIDE};
 use crate::items::ITEMS;
-use crate::look::LookWatch;
+use crate::look;
 use crate::view::{area_name, Pin, PinKind, Reader, Reveal, Views};
 use map::{Drawer, MapPage};
 use mdpages::ui::{when, Gesture, Look, Page, Tap};
-use mdpages::{Act, Console, Entry, Game, Kept, Room, Shelf, Style};
+use mdpages::{Act, Console, Entry, Game, Kept, Now, Room, Shelf, Style};
 use pack::Card;
 use shared::pages::{button_names, PictureShown};
 use std::cell::Cell;
@@ -55,7 +55,7 @@ const EVERY: u64 = 4;
 pub struct Pages {
     reader: Reader,
     views: Option<Views>,
-    look: LookWatch,
+    look: Option<Look>,
     art: Art,
     map: MapPage,
     card: Card,
@@ -89,13 +89,19 @@ impl Pages {
         Pages {
             reader,
             views: None,
-            look: LookWatch::new(kept),
+            look: None,
             art: Art::default(),
             map: MapPage::new(ratio),
             card: Card::default(),
             away: Cell::new(false),
             buttons: button_names(kept),
         }
+    }
+
+    /// The game's look from its cartridge, so that already the first words wear it.
+    pub fn with_rom(mut self, rom: &[u8]) -> Pages {
+        self.look = look::look(rom);
+        self
     }
 
     pub fn views(&self) -> Option<&Views> {
@@ -165,7 +171,6 @@ impl Game for Pages {
     const STRIP: &'static str = "dashboard";
 
     fn after_frame(&mut self, c: &Console, kept: &mut Kept) {
-        self.look.after_frame(c);
         self.reader.picture = PictureShown::of(kept);
         self.reader.frame(&Machine { rom: c.rom, ram: c.ram, vdp: c.vdp }, c.frame);
         if self.away.take() {
@@ -182,7 +187,15 @@ impl Game for Pages {
     }
 
     fn look(&self) -> Option<&Look> {
-        self.look.look()
+        self.look.as_ref()
+    }
+
+    fn added_now(&self, key: &str) -> Now {
+        match key {
+            "help" => Now::Chosen(self.reader.reveal.label().into()),
+            "fog" => Now::Chosen(if self.reader.hidden { "On" } else { "Off" }.into()),
+            _ => Now::Unknown,
+        }
     }
 
     fn entries(&self) -> Vec<Entry> {

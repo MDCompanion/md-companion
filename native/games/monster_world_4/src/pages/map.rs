@@ -149,9 +149,10 @@ pub fn secret_words(shown: bool) -> &'static str {
 
 pub fn map<'a>(p: &mut P<'a>, s: Sight<'a>, v: &'a MapView) {
     let Sight { pages, room, .. } = s;
+    let changing = pages.watched.view.changing_rooms();
     p.el("div", &["mw4m"], |p| {
         p.el("div", &["top"], |p| {
-            p.say("b", &[], &v.name);
+            p.say("b", &[], if changing { "Changing rooms…" } else { &v.name });
             p.button(&[], Act::Do(Ask::Centre), |p| p.text("Centre"));
             p.button(&[], Act::Do(Ask::Fit), |p| p.text("Fit"));
         });
@@ -161,7 +162,11 @@ pub fn map<'a>(p: &mut P<'a>, s: Sight<'a>, v: &'a MapView) {
                 let here = [v.room.x as f32, v.room.y as f32];
                 let unseen = pages.unseen.as_ref().filter(|_| !v.shown.land);
                 let map = Map { follow: Follow::After(HOLD), fold: Folding::Always, seam: SEAM, unseen, ..Map::new(&picture.key, &picture.land, Some(here), Open::Fit) };
-                pages.view.draw(pen, room.now, &map, |pen, at| marks(pen, at, v, (LETTER * room.unit).round(), room.ratio));
+                pages.view.draw(pen, room.now, &map, |pen, at| {
+                    if !changing {
+                        marks(pen, at, v, (LETTER * room.unit).round(), room.ratio);
+                    }
+                });
             }),
         }
         p.el("div", &["under"], |p| {
@@ -170,6 +175,9 @@ pub fn map<'a>(p: &mut P<'a>, s: Sight<'a>, v: &'a MapView) {
                 p.button(&[when(v.shown.land, "on")], Act::Do(Ask::Land), |p| p.text(land));
                 p.button(&[when(v.shown.secrets, "on")], Act::Do(Ask::Secrets), |p| p.text(secret_words(v.shown.secrets)));
             });
+            if changing {
+                return;
+            }
             p.el("div", &["key"], |p| {
                 for line in key_lines(v) {
                     p.el("span", &["line"], |p| {

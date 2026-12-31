@@ -40,11 +40,14 @@ const HAND_SPRITE_X: i32 = 0xfb86;
 const WIDTH_REGISTER: i32 = 0xfa5d;
 /// One record of 16 bytes for each lemming.
 const LEMMINGS: i32 = 0xe6b4;
+pub(crate) const RECORD: usize = 16;
 /// Four places (x, y) where lemmings come in, one repeated where there are fewer.
 const ENTRANCES: i32 = 0xf4fe;
 /// What each square of 4 x 4 pixels does to a lemming: two squares a byte, 64 bytes a row.
 const SQUARES: i32 = 0x7800;
 const SQUARE_EXIT: i32 = 1;
+/// Five trap animations, 12 bytes each. Bit 1 is set while the trap is busy.
+const TRAPS: i32 = 0xf12c;
 /// The ground as it is now, in three planes of one bit a pixel, 64 bytes a row; and its eight colours.
 pub const PLANES: [usize; 3] = [0x0000, 0x2800, 0x5000];
 pub const PLANE_BYTES: usize = 0x2800;
@@ -127,6 +130,10 @@ pub fn lemming(ram: &[u8], at: i32) -> Option<Lemming> {
         fuse: ram.u8(a + 8) != 0,
     })
 }
+/// The records of all that came out so far, those gone included.
+pub(crate) fn records(ram: &[u8]) -> &[u8] {
+    &ram[LEMMINGS as usize..][..ram.u8(OUT_SO_FAR).min(MOST) as usize * RECORD]
+}
 pub fn lemmings(ram: &[u8]) -> impl Iterator<Item = Lemming> + '_ {
     (0..ram.u8(OUT_SO_FAR).min(MOST)).filter_map(|i| lemming(ram, i))
 }
@@ -144,14 +151,35 @@ fn entrances(ram: &[u8]) -> Vec<Place> {
     all
 }
 
-/// The exits: the middle of the foot of each group of exit squares.
-fn exits(ram: &[u8]) -> Vec<Place> {
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Hazard {
+    /// Top left of the 4 x 4 square tested at a lemming's feet.
+    pub at: Place,
+    pub busy: bool,
+}
+say::fields!(Hazard { at, busy });
+
+/// Limit the new marks to the Japan/US revision 01 collision routine.
+pub(crate) fn known_hazards(rom: &[u8]) -> bool {
+    rom.get(0x183..0x18e) == Some(b"T-15063 -01".as_slice())
+        && rom.get(0x89ba..0x8b50).is_some_and(|code| shared::fnv(code.iter().copied()) == 0x2e76_1409)
+}
+
+/// The collision table at $8A24 sends 4 and 5 to fatal animations. A trap
+/// ($8A6C) takes a lemming only if its own animation isn't already running.
+fn level_marks(ram: &[u8], show_hazards: bool) -> (Vec<Place>, Vec<Hazard>) {
     // Left, right and bottom of each group.
     let mut all: Vec<[i32; 3]> = Vec::new();
+    let mut hazards = Vec::new();
     for row in 0..LEVEL_H / 4 {
         for col in 0..LEVEL_W / 4 {
             let two = ram.u8(SQUARES + row * 64 + (col >> 1));
-            if (if col & 1 != 0 { two & 15 } else { two >> 4 }) != SQUARE_EXIT {
+            let kind = if col & 1 != 0 { two & 15 } else { two >> 4 };
+            if kind != SQUARE_EXIT {
+                if show_hazards && matches!(kind, 4 | 5 | 11..=15) {
+                    let busy = kind >= 11 && ram.u8(TRAPS + (kind - 11) * 12) & 2 != 0;
+                    hazards.push(Hazard { at: Place { x: col * 4, y: row * 4 }, busy });
+                }
                 continue;
             }
             let (x, y) = (col * 4, row * 4 + 4);
@@ -161,7 +189,8 @@ fn exits(ram: &[u8]) -> Vec<Place> {
             }
         }
     }
-    all.iter().map(|g| Place { x: (g[0] + g[1]) >> 1, y: g[2] }).collect()
+    let exits = all.iter().map(|g| Place { x: (g[0] + g[1]) >> 1, y: g[2] }).collect();
+    (exits, hazards)
 }
 
 /// What the page shows of a one-player level.
@@ -182,8 +211,10 @@ pub struct LevelView {
     pub lemmings: Vec<i32>,
     pub ins: Vec<Place>,
     pub outs: Vec<Place>,
+    /// Absent when the map has no verified marks to show.
+    pub hazards: Option<Vec<Hazard>>,
 }
-say::fields!(LevelView { out, saved_percent, needed_percent, minutes, seconds, job, counts, paused, view, lemmings, ins, outs });
+say::fields!(LevelView { out, saved_percent, needed_percent, minutes, seconds, job, counts, paused, view, lemmings, ins, outs, hazards });
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Ground {
@@ -207,11 +238,12 @@ impl say::Say for Ground {
 }
 say::fields!(Seen { level, ground });
 
-fn level_view(ram: &[u8]) -> Option<LevelView> {
+fn level_view(rom: &[u8], ram: &[u8]) -> Option<LevelView> {
     if !in_level(ram) || two_players(ram) {
         return None;
     }
     let all: Vec<Lemming> = lemmings(ram).collect();
+    let (outs, hazards) = level_marks(ram, known_hazards(rom));
     let mut view = LevelView {
         out: all.len() as i32,
         saved_percent: ram.u8(SAVED_PERCENT),
@@ -224,7 +256,8 @@ fn level_view(ram: &[u8]) -> Option<LevelView> {
         view: view_x(ram),
         lemmings: Vec::new(),
         ins: entrances(ram),
-        outs: exits(ram),
+        outs,
+        hazards: (!hazards.is_empty()).then_some(hazards),
     };
     view.lemmings = all.iter().flat_map(|l| [l.x, l.y, if l.fuse { 2 } else { i32::from(l.blocker) }]).collect();
     Some(view)
@@ -239,8 +272,8 @@ pub struct Reader {
 impl View for Reader {
     type Seen = Seen;
 
-    fn read(&mut self, _rom: &[u8], ram: &[u8], _frame: u64) -> Seen {
-        let Some(level) = level_view(ram) else { return Seen::default() };
+    fn read(&mut self, rom: &[u8], ram: &[u8], _frame: u64) -> Seen {
+        let Some(level) = level_view(rom, ram) else { return Seen::default() };
         let colours: Vec<u32> = (0..8)
             .map(|i| {
                 let c = ram.u16(COLOURS + i * 2) as u32;

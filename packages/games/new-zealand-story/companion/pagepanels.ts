@@ -102,7 +102,7 @@ const map: PagePanel<View> = {
     s.secrets = view.secrets;
     const { game } = view;
     const image = game && picture(view, tools);
-    const wait = !game ? "Start a game to see the whole maze here." : !image ? "The map comes up with the round." : "";
+    const wait = !game ? "Start a game to see the whole maze." : !image ? "Waiting for the round map." : "";
     s.wait.textContent = wait;
     s.wait.hidden = wait === "";
     s.maze.hidden = s.side.hidden = wait !== "";

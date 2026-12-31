@@ -23,8 +23,10 @@
 use crate::menuinput::Step;
 use crate::panels::{CAMERA_X, CAMERA_Y, PLAYER_HOUSE};
 use crate::tapselect::TapSelector;
+use crate::wideview::play_layout;
 use shared::touch::Moment;
 use shared::Bytes;
+use widescreen::is_dark;
 
 pub const MENU_OPEN: i32 = 0xc614;
 pub const MENU_BUILDING: i32 = 0xbf85;
@@ -32,6 +34,8 @@ pub const MENU_COLUMN: i32 = 0xbf8b;
 pub const MENU_ROW: i32 = 0xbf8d;
 pub const MENU_ITEMS: i32 = 0xbf8e;
 pub const MENU_PLACES: i32 = 18;
+/// The highlighted item's byte, sign-extended to a word.
+const MENU_SELECTED: i32 = 0xbfa0;
 pub const MENU_TEXT: i32 = 0xc5b0;
 pub const MENU_TEXT_BYTES: i32 = 0x25;
 pub const ITEM_EXIT: i32 = 0xff;
@@ -150,6 +154,11 @@ pub fn menu_open(ram: &[u8]) -> bool {
     ram.u8(MENU_OPEN) == 1 && ram.u8(MENU_ITEMS) == ITEM_EXIT
 }
 
+pub(crate) fn highlight(ram: &[u8]) -> i32 {
+    let (column, row) = (ram.u16(MENU_COLUMN - 1), ram.u16(MENU_ROW - 1));
+    if column < 3 && row < MENU_PLACES / 3 { row * 3 + column } else { -1 }
+}
+
 fn item(place: i32, kind: &'static str, name: &str) -> MenuItem {
     MenuItem { place, kind, r#type: -1, name: name.into(), cost: -1 }
 }
@@ -180,19 +189,25 @@ fn line_parts(line: &str) -> Option<(&str, i32)> {
     (digits(last) && digits(third.strip_prefix('-').unwrap_or(third)) && digits(cost)).then_some((name, cost.parse().ok()?))
 }
 
+impl MenuItem {
+    pub(crate) fn quoted_price(&self, line: &str) -> Option<i32> {
+        let (name, cost) = line_parts(line)?;
+        name.eq_ignore_ascii_case(&self.name).then_some(cost)
+    }
+}
+
 pub fn read_build_menu(ram: &[u8], cat: Option<&Catalogue>) -> BuildMenuView {
     if !menu_open(ram) {
         return MENU_CLOSED;
     }
     let building = ram.u8(MENU_BUILDING);
     let mut items: Vec<_> = (0..MENU_PLACES).filter_map(|place| menu_item(ram, place, cat)).collect();
-    let (column, row) = (ram.u8(MENU_COLUMN), ram.u8(MENU_ROW));
-    let highlight = if column < 3 && row < 6 { row * 3 + column } else { -1 };
+    let highlight = highlight(ram);
     let line = text(ram, MENU_TEXT, MENU_TEXT_BYTES).unwrap_or_default();
     // The highlighted item's cost from the game's own line where it reads plainly.
     let lit = items.iter_mut().find(|i| i.place == highlight && i.kind == "build");
-    if let (Some(lit), Some((name, cost))) = (lit, line_parts(&line)) {
-        if name.eq_ignore_ascii_case(&lit.name) {
+    if let Some(lit) = lit {
+        if let Some(cost) = lit.quoted_price(&line) {
             lit.cost = cost;
         }
     }
@@ -219,7 +234,66 @@ say::fields!(PlayerBuilding { number, r#type, name, x, y, busy, options });
 /// Number and address of the records of a house's buildings.
 fn buildings_of(ram: &[u8], house: i32) -> impl Iterator<Item = (i32, i32)> + '_ {
     let all = (0..BUILDING_COUNT).map(|n| (n, BUILDINGS + n * BUILDING_BYTES));
-    all.filter(move |&(_, at)| ram.u8(at + 4) != 0 && ram.u8(at + 8) == house)
+    all.filter(move |&(_, at)| belongs_to(ram, at, house))
+}
+
+fn belongs_to(ram: &[u8], at: i32, house: i32) -> bool {
+    ram.u8(at + 4) != 0 && ram.u8(at + 8) == house
+}
+
+/// A linked order can still be waiting for placement. It says nothing about which buttons will work.
+fn has_order(ram: &[u8], at: i32) -> bool {
+    ram.u8(at + 3) != 0xff
+}
+
+/// Both the record number and its type matter: yards and unit factories share item codes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Factory {
+    pub number: i32,
+    pub kind: i32,
+}
+
+impl Factory {
+    /// The first of the two numbers a Build button sends.
+    pub(crate) fn key(self) -> i32 {
+        self.number << 8 | self.kind
+    }
+
+    pub(crate) fn from_key(key: i32, ram: &[u8]) -> Option<Self> {
+        let factory = Self { number: key >> 8, kind: key & 0xff };
+        ((0..BUILDING_COUNT).contains(&factory.number) && factory.mine(ram)).then_some(factory)
+    }
+
+    fn at(self) -> i32 {
+        BUILDINGS + self.number * BUILDING_BYTES
+    }
+
+    fn mine(self, ram: &[u8]) -> bool {
+        let at = self.at();
+        belongs_to(ram, at, ram.u16(PLAYER_HOUSE)) && ram.u8(at + 2) == self.kind
+    }
+
+    pub(crate) fn pending(self, ram: &[u8]) -> bool {
+        has_order(ram, self.at())
+    }
+
+    pub(crate) fn menu(ram: &[u8]) -> Option<Self> {
+        let offset = ram.u32(MENU_RECORD).checked_sub(0xff0000 + BUILDINGS as u32)?;
+        if offset >= (BUILDING_COUNT * BUILDING_BYTES) as u32 || offset % BUILDING_BYTES as u32 != 0 {
+            return None;
+        }
+        let factory = Self { number: offset as i32 / BUILDING_BYTES, kind: ram.u8(MENU_BUILDING) };
+        factory.mine(ram).then_some(factory)
+    }
+}
+
+/// Exit can leave both the menu flag and its list in memory on the battlefield.
+pub(crate) fn live_menu(now: &Moment) -> Option<Factory> {
+    let m = &now.m;
+    if !menu_open(m.ram) || play_layout(m) || is_dark(m.vdp) {
+        return None;
+    }
+    Factory::menu(m.ram)
 }
 
 /// The world pixel of the middle of a building's first square.
@@ -306,7 +380,7 @@ pub fn player_factories(ram: &[u8], rom: &[u8], cat: &Catalogue) -> Vec<PlayerBu
         let options = (r#type == YARD).then(|| yard_items(yard_buildable(ram, rom, cat, at, 0), cat));
         let (x, y) = first_square(ram, at);
         let name = cat.structures[r#type as usize].name.clone();
-        Some(PlayerBuilding { number, r#type, name, x, y, busy: ram.u8(at + 3) != 0xff, options })
+        Some(PlayerBuilding { number, r#type, name, x, y, busy: has_order(ram, at), options })
     };
     buildings_of(ram, ram.u16(PLAYER_HOUSE)).filter_map(factory).collect()
 }
@@ -324,16 +398,17 @@ pub fn yard_opens(ram: &[u8], rom: &[u8], cat: &Catalogue) -> Vec<Vec<String>> {
     (0..cat.structures.len()).map(opened).collect()
 }
 
-/// The direction to press to bring the highlight from `from` to `to` (places 0-17), or 0 when it is there.
-fn step_toward(from: i32, to: i32) -> u32 {
+/// One press toward another place and the only place it can bring the highlight to.
+fn step_toward(from: i32, to: i32) -> (u32, i32) {
     let ((fc, fr), (tc, tr)) = ((from % 3, from / 3), (to % 3, to / 3));
     if fr == tr {
-        return if fc == tc { 0 } else if fc < tc { RIGHT } else { LEFT };
+        return if fc < tc { (RIGHT, from + 1) } else { (LEFT, from - 1) };
     }
-    if fc != 0 { LEFT } else if fr < tr { DOWN } else { UP }
+    if fc != 0 { (LEFT, from - 1) } else if fr < tr { (DOWN, from + 3) } else { (UP, from - 3) }
 }
 
 struct Target {
+    factory: Factory,
     place: i32,
     code: i32,
     name: String,
@@ -348,6 +423,7 @@ pub struct MenuChooser {
     wait: i32,
     still: i32,
     last: Option<i32>,
+    expected: i32,
     /// The message for the page, once the item is chosen.
     pub chose: Option<String>,
 }
@@ -357,9 +433,10 @@ impl MenuChooser {
         self.target.is_some()
     }
 
-    /// Aim at the item in `place`, whose menu byte is `code` (checked again before A).
-    pub fn choose(&mut self, place: i32, code: i32, name: String, page: bool) {
-        *self = MenuChooser { target: Some(Target { place, code, name, page }), ..MenuChooser::default() };
+    /// Aim at the current offer at `place`, checked again before every press.
+    pub fn choose(&mut self, ram: &[u8], factory: Factory, place: i32, name: String, page: bool) {
+        let target = Target { factory, place, code: ram.u8(MENU_ITEMS + place), name, page };
+        *self = MenuChooser { target: Some(target), expected: highlight(ram), ..MenuChooser::default() };
     }
 
     pub fn cancel(&mut self) {
@@ -367,18 +444,23 @@ impl MenuChooser {
     }
 
     /// Once a frame while busy: the buttons to press, or why it was given up. After A it is no longer busy.
-    pub fn frame(&mut self, ram: &[u8], held: u32) -> Step {
+    pub fn frame(&mut self, now: &Moment, held: u32) -> Step {
         let Some(t) = &self.target else { return Ok(0) };
-        let at = ram.u8(MENU_ROW) * 3 + ram.u8(MENU_COLUMN);
+        let ram = now.m.ram;
+        let at = highlight(ram);
+        // The game can ignore a press or take one step. Any other move belongs to a different choice.
+        let moved = self.last != Some(at) && at != self.expected;
         // Counted every frame, the waits included, so a menu that does not move gives up after STUCK_FRAMES.
         self.still = if self.last == Some(at) { self.still + 1 } else { 0 };
         self.last = Some(at);
         let stopped = if held != 0 {
             Some("Stopped: you pressed a button.".into())
-        } else if !menu_open(ram) {
-            Some("Stopped: the menu closed.".into())
+        } else if live_menu(now) != Some(t.factory) {
+            Some("Stopped: the building's menu changed.".into())
         } else if ram.u8(MENU_ITEMS + t.place) != t.code {
             Some(format!("Not in this menu now: {}.", t.name))
+        } else if at < 0 || moved || ram.u8(MENU_ITEMS + at) == ITEM_EMPTY {
+            Some("Stopped: the selection changed.".into())
         } else {
             (self.still > STUCK_FRAMES).then(|| format!("Could not reach {}: the menu did not move.", t.name))
         };
@@ -390,21 +472,26 @@ impl MenuChooser {
             self.wait -= 1;
             return Ok(0);
         }
-        self.wait = GAP_FRAMES;
-        Ok(match step_toward(at, t.place) {
-            0 => {
-                self.chose = Some(format!("Chose {}.", t.name)).filter(|_| t.page);
+        if at == t.place {
+            // Only the final A needs the selected item to match. Earlier steps pass other offers.
+            if ram.s16(MENU_SELECTED) != t.code as i8 as i32 {
                 self.target = None;
-                A
+                return Err("Stopped: the selection changed.".into());
             }
-            step => step,
-        })
+            self.chose = t.page.then(|| format!("Chose {}.", t.name));
+            self.target = None;
+            return Ok(A);
+        }
+        let (step, next) = step_toward(at, t.place);
+        self.expected = next;
+        self.wait = GAP_FRAMES;
+        Ok(step)
     }
 }
 
 /// An item asked for while its building's menu is closed.
 struct Opening {
-    building: i32,
+    factory: Factory,
     /// None: only open the menu.
     r#type: Option<i32>,
     name: String,
@@ -431,38 +518,48 @@ impl BuildRunner {
         *self = BuildRunner::default();
     }
 
-    /// The menu of building record `building`, and its item of type `type` once it is open. Below 0 only the menu.
-    pub fn open(&mut self, ram: &[u8], building: i32, r#type: i32, cat: &Catalogue) {
+    /// The factory's menu and its item of type `type` once it is open. Below 0 only the menu.
+    pub fn open(&mut self, factory: Factory, r#type: i32, cat: &Catalogue) {
         let kind = |list: &[BuildableInfo], t: i32| list.get(t as usize).map_or_else(|| format!("Type {t}"), |i| i.name.clone());
-        let own = ram.u8(BUILDINGS + building * BUILDING_BYTES + 2);
         let name = match r#type {
-            ..0 => kind(&cat.structures, own),
-            t if own == YARD => kind(&cat.structures, t),
+            ..0 => kind(&cat.structures, factory.kind),
+            t if factory.kind == YARD => kind(&cat.structures, t),
             t => kind(&cat.units, t),
         };
         self.chooser.cancel();
-        self.opening = Some(Opening { building, r#type: (r#type >= 0).then_some(r#type), name, tapped: false, waited: 0 });
+        self.opening = Some(Opening { factory, r#type: (r#type >= 0).then_some(r#type), name, tapped: false, waited: 0 });
     }
 
     /// Once a frame, before the presses. Gives a message for the player, if there is one.
-    pub fn frame(&mut self, now: &Moment, selector: &mut TapSelector) -> Option<String> {
+    pub fn frame(&mut self, now: &Moment, selector: &mut TapSelector, held: u32) -> Option<String> {
         let o = self.opening.as_mut()?;
         let ram = now.m.ram;
-        let at = BUILDINGS + o.building * BUILDING_BYTES;
-        if menu_open(ram) && ram.u32(MENU_RECORD) == 0xff0000 + at as u32 {
+        let menu = live_menu(now);
+        // A tap at the pacer can still have its A pending. Once sent, allow the normal fade into the menu.
+        let pending = o.tapped && selector.waiting();
+        let left = pending && menu.is_none() && (!play_layout(&now.m) || is_dark(now.m.vdp));
+        if held != 0 || !o.factory.mine(ram) || menu.is_some_and(|f| f != o.factory) || left {
+            if o.tapped {
+                selector.cancel_opening();
+            }
+            self.opening = None;
+            let why = if held != 0 { "Stopped: you pressed a button." } else { "Stopped: the building changed." };
+            return Some(why.into());
+        }
+        if menu == Some(o.factory) {
             let o = self.opening.take()?;
             selector.cancel();
             let Some(r#type) = o.r#type else { return Some(format!("{}'s menu is open.", o.name)) };
             let Some(place) = (0..MENU_PLACES).rev().find(|p| ram.u8(MENU_ITEMS + p) == r#type) else {
                 return Some(format!("The menu does not offer {} now.", o.name));
             };
-            self.chooser.choose(place, r#type, o.name, true);
+            self.chooser.choose(ram, o.factory, place, o.name, true);
             return None;
         }
         let ended = if !o.tapped {
             o.tapped = true;
             // The building's first square, in the console's screen pixels from the camera drawn with.
-            let (x, y) = first_square(ram, at);
+            let (x, y) = first_square(ram, o.factory.at());
             selector.tap(now, x - ram.u16(CAMERA_X), y - ram.u16(CAMERA_Y)).err().map(String::from)
         } else {
             o.waited += !selector.waiting() as i32;

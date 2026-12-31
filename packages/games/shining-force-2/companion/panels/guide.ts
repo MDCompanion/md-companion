@@ -151,10 +151,7 @@ function updatePromotion(st: State): void {
   st.root.classList.toggle("narrow", st.root.clientWidth > 0 && st.root.clientWidth < st.root.clientHeight);
   if (!all.length) {
     paint(st.list, "");
-    paint(
-      st.told,
-      `<div>${view.roster.length ? "Everybody in the force has been promoted." : "The force shows here once a game is under way."}</div>`,
-    );
+    paint(st.told, `<div>${view.roster.length ? "Everybody in the force has been promoted." : "Start a game to see the Force."}</div>`);
     return;
   }
   if (live.scene.startsWith("church") && live.marked != null && live.marked !== st.asked) {
@@ -224,7 +221,7 @@ export const promotion: Panel = {
 export function smithHtml(ctx: PanelContext, client: number | null): string {
   const { view, live } = ctx;
   const s = view.smith;
-  if (!s) return `<p class="note">The blacksmith's work shows here once a game is under way.</p>`;
+  if (!s) return `<p class="note">Start a game to see the blacksmith's work.</p>`;
   const names = [...new Set(s.carried)].map((m) => ctx.member(m)).join(", ");
   const gold = live.money ?? view.money ?? 0;
   const held = [s.carried.length ? `${s.carried.length} with ${names}` : "", s.stored ? `${s.stored} in the Caravan` : ""]
@@ -268,7 +265,7 @@ export function smithHtml(ctx: PanelContext, client: number | null): string {
 export function goalsHtml(ctx: PanelContext): string {
   const { view, live } = ctx;
   const flags = live.flags;
-  if (!flags) return `<p class="note">The way on shows here once a game is under way.</p>`;
+  if (!flags) return `<p class="note">Start a game to see your next goal.</p>`;
   const step = stepNow(flags);
   const out: string[] = [];
   if (!step) out.push(`<div class="t5 gold">The story is told</div><div>Zeon has fallen.</div>`);

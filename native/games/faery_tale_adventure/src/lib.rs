@@ -2,6 +2,7 @@
 //! The Faery Tale Adventure (New World Computing, 1991): a map of the whole world, the brother and his bag, and the menu's
 //! commands by a tap. The picture stays the console's.
 
+pub mod added;
 pub mod game;
 pub mod items;
 pub mod memory;
@@ -12,7 +13,7 @@ pub mod view;
 pub mod world;
 
 use mdengine::renderer::Renderer;
-use shared::pages::{Follows, Pages, Squares};
+use shared::pages::{Follows, Pages, Squares, THEME};
 use shared::{Bytes, Module};
 
 pub static MODULE: Module = Module {
@@ -28,10 +29,11 @@ pub static MODULE: Module = Module {
 };
 
 static PAGES: Pages = Pages {
-    rows: &[],
+    rows: &[THEME],
     squares: Squares { left: false, top: false },
     open: |with| {
-        let game = pages::Pages::new(with.screen.ratio);
+        let mut game = pages::Pages::new(with.screen.ratio);
+        game.wear(with.rom);
         with.show(game)
     },
     earlier: None,

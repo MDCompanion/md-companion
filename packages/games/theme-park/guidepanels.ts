@@ -158,7 +158,7 @@ const choose: PagePanel<TpViews> = {
   draw(root, views, size, tools) {
     const box = board(root);
     const g = views?.guide;
-    if (!g) return void empty(box, size, "Start a park to compare its rides, shops and staff.");
+    if (!g) return void empty(box, size, "Start a park to compare rides, shops and staff.");
     // The menu's own pointer leads; a tab or a line the player taps holds until it moves again.
     const m = g.menu;
     const seen = m ? `${m.list} ${m.on} ${m.set}` : "";
@@ -260,7 +260,7 @@ const visitors: PagePanel<TpViews> = {
   draw(root, views, size, tools) {
     const box = board(root);
     const g = views?.guide;
-    if (!g) return void empty(box, size, "Start a park to see what its visitors want.");
+    if (!g) return void empty(box, size, "Start a park to see what visitors want.");
     const want = g.wants.find((w) => w.id === box.dataset.map);
     if (want && views.park) {
       box.classList.add("tp-overview");
@@ -370,7 +370,7 @@ const warningsPanel: PagePanel<TpViews> = {
   draw(root, views, size) {
     const box = board(root);
     const g = views?.guide;
-    if (!g) return void empty(box, size, "Start a park to be warned in time.");
+    if (!g) return void empty(box, size, "Start a park to get warnings.");
     const list = warnings(g);
     if (drewAlready(box, [g.talk, list], size)) return;
     if (g.talk) {
@@ -493,7 +493,7 @@ const secrets: PagePanel<TpViews> = {
   draw(root, views, size, tools) {
     const box = board(root);
     const g = views?.guide;
-    if (!g) return void empty(box, size, "Start a park to see its hidden rules at work.");
+    if (!g) return void empty(box, size, "Start a park to see the hidden rules.");
     const topic = box.dataset.topic ?? "Ticket";
     if (drewAlready(box, [topic, topic === "Research" ? [g.research, g.next, kept(), Math.floor(g.now / MONTH)] : [g.gate, g.bear]], size))
       return;

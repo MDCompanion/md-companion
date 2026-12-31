@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! The Legend of Galahad (Traveller's Tales, Electronic Arts 1992).
 
+pub mod added;
 pub mod buttons;
 pub mod game;
+mod look;
 pub mod map;
 pub mod memory;
 pub mod pages;
@@ -11,7 +13,7 @@ pub mod sprites;
 pub mod status;
 pub mod wideview;
 
-use shared::pages::{Follows, Pages, Squares};
+use shared::pages::{Follows, Pages, Squares, THEME};
 use shared::{facts, Module};
 
 pub static MODULE: Module = Module {
@@ -27,10 +29,10 @@ pub static MODULE: Module = Module {
 };
 
 static PAGES: Pages = Pages {
-    rows: &[],
+    rows: &[THEME],
     squares: Squares { left: false, top: false },
     open: |with| {
-        let game = pages::Pages::new(&with.kept, with.screen.ratio, with.run);
+        let game = pages::Pages::new(&with.kept, with.screen.ratio, with.run).with_rom(with.rom);
         with.show(game)
     },
     earlier: Some(pages::earlier),

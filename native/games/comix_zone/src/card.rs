@@ -3,6 +3,7 @@
 //! what the three item slots hold, the moves and what takes health.
 
 use crate::memory::*;
+use shared::pages::BUTTONS;
 use shared::Bytes;
 
 /// What the game's Control screen calls the Custom button's five choices.
@@ -115,6 +116,15 @@ pub struct Move {
     pub on_solid: bool,
 }
 
+/// What to press, such as "C, then A", with the player's `names` of the console's buttons.
+pub fn pressed(line: &str, names: &[String; 8]) -> String {
+    let word = |word: &str| {
+        let bare = word.trim_end_matches(',');
+        BUTTONS.iter().position(|own| *own == bare).map_or(word.to_string(), |n| format!("{}{}", names[n], &word[bare.len()..]))
+    };
+    line.split(' ').map(word).collect::<Vec<_>>().join(" ")
+}
+
 /// The moves, written with the button that attacks now.
 pub fn moves(attack: &str, six: bool) -> Vec<Move> {
     let hit = |press: String, does| Move { press, does, cost: 0, when: "", on_solid: true };
@@ -150,6 +160,13 @@ pub fn share(cost: i32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_to_press_has_the_players_names() {
+        let names = ["Y", "B", "A", "Start", "L2", "X", "R2", "Unassigned"].map(String::from);
+        let said = ["X, Y, Z", "C, then A", "Forward + A at a drum", "Down, on an item"].map(|line| pressed(line, &names));
+        assert_eq!(said, ["L2, X, R2", "A, then Y", "Forward + Y at a drum", "Down, on an item"]);
+    }
 
     #[test]
     fn costs_are_said_as_shares_of_a_bar() {

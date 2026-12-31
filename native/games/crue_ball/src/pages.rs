@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! The Table page: the whole table with the ball, the creatures and a ring round everything that can be hit now, and in
-//! words what to hit next and what it pays.
+//! The Table page: the whole table with the ball and the creatures, and how things stand. When asked for, a ring round
+//! everything that can be hit now, and in words what to hit next and what it pays.
 
 use crate::mission::{Goal, Mission};
 use crate::picture::{Art, Painter, ACROSS, LOOK};
 use crate::table::{same_code, HEIGHT, WIDTH};
 use crate::view::{Reader, Seen};
 use mdpages::nav::Wanted;
-use mdpages::ui::{Colour, Own, Page, Pen};
+use mdpages::ui::{Colour, Look, Own, Page, Pen};
 use mdpages::{Act, Console, Entry, Game, Kept, Room, Style};
 use shared::watched::Watched;
 
@@ -29,6 +29,13 @@ const STYLE: &str = "
 .cb .bonus { color: #3fe0ff; }
 .cb .sign { color: #ff7ad9; }
 .cb.wait { align-items: center; justify-content: center; }
+";
+
+const THEMED: &str = "
+.look .cb, .look .cb .how { color: var(--gs-text); }
+.look .cb .title, .look .cb .title span { font-size: var(--gs-head); color: var(--gs-score); }
+.look .cb .line { flex-wrap: wrap; row-gap: 0; }
+.look .cb .more { white-space: normal; }
 ";
 
 const fn rgb(c: u32) -> Colour {
@@ -73,7 +80,21 @@ fn ring(pen: &mut Pen, x: f32, y: f32, r: f32, colour: Colour, unit: f32) {
     }
 }
 
-fn draw_table(pen: &mut Pen, art: &Art, v: &Seen, mm: f32) {
+/// The colours of the rings that are on the table now, each with the class that colours its line.
+fn key(m: &Mission) -> Vec<(&'static str, &'static str)> {
+    let drawn = |g: &Goal| !g.spots.is_empty();
+    let next = if m.gate == "shut" { "Yellow rings: to open the gate" } else { "Yellow rings: to the next level" };
+    [
+        (m.goals.iter().any(drawn), "gate", next),
+        (m.bonus.iter().any(drawn), "bonus", "Blue rings: to the bonus stage"),
+        (m.signs.iter().any(drawn), "sign", "Pink rings: to higher points"),
+    ]
+    .into_iter()
+    .filter_map(|(up, class, words)| up.then_some((class, words)))
+    .collect()
+}
+
+fn draw_table(pen: &mut Pen, art: &Art, v: &Seen, ringed: bool, mm: f32) {
     let k = (pen.height / HEIGHT as f32).min(pen.width / WIDTH as f32);
     let whole = [ACROSS as f32 * k, HEIGHT as f32 * k];
     pen.within([0.0, 0.0, WIDTH as f32 * k, whole[1]], |pen| {
@@ -89,7 +110,7 @@ fn draw_table(pen: &mut Pen, art: &Art, v: &Seen, mm: f32) {
         for c in &v.creatures {
             look(pen, c.is, c.x, c.y);
         }
-        for (goal, colour, r) in v.mission.iter().flat_map(rings) {
+        for (goal, colour, r) in v.mission.iter().filter(|_| ringed).flat_map(rings) {
             for s in &goal.spots {
                 ring(pen, s.x as f32 * k, s.y as f32 * k, r as f32 * k, colour, mm);
             }
@@ -137,10 +158,30 @@ fn goal_lines(p: &mut P, g: &Goal, explain: bool) {
     }
 }
 
-/// Every goal has a line; only what is under way is explained, so that the page does not fill up.
-fn mission_lines(p: &mut P, m: &Mission) {
+/// The level and the multiplier, then the guide or only how things stand, and the score for the next extra ball.
+fn mission_lines(p: &mut P, m: &Mission, guide: bool, ringed: bool) {
     let times = if m.times > 1 { format!("points x{}", m.times) } else { String::new() };
     line(p, &["title"], &format!("Level {}", m.level), "", &times);
+    if guide {
+        step_lines(p, m);
+    } else {
+        if m.gate != "none" {
+            p.say("div", &["head"], &format!("Gate {}", m.gate));
+        }
+        for (class, words) in key(m).into_iter().filter(|_| ringed) {
+            p.say("div", &[class], words);
+        }
+    }
+    if let Some(at) = m.extra_ball_at {
+        p.say("div", &["note"], &format!("Extra ball at {}", points(at)));
+    }
+    if !guide {
+        p.say("div", &["note"], "Step guide under Display brings the steps.");
+    }
+}
+
+/// Every goal has a line; only what is under way is explained, so that the page does not fill up.
+fn step_lines(p: &mut P, m: &Mission) {
     let gate = if m.gate == "shut" { "To open the gate" } else { "To the next level" };
     p.say("div", &["head", "gate"], gate);
     let next = m.goals.iter().position(|g| !g.done);
@@ -159,20 +200,29 @@ fn mission_lines(p: &mut P, m: &Mission) {
         p.say("div", &["head", "sign"], "To higher points");
         goal_lines(p, signs, m.goals.len() + usize::from(m.bonus.is_some()) < 5);
     }
-    if let Some(at) = m.extra_ball_at {
-        p.say("div", &["note"], &format!("Extra ball at {}", points(at)));
-    }
 }
 
 pub struct TablePage {
     watched: Watched<Reader>,
     painter: Painter,
     known: bool,
+    look: Option<Look>,
+    /// The player's choices: the steps in words, the rings on the table.
+    guide: bool,
+    ringed: bool,
 }
 
 impl TablePage {
     pub fn new(rom: &[u8]) -> Self {
-        TablePage { watched: Watched::new(Reader::default()), painter: Painter::default(), known: same_code(rom) }
+        let (watched, painter) = (Watched::new(Reader::default()), Painter::default());
+        let known = same_code(rom);
+        let look = if known { crate::scoreboard::read(rom) } else { None };
+        TablePage { watched, painter, known, look, guide: false, ringed: false }
+    }
+
+    pub(crate) fn choose(&mut self, kept: &Kept) {
+        self.guide = kept.is_on(crate::STEP_GUIDE.name, false);
+        self.ringed = kept.is_on(crate::TARGET_RINGS.name, false);
     }
 
     /// What the page was last drawn from.
@@ -184,9 +234,14 @@ impl TablePage {
 impl Game for TablePage {
     type Ask = ();
 
-    const STYLE: Style = Style { sheets: &[STYLE], letters: [5.0, 6.5], look: &[] };
+    const STYLE: Style = Style { sheets: &[STYLE], letters: [5.0, 6.5], look: &[THEMED] };
 
-    fn after_frame(&mut self, c: &Console, _kept: &mut Kept) {
+    fn look(&self) -> Option<&Look> {
+        self.look.as_ref()
+    }
+
+    fn after_frame(&mut self, c: &Console, kept: &mut Kept) {
+        self.choose(kept);
         if self.known {
             self.painter.after_frame(c);
         }
@@ -197,27 +252,44 @@ impl Game for TablePage {
         vec![Entry::new("table", "Table")]
     }
 
+    // The page draws nothing without its own cartridge's code.
+    fn added_now(&self, _key: &str) -> mdpages::Now {
+        if self.known { mdpages::Now::Unknown } else { mdpages::Now::Absent }
+    }
+
     fn wanted(&self) -> Option<Wanted> {
-        self.seen()?.mission.as_ref().map(|_| Wanted { page: "table", scene: "" })
+        let v = self.seen()?;
+        (v.mission.is_some() || (v.away && self.painter.art.is_some())).then_some(Wanted { page: "table", scene: "" })
     }
 
     fn page<'a>(&'a self, _id: &str, room: Room<'a>, p: &mut P<'a>) {
         let shown = self.seen().filter(|v| v.mission.is_some() || v.ball.is_some() || v.away);
         let (Some(v), Some(art)) = (shown, &self.painter.art) else {
-            let words = "Start a game: the whole table comes up here, with what to hit next.";
+            let words = if self.guide || self.ringed {
+                "Start a game to see the whole table and your next target."
+            } else {
+                "Start a game to see the whole table."
+            };
             return p.el("div", &["cb", "wait"], |p| p.say("div", &[], words));
         };
         let width = (room.height * WIDTH as f32 / HEIGHT as f32).min(room.width * 0.5).floor();
         let own = Own { width: Some(width), ..Own::default() };
         let mm = room.unit;
+        let (guide, ringed) = (self.guide, self.ringed);
         p.el("div", &["cb"], |p| {
-            p.sized("div", &["table"], own, |p| p.drawing(&["fill"], move |pen| draw_table(pen, art, v, mm)));
+            p.sized("div", &["table"], own, |p| p.drawing(&["fill"], move |pen| draw_table(pen, art, v, ringed, mm)));
             p.el("div", &["words"], |p| {
-                if v.away {
+                if let Some(n) = v.bonus_ball {
+                    p.say("div", &["title"], &format!("Bonus ball {n} of 3"));
+                    if guide {
+                        p.say("div", &["head", "bonus"], "Use the D-pad to guard the left edge.");
+                    }
+                    p.say("div", &["how"], "The third miss ends the bonus.");
+                } else if v.away {
                     p.say("div", &["title"], "Bonus stage");
                     p.say("div", &["how"], "The table waits as you left it.");
                 } else if let Some(m) = &v.mission {
-                    mission_lines(p, m);
+                    mission_lines(p, m, guide, ringed);
                 }
             });
         });
@@ -229,5 +301,26 @@ impl Game for TablePage {
 
     fn set_state(&mut self, _state: &str, _frame: u64) {
         self.painter.reset();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::table::Spot;
+
+    #[test]
+    fn the_key_names_only_the_rings_on_the_table() {
+        let goal = |spots| Goal { spots, ..Goal::default() };
+        let mission = Mission {
+            level: 1,
+            gate: "shut",
+            goals: vec![goal(vec![Spot { x: 1, y: 1 }])],
+            bonus: Some(goal(Vec::new())),
+            signs: None,
+            times: 1,
+            extra_ball_at: None,
+        };
+        assert_eq!(key(&mission), [("gate", "Yellow rings: to open the gate")]);
     }
 }

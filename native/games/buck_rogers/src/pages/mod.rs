@@ -4,6 +4,7 @@
 //! Goals.
 
 mod advice;
+mod font;
 mod map;
 mod records;
 mod style;
@@ -38,14 +39,14 @@ pub const MAP: Row = Row {
     label: "Map",
     choices: &[("explored", "Explored"), ("full", "Full layout")],
     normal: "explored",
-    hint: "Explored: the squares your team has walked. Full layout shows the whole floor you are on, where it has been checked; it never counts as walked.",
+    hint: "Explored tracks your steps. Full layout reveals the current floor where available, without marking it visited.",
 };
 pub const NOTES: Row = Row {
     name: "notes",
     label: "Guide notes",
     choices: &[("off", "Off"), ("seen", "Seen"), ("hints", "Hints"), ("full", "Full (spoilers)")],
     normal: "off",
-    hint: "Seen: notes on places you have reached. Hints: a nudge about the rest, too. Full: what is where, and what to do.",
+    hint: "Seen covers places you visited. Choose Hints for clues elsewhere or Full for locations and solutions.",
 };
 
 /// Names in `Kept`: what the player chose on the pages.
@@ -87,6 +88,14 @@ impl Pages {
         }
     }
 
+    /// Wears the cartridge's own letters and frame until the running game shows them.
+    pub fn with_rom(mut self, rom: &[u8]) -> Pages {
+        if let Some(look) = font::from_rom(rom) {
+            self.look.start_with(look);
+        }
+        self
+    }
+
     pub fn views(&self) -> Option<&BuckViews> {
         self.views.as_ref()
     }
@@ -123,6 +132,21 @@ impl Game for Pages {
         self.look.look()
     }
 
+    fn added_now(&self, key: &str) -> mdpages::Now {
+        use mdpages::Now;
+        let chosen = |on: bool| Now::Chosen(if on { "On" } else { "Off" }.into());
+        match key {
+            "track" => chosen(self.track),
+            "heading" => Now::Chosen(if self.facing { "Facing up" } else { "North up" }.into()),
+            "floors" => self.views.as_ref().and_then(|v| v.map.as_ref())
+                .filter(|m| !m.title.is_empty())
+                .map_or(Now::Unknown, |m| Now::Chosen(m.title.clone())),
+            "way" => chosen(self.way),
+            "missed" => chosen(self.missed),
+            _ => Now::Unknown,
+        }
+    }
+
     fn entries(&self) -> Vec<Entry> {
         let all = [
             ("map", "Map"),
@@ -138,8 +162,8 @@ impl Game for Pages {
 
     /// The page of the moment: a fight, a choice of gear or of skills, then the map again.
     fn wanted(&self) -> Option<Wanted> {
-        let page = self.views.as_ref()?.moment?;
-        Some(Wanted { page, scene: "" })
+        // The map comes back with the walk.
+        Some(self.views.as_ref()?.moment.map_or(Wanted::STAY, |page| Wanted { page, scene: "" }))
     }
 
     fn page<'a>(&'a self, id: &str, room: Room<'a>, p: &mut P<'a>) {

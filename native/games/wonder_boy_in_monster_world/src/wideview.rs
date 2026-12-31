@@ -321,8 +321,10 @@ impl Scene for Rooms {
     }
 
     fn keep(&mut self, s: &mut Stream) {
-        // A list belongs to the moment before the state was loaded.
         if s.reading() {
+            // A restored message strip must not inherit a pause or a growing menu from the previous picture.
+            self.paused = false;
+            self.window_rows = 0;
             (self.building, self.built) = (None, None);
             self.extras.clear();
         }

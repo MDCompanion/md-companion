@@ -121,7 +121,7 @@ export const mapPanel: PagePanel<MapView<unknown>> = {
       root.replaceChildren(box);
     }
     if (!at || !art) {
-      box.replaceChildren(el("div", "wait", at ? "Drawing the stage…" : "The map shows while you play a stage that scrolls."));
+      box.replaceChildren(el("div", "wait", at ? "Drawing the stage…" : "Maps appear in scrolling stages."));
       return;
     }
     const s: Shown = states.get(root) ?? { key: "", loading: "", picture: null, map: null, width: 0 };

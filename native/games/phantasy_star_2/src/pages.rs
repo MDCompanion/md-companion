@@ -13,7 +13,7 @@ use mdpages::artmap::{Builder, Pace};
 use mdpages::explored::Cells;
 use mdpages::gamestyle::{StyleFacts, StyleWatch};
 use mdpages::ui::{Gesture, Land, Look, Page};
-use mdpages::{Act, Console, Entry, Game, Kept, Room, Style, Wanted};
+use mdpages::{Act, Console, Entry, Game, Kept, Now, Room, Style, Wanted};
 use read::{Chosen, Hint, Reader, Views};
 use shared::blockmap;
 use shared::pages::{Follows, PictureShown};
@@ -72,6 +72,40 @@ const FACTS: StyleFacts = StyleFacts {
     })
 };
 
+/// The window sheet loaded at $73c0. Each repeated byte has a mask of its positions
+/// in the tile, most significant bit first. The uncovered positions follow literally.
+fn window(rom: &[u8]) -> Option<Look> {
+    let mut packed = rom.get(0x29eb8..0x2ac66)?.iter().copied();
+    let mut tiles = vec![0; 0xc0 * 32];
+    for tile in tiles.chunks_exact_mut(32) {
+        let count = packed.next()?;
+        if count > 32 {
+            return None;
+        }
+        let mut filled = 0u32;
+        for _ in 0..count {
+            let value = packed.next()?;
+            let mask = u32::from_be_bytes([packed.next()?, packed.next()?, packed.next()?, packed.next()?]);
+            filled |= mask;
+            for (i, byte) in tile.iter_mut().enumerate() {
+                if mask & (0x8000_0000 >> i) != 0 {
+                    *byte = value;
+                }
+            }
+        }
+        for (i, byte) in tile.iter_mut().enumerate() {
+            if filled & (0x8000_0000 >> i) == 0 {
+                *byte = packed.next()?;
+            }
+        }
+    }
+    // Include the eight frame pieces beyond the last digit, using the field palette.
+    let facts = StyleFacts { last_code: 0xbf, frame_line: Some(0), ..FACTS };
+    let palette = tiles.len();
+    tiles.extend_from_slice(rom.get(0x11c64..0x11c84)?);
+    mdpages::gamestyle::from_rom(&facts, &tiles, 0, palette)
+}
+
 /// Four slots, each with a copy behind all four.
 const SLOTS: SaveSlots = SaveSlots {
     count: 4,
@@ -86,7 +120,17 @@ const SLOTS: SaveSlots = SaveSlots {
     numbered: true,
 };
 
+/// Which of the cartridge's tables are where the pages expect them.
+#[derive(Clone, Copy, Default)]
+struct Known {
+    floors: bool,
+    fight: bool,
+    shop: bool,
+    technique: bool,
+}
+
 pub struct Pages {
+    known: Known,
     art: Builder<blockmap::Land<land::Land>>,
     look: StyleWatch,
     reader: Reader,
@@ -136,12 +180,26 @@ pub fn earlier(record: &mut dyn FnMut(&str) -> Option<Vec<u8>>, kept: &mut Kept)
 }
 
 impl Pages {
+    pub(crate) fn with_rom(mut self, rom: &[u8]) -> Self {
+        self.known = Known {
+            floors: read::atlas::reads(rom),
+            fight: read::battle::reads(rom),
+            shop: read::shop::reads(rom),
+            technique: read::arts::reads(rom),
+        };
+        if let Some(first) = window(rom) {
+            self.look.start_with(first);
+        }
+        self
+    }
+
     /// `ratio` is that of the screen; `run` is a different number each time the program runs.
     pub fn new(kept: &Kept, ratio: f32, run: u32) -> Pages {
         let mut reader = Reader::default();
         reader.book.read(kept.get(EXPLORED).unwrap_or(""));
         let chosen = Chosen { goal: false, guide: None, whole: true, ways: false, show: None, chest: None, simple: false, hidden: false };
         let mut pages = Pages {
+            known: Known::default(),
             art: Builder::new(blockmap::Land::default(), Pace { rows: 64, ..Pace::default() }, run),
             look: StyleWatch::default(),
             reader,
@@ -149,7 +207,7 @@ impl Pages {
             chosen,
             views: None,
             frame: 0,
-            map: map::MapPage::new(kept, ratio),
+            map: map::MapPage::new(kept, ratio).with_overview(4.0),
             trail: Trail::new(ratio),
             floor: None,
             changed: true,
@@ -259,6 +317,27 @@ impl Game for Pages {
         self.look.look()
     }
 
+    fn added_now(&self, key: &str) -> Now {
+        let chosen = |value: &str| Now::Chosen(value.into());
+        let switch = |on: bool| chosen(if on { "On" } else { "Off" });
+        let Chosen { whole, ways, guide, simple, hidden, .. } = self.chosen;
+        match key {
+            "ways" | "floor-view" | "treasure" if !self.known.floors => Now::Absent,
+            "blows" | "sure" | "foes" if !self.known.fight => Now::Absent,
+            "panel-shop" if !self.known.shop => Now::Absent,
+            "panel-technique" if !self.known.technique => Now::Absent,
+            "ways" => switch(ways),
+            "floor-view" => chosen(if whole { "Whole floor" } else { "Near" }),
+            // The treasure list is not drawn without the floors' tables.
+            "guide-hint" => chosen(guide.filter(|&h| h != Hint::Treasure || self.known.floors).map_or("None", |h| Hint::ALL[h as usize].2)),
+            "trail" => switch(self.trail.open),
+            "map-track" => switch(self.map.track),
+            "map-style" => chosen(if simple { "Simple" } else { "Game art" }),
+            "map-unexplored" => chosen(if hidden { "Hidden" } else { "Shown" }),
+            _ => Now::Unknown,
+        }
+    }
+
     fn entries(&self) -> Vec<Entry> {
         let place = self.views.as_ref().filter(|v| v.area.on).map(|v| v.area_title.clone());
         let mut all = vec![Entry::new("map", "Map").label(place), Entry::new("party", "Party"), Entry::new("guide", "Guide")];
@@ -274,7 +353,7 @@ impl Game for Pages {
             (Some((id, _)), _) => id,
             (None, Scene::Battle) => "party",
             (None, Scene::Walking) => "map",
-            (None, Scene::Other) => return None,
+            (None, Scene::Other) => return Some(Wanted::STAY),
         };
         Some(Wanted { page, scene: "" })
     }

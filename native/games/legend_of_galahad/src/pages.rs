@@ -7,8 +7,8 @@ use crate::status::{Reader, Seen};
 use mdpages::artmap::{brightness, Builder, Facts, Pace};
 use mdpages::compare::{draw, Scales};
 use mdpages::map::{At, Folding, Follow, Map, MapView, Open};
-use mdpages::ui::{when, Colour, Gesture, Page, Pen};
-use mdpages::{Act, Console, Entry, Game, Kept, Room, Style, Wanted};
+use mdpages::ui::{when, Colour, Gesture, Look, Page, Pen};
+use mdpages::{Act, Console, Entry, Game, Kept, Now, Room, Style, Wanted};
 use shared::comparetable::CompareTable;
 use shared::serde_json;
 use shared::watched::Watched;
@@ -42,6 +42,17 @@ const STYLE: &str = "
 .lg .finds b.s { color: #9ad0ff; }
 .lg .finds b.x { color: #ff6a5d; }
 .lg-table { height: 100%; }
+";
+
+const LOOK: &str = "
+.look .lg { color: var(--gs-text); }
+.look .lg-table, .look .lg button.on, .themed .pp-list button.on { color: var(--gs-back); background: var(--gs-text); }
+.look .lg .room, .look .lg-table .room { font-family: game; }
+.look .lg .row { flex-wrap: wrap; }
+.look .lg button { color: var(--gs-text); background: var(--gs-back); border-radius: 0; border-color: transparent; frame: var(--gs-button-fw); }
+.look .lg .below { max-height: 55%; overflow: auto; }
+.look .lg .line span { flex: 1; min-width: 0; }
+.look .lg .finds b { background: var(--gs-text); text-align: center; }
 ";
 
 /// The colour of a mark and the class of its letter: the key, the portal, a door, the shop, what kills; everything else
@@ -107,9 +118,12 @@ pub enum Ask {
 }
 
 pub struct Pages {
+    look: Option<Look>,
     pub watched: Watched<Reader>,
     land: Builder<Art>,
     view: MapView,
+    /// The running copy holds the tables the pages read from; not known before the first frame.
+    tables: Option<bool>,
     show: bool,
 }
 
@@ -158,9 +172,12 @@ fn key_line(place: &Place, show: bool) -> &'static str {
 
 fn table<'a>(p: &mut P<'a>, table: &CompareTable, room: Room<'a>) {
     let table = table.table();
+    // The shop's dark ink behind these rows keeps the red and green
+    // comparisons legible against the rest of the pale window.
+    let back = room.look.map_or([0x14, 0x18, 0x21, 255], |l| l.text);
     let scales = Scales::of(room.unit, Pages::STYLE.letters[0], Pages::STYLE.letters[1]);
     p.el("div", &["lg-table"], |p| {
-        p.drawing(&["room"], move |pen| draw(&table, scales, pen, [0x14, 0x18, 0x21, 255], None, 1.0));
+        p.drawing(&["room"], move |pen| draw(&table, scales, pen, back, None, 1.0));
     });
 }
 
@@ -168,16 +185,28 @@ impl Pages {
     /// `ratio` is that of the screen; `run` any number, another one each time the program runs.
     pub fn new(kept: &Kept, ratio: f32, run: u32) -> Pages {
         Pages {
+            look: None,
             watched: Watched::new(Reader::default()),
             land: Builder::new(Art::default(), Pace::default(), run),
             view: MapView::new(ratio),
+            tables: None,
             show: kept.is_on(SHOW, false),
         }
     }
 
+    pub fn with_rom(mut self, rom: &[u8]) -> Self {
+        self.look = crate::look::read(rom);
+        self
+    }
+
     /// What the pages are told.
     pub fn told(&self) -> Option<Seen> {
-        self.watched.seen().map(|seen| Seen { shop: seen.shop.clone(), at: seen.at.clone(), show: self.show })
+        self.watched.seen().map(|seen| Seen {
+            shop: seen.shop.clone(),
+            at: seen.at.clone(),
+            runes: seen.runes.clone(),
+            show: self.show,
+        })
     }
 
     fn map_page<'a>(&'a self, p: &mut P<'a>, room: Room<'a>) {
@@ -188,6 +217,7 @@ impl Pages {
             return p.el("div", &["lg"], |p| p.say("div", &["wait"], words));
         };
         let (show, letter) = (self.show, LETTER * room.unit);
+        let runes = self.watched.seen().and_then(|seen| seen.runes.as_deref());
         p.el("div", &["lg"], |p| {
             p.grip(&["room"], Act::Do(Ask::Map), move |pen| {
                 // The part is shown whole, a long one in rows. A pinch or the wheel changes that until the next part.
@@ -206,6 +236,9 @@ impl Pages {
                         p.text(if show { "Hide keys, doors, chests" } else { "Show keys, doors, chests" })
                     });
                 });
+                if let Some(runes) = runes {
+                    p.say("div", &[], runes);
+                }
                 if show && !place.lines.is_empty() {
                     p.el("div", &["finds"], |p| {
                         for line in &place.lines {
@@ -224,14 +257,28 @@ impl Pages {
 impl Game for Pages {
     type Ask = Ask;
 
-    const STYLE: Style = Style { sheets: &[STYLE], letters: [5.2, 6.4], look: &[] };
+    const STYLE: Style = Style { sheets: &[STYLE], letters: [5.2, 6.4], look: &[LOOK] };
     const FIRST: &'static str = "map";
 
+    fn look(&self) -> Option<&Look> {
+        self.look.as_ref()
+    }
+
     fn after_frame(&mut self, c: &Console, _kept: &mut Kept) {
-        if known_layout(c.rom) {
+        let known = known_layout(c.rom);
+        self.tables = Some(known);
+        if known {
             self.land.after_frame(c);
         }
         self.watched.after_frame(c);
+    }
+
+    fn added_now(&self, key: &str) -> Now {
+        match key {
+            _ if self.tables != Some(true) => Now::Absent,
+            "finds" => Now::Chosen(if self.show { "On" } else { "Off" }.into()),
+            _ => Now::Unknown,
+        }
     }
 
     fn entries(&self) -> Vec<Entry> {
@@ -263,7 +310,7 @@ impl Game for Pages {
                 };
                 table(p, of, room);
             }
-            None => p.el("div", &["lg"], |p| p.say("div", &["wait"], "This page fills in at a shop.")),
+            None => p.el("div", &["lg"], |p| p.say("div", &["wait"], "Visit a shop.")),
         }
     }
 

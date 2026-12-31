@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! The Controls pages: touch, the keys and buttons, the list of all controls, and the help.
 
-use super::{View, OFF_ON};
+use super::{View, OFF_ON, UNASSIGNED};
 use crate::rows::{under_game, Block, Cell, Do, Kind, Page, PageId, Row, RowId};
-use crate::words::{action_name, does_here, key, keys_for, pad_for, stick_for, strong};
+use crate::words::{action_name, does_here, key, keys_for, marked, pad_for, stick_for, strong};
 use mdprogram::keys::{key_name, pad_name};
 use mdprogram::settings::When;
 
@@ -12,8 +12,10 @@ const THREE_BUTTONS: [&str; 4] = ["A", "B", "C", "Start"];
 const SIX_BUTTONS: [&str; 4] = ["X", "Y", "Z", "Mode"];
 
 const MENU_KEY: &str = "Esc always opens the menu.";
-const FULL_KEY: &str = "F11 and Alt+Enter are always full screen.";
-const FULL_PAD: &str = "A controller cannot start full screen here: use Display > Full screen.";
+const FULL_KEY: &str = "F11 and Alt+Enter always toggle full screen.";
+const FULL_PAD: &str = "For full screen, use Display > Full screen.";
+const DUO_LETTERS: &str =
+    "Controller letters match the Duo's built-in pad (B bottom, A right, X top, Y left). If your pad has different letters, compare button positions.";
 
 /// Why this key or button of an action cannot be changed.
 pub fn fixed_note(action: &str, pad: bool) -> Option<&'static str> {
@@ -25,51 +27,43 @@ pub fn fixed_note(action: &str, pad: bool) -> Option<&'static str> {
     }
 }
 
-/// How fast forward works in the current mode. `pad` is the controller's button, on a device whose texts name no keys.
-fn fast_forward(steps: bool, own: &str, pad: Option<&str>) -> String {
-    match (pad, steps) {
-        (Some(""), _) => "no button is set; pick one in Controls > Shortcuts".into(),
-        (Some(pad), true) => format!("each press of {pad} steps the speed up (2x, 4x, 8x, 16x, then normal); a long press goes back to normal"),
-        (Some(pad), false) => format!("hold {pad} to run fast"),
-        (None, true) => {
-            format!("each press of {own} steps the speed up (2x, 4x, 8x, 16x, then normal); a long press, or Shift+{own}, goes back to normal")
-        }
-        (None, false) => format!("hold {own} to run fast, or press Shift+{own} to keep it on until pressed again"),
-    }
-}
-
 impl View<'_> {
     pub(super) fn controls(&self) -> Page {
         let game = &self.facts.game;
         let (keys, pad) = self.program.maps();
         let changed = !keys.is_normal() || !pad.is_normal();
         let mut rows: Vec<Row> = self.setting_if("touch").into_iter().collect();
-        if let Some(mut row) = self.setting_if("typebar") {
-            if game.types_text {
-                row.label = "Type with the on-screen keyboard".into();
-            }
-            rows.push(row);
-        }
-        let reset = if changed { "Put every key and button back to its default." } else { "Every key and button is at its default." };
+        rows.extend(self.typing_row());
+        let reset = if changed { "Restore all default keys and buttons." } else { "Already using defaults." };
         rows.extend([
             Row::open(PageId::GameButtons, "Game buttons", "Choose what each button does."),
-            Row::open(PageId::Shortcuts, "Shortcuts", "Remap the menu, pause, fast forward, rewind and save states."),
+            Row::open(PageId::Shortcuts, "Shortcuts", "Remap menu, pause, speed and save controls."),
             Row::action(Do::ResetButtons, "Reset to defaults", reset).greyed(!changed),
-            Row::open(PageId::AllControls, "All controls", "Every control at a glance."),
+            Row::open(PageId::AllControls, "All controls", "View all current assignments."),
         ]);
-        if let Some([label, hint, _]) = &game.menu_input {
-            let row = Row::choice(RowId::Setting("menuinput"), label, &OFF_ON, &self.value("menuinput"), hint);
-            rows.extend(under_game(vec![row], &game.title));
-        }
+        rows.extend(under_game(self.tap_row().into_iter().chain(self.setting_if("rightStick")).collect(), &game.title));
         Page { below: self.buttons_here(), ..Page::new("Controls", rows) }
+    }
+
+    pub(super) fn typing_row(&self) -> Option<Row> {
+        let mut row = self.setting_if("typebar")?;
+        if self.facts.game.types_text {
+            row.label = "Type with the on-screen keyboard".into();
+        }
+        Some(row)
+    }
+
+    /// Tapping the game's menus, where the game has it.
+    pub(super) fn tap_row(&self) -> Option<Row> {
+        let [label, hint, _] = self.facts.game.menu_input.as_ref()?;
+        Some(Row::choice(RowId::Setting("menuinput"), label, &OFF_ON, &self.value("menuinput"), hint))
     }
 
     /// What each controller button does in this game, if the game has descriptions.
     fn buttons_here(&self) -> Option<(String, Vec<(String, String)>)> {
         let game = &self.facts.game;
         let buttons = THREE_BUTTONS.iter().chain(&SIX_BUTTONS).filter_map(|b| {
-            let button = [pad_for(b, self.program.maps().1), stick_for(b, game), "none".into()].into_iter().find(|w| !w.is_empty())?;
-            Some((button, does_here(b, game)?.to_string()))
+            Some((self.all_on_pad(b), does_here(b, game)?.to_string()))
         });
         let buttons: Vec<_> = buttons.collect();
         let whose = if self.facts.device.pad_only { "The buttons" } else { "The controller's buttons" };
@@ -110,6 +104,16 @@ impl View<'_> {
         action_name(action, &self.facts.game)
     }
 
+    /// A button of the six-button pad that this game has no use for.
+    fn unused(&self, action: &str) -> bool {
+        let game = &self.facts.game;
+        SIX_BUTTONS.contains(&action) && !game.six_button && does_here(action, game).is_none() && stick_for(action, game).is_empty()
+    }
+
+    fn rewind_is_off(&self) -> bool {
+        self.value("rewind") == "0"
+    }
+
     /// The row of an action, with its keys and its controller button.
     fn binding(&self, action: &'static str) -> Row {
         let game = &self.facts.game;
@@ -121,13 +125,13 @@ impl View<'_> {
             let words = match (waiting, on_pad) {
                 (true, true) => "Press a button".into(),
                 (true, false) => "Press a key".into(),
-                _ if words.is_empty() => "none".into(),
+                _ if words.is_empty() => UNASSIGNED.into(),
                 _ => words,
             };
             Cell { pad: on_pad, place, words, waiting, fixed: fixed_note(action, on_pad) }
         };
         let stick = stick_for(action, game);
-        let button = pad_for(action, pad);
+        let button = pad_for(action, pad, self.facts.device.duo_letters);
         let mut cells: Vec<Cell> = match action {
             _ if pad_only => Vec::new(),
             "menu" => vec![cell(false, 0, "Esc".into())],
@@ -140,45 +144,59 @@ impl View<'_> {
         });
         let tall = game.has.contains(&When::TallTable);
         let what = match action {
-            "menu" if pad_only => "open this menu and pause; Select with Start always opens it too",
-            "menu" => "open this menu and pause; Select with Start, and Guide, always open it too",
+            "menu" if pad_only => "pause and open the menu. Select + Start always works",
+            "menu" => "pause and open the menu. Select + Start and Guide always work",
             "pause" => "pause and resume",
-            "fast" => "run fast (Hold or Steps: Game > Speed and rewind)",
-            "rewind" => "hold to rewind, once Rewind is on (Game > Speed and rewind)",
-            "save" => "save to the current slot; Select with R1 always saves too",
-            "load" => "load the current slot; Select with L1 always loads too",
+            "fast" => "fast forward (Game > Speed and rewind)",
+            "rewind" if self.rewind_is_off() => "hold to rewind. Turn on Rewind in Game > Speed and rewind",
+            "rewind" => "hold to rewind",
+            "save" => "save to the current slot, replacing what it holds without asking. During play, Select + R1 saves too",
+            "load" => "load the current slot. During play, Select + L1 loads too",
             "fullscreen" => "turn full screen on or off",
-            "companion" if self.without("beside") => "with one screen: open or close the panels over the game",
-            "companion" => "with one screen: open or close the panels over the game, or show or hide them beside it",
-            "panelPrev" if tall => "show the previous panel; with two screens: Next table view",
+            "companion" if self.without("beside") => "toggle panels over the game on one screen",
+            "companion" if pad_only => "toggle panels over the game on one screen, or control the column beside it",
+            "companion" => "toggle panels over the game on one screen. The key hides a column beside it, the button controls it",
+            "panelPrev" if tall => "previous panel. With two screens, next table view",
             "panelPrev" => "show the previous panel",
-            "panelNext" if tall => "show the next panel; with two screens: Previous table view",
+            "panelNext" if tall => "next panel. With two screens, previous table view",
             "panelNext" => "show the next panel",
-            "map" => "open or close the game's map (the game pauses while it is open)",
+            "map" => "toggle the map. Opening it pauses play",
             _ => "",
         };
         let name = self.row_name(action);
-        let about = if !what.is_empty() {
-            format!("{name}: {what}. ")
-        } else if SIX_BUTTONS.contains(&action) && !game.six_button && does_here(action, game).is_none() {
-            "Not used by this game (it uses the three-button pad). ".into()
-        } else if !stick.is_empty() {
-            format!("The right stick does this{}. ", if button.is_empty() { "" } else { " too" })
-        } else {
-            String::new()
+        let by_stick = match action {
+            _ if !stick.is_empty() => format!("{stick} does this{}. ", if button.is_empty() { "" } else { " too" }),
+            // Over the game it does so in every game, and that is where one screen shows them.
+            "panelPrev" if !self.on_second() && self.several_panels() => "With panels open, Right stick left does this too. ".into(),
+            "panelNext" if !self.on_second() && self.several_panels() => "With panels open, Right stick right does this too. ".into(),
+            _ => String::new(),
         };
+        let taken = pad.taken(action).filter(|_| stick.is_empty());
+        let about = if let Some((code, by)) = taken {
+            format!("{} is assigned to {}. Choose another button for {name}. ", pad_name(code, self.facts.device.duo_letters), self.row_name(by))
+        } else if !what.is_empty() {
+            format!("{name}: {what}. {by_stick}")
+        } else if self.unused(action) {
+            "Unused in this game. ".into()
+        } else {
+            by_stick
+        };
+        // By code: 0 chooses, 1 goes back, 3 clears.
+        let [choose, clear] = ["0", "3"].map(|code| pad_name(code, self.facts.device.duo_letters));
         let how = if !pad_only {
-            "Enter: change · Delete: clear."
+            "Enter: change · Delete: clear.".to_string()
         } else if !stick.is_empty() && button.is_empty() {
-            "Press A, then a button, to give it one as well."
+            format!("Press {choose}, then a button to add it.")
         } else {
-            "Press A, then the button you want for this. Y takes its button away."
+            format!("Press {choose}, then the new button. {clear} clears it.")
         };
-        let how = if cells.iter().all(|c| c.fixed.is_some()) { "" } else { how };
+        let how = if cells.iter().all(|c| c.fixed.is_some()) { String::new() } else { how };
         let first = if pad_only { "A" } else { "Up" };
         let mut row = Row::new(RowId::Bind(action), &name, Kind::Bind(cells), format!("{about}{how}").trim());
         row.group = match action {
             _ if action == first => Some("Three-button pad".into()),
+            // The app's own additions stand on these too, and need no six-button pad.
+            "X" if SIX_BUTTONS.iter().any(|b| does_here(b, game).is_some()) => Some("Extra buttons".into()),
             "X" => Some("Six-button pad only".into()),
             "Up" => Some("Directions".into()),
             _ => None,
@@ -192,49 +210,48 @@ impl View<'_> {
         let (keys, pad) = self.program.maps();
         let own = |action: &str| {
             let names = keys_for(action, keys);
-            if names.is_empty() { "no key".into() } else { names.iter().map(|k| self::key(k)).collect::<Vec<_>>().join(" ") }
+            if names.is_empty() { UNASSIGNED.into() } else { names.iter().map(|k| self::key(k)).collect::<Vec<_>>().join(" ") }
         };
         let or = |words: String, other: &str| if words.is_empty() { other.to_string() } else { words };
-        let button = |action: &str, other: &str| or(pad_for(action, pad), other);
+        let button = |action: &str, other: &str| or(pad_for(action, pad, self.facts.device.duo_letters), other);
         let ways = ["Left", "Up", "Down", "Right"];
         let usual = ways.iter().zip(["14", "12", "13", "15"]).all(|(way, code)| pad.codes(way).eq([code]));
         let ways_pad = if usual {
             "D-pad or left stick".into()
         } else {
-            format!("{}, or left stick", ways.map(|w| button(w, "none")).join(", "))
+            format!("{}, or left stick", ways.map(|w| self.on_pad(w)).join(", "))
         };
-        let ways_keys = ways.map(|w| keys_for(w, keys).first().map_or("no key".into(), |k| self::key(k))).join(" ");
+        let ways_keys = ways.map(|w| keys_for(w, keys).first().map_or(UNASSIGNED.into(), |k| self::key(k))).join(" ");
         let mut buttons = vec![["D-pad".into(), ways_keys, ways_pad]];
-        let extra = SIX_BUTTONS.into_iter().filter(|b| keys.codes(b).chain(pad.codes(b)).next().is_some());
+        let extra = SIX_BUTTONS.into_iter().filter(|b| does_here(b, game).is_some() || !self.unused(b) && keys.codes(b).chain(pad.codes(b)).next().is_some());
         for b in THREE_BUTTONS.into_iter().chain(extra) {
-            buttons.push([self.row_name(b), own(b), button(b, &or(stick_for(b, game), "none"))]);
+            buttons.push([self.row_name(b), own(b), self.all_on_pad(b)]);
         }
-        let menu = pad_for("menu", pad);
-        let mut menus = vec![or(menu.clone(), "none")];
-        menus.extend((menu != pad_name("8")).then(|| "Select with Start".into()));
-        menus.extend((!self.pad_words()).then(|| pad_name("16")));
-        let rewind = pad_for("rewind", pad);
-        let rewind = if rewind.is_empty() { "none".into() } else { format!("{rewind} (hold)") };
-        let sides: Vec<String> = ["panelPrev", "panelNext"].iter().flat_map(|a| keys_for(a, keys)).map(|k| self::key(&k)).collect();
+        let menu = pad_for("menu", pad, self.facts.device.duo_letters);
+        let mut menus = vec![or(menu.clone(), UNASSIGNED)];
+        menus.extend((menu != pad_name("8", self.facts.device.duo_letters)).then(|| "Select + Start".into()));
+        menus.extend((!self.pad_words()).then(|| pad_name("16", self.facts.device.duo_letters)));
+        let held = |words: String, how: &str| if words == UNASSIGNED { words } else { words + how };
         let mut app: Vec<[String; 3]> = vec![
             ["Menu".into(), self::key("Esc"), menus.join(", ")],
-            ["Pause".into(), own("pause"), button("pause", "none (the menu pauses)")],
-            ["Fast forward".into(), own("fast"), button("fast", "none")],
-            ["Rewind".into(), format!("{} hold, when on", own("rewind")), rewind],
-            ["Save state".into(), own("save"), button("save", "Select with R1")],
-            ["Load state".into(), own("load"), button("load", "Select with L1")],
-            ["State slot".into(), format!("{} next; with Shift, previous", self::key("F7")), "Select with D-pad left or D-pad right".into()],
+            ["Pause".into(), own("pause"), button("pause", "Unassigned (the menu pauses)")],
+            ["Fast forward".into(), own("fast"), self.on_pad("fast")],
+            ["Rewind".into(), held(own("rewind"), " hold, when on"), held(self.on_pad("rewind"), " (hold)")],
+            ["Save state".into(), own("save"), button("save", "Select + R1")],
+            ["Load state".into(), own("load"), button("load", "Select + L1")],
+            ["State slot".into(), format!("{0} next, Shift+{0} previous", self::key("F7")), "Select + D-pad left/right".into()],
         ];
         if !self.without("fullScreen") {
             app.push(["Full screen".into(), self::key("F11"), "in the menu".into()]);
         }
         if self.has(When::Panels) {
-            app.push(["Panels".into(), own("companion"), button("companion", "none")]);
-            let sides = if sides.is_empty() { "no key".into() } else { sides.join(" ") };
-            app.push(["Panel left, right".into(), sides, format!("{}, {}", button("panelPrev", "none"), button("panelNext", "none"))]);
+            app.push(["Open/close panels".into(), own("companion"), self.on_pad("companion")]);
+            for action in ["panelPrev", "panelNext"] {
+                app.push([self.row_name(action), own(action), self.all_on_pad(action)]);
+            }
         }
         if game.map && keys.codes("map").chain(pad.codes("map")).next().is_some() {
-            app.push(["Map".into(), own("map"), button("map", "none")]);
+            app.push(["Map".into(), own("map"), self.on_pad("map")]);
         }
         [buttons, app]
     }
@@ -244,14 +261,18 @@ impl View<'_> {
         let with_keys = !self.pad_words();
         buttons.insert(0, ["The game's buttons".into(), "Keyboard".into(), "Controller".into()]);
         app.insert(0, ["The app".into(), "Keyboard".into(), "Controller".into()]);
-        let button = self.button("fast");
-        let how = fast_forward(self.value("fastButton") == "steps", &self.key("fast"), self.pad_words().then_some(button.as_str()));
-        let full = if with_keys { "Full screen: also Alt+Enter, or a double click on the game. " } else { "" };
+        let fast = self.fast_words();
+        let tabs = if self.several_panels() && !self.on_second() { "With panels open, the right stick switches tabs. " } else { "" };
+        let full = if with_keys { "Alt+Enter or double-click for full screen. " } else { "" };
+        let [choose, back] = ["0", "1"].map(|code| pad_name(code, self.facts.device.duo_letters));
         let mut text = vec![
             Block::Table(buttons, with_keys),
             Block::Table(app, with_keys),
-            Block::Small(format!("Fast forward: {how}. Its mode (Hold or Steps) and speed are under Game > Speed and rewind, where Rewind is turned on. {full}In menus a controller's A chooses and B goes back.")),
+            Block::Small(format!("{fast} Set speed and rewind in Game > Speed and rewind. {tabs}{full}In menus, {choose} selects and {back} goes back.")),
         ];
+        if self.facts.device.duo_letters {
+            text.insert(0, Block::Small(DUO_LETTERS.into()));
+        }
         if let Some([.., controls]) = &self.facts.game.menu_input {
             text.push(Block::Small(controls.clone()));
         }
@@ -266,82 +287,82 @@ impl View<'_> {
         table.insert(0, [String::new(), "Keyboard".into(), "Controller".into()]);
         table.extend(app.into_iter().take(1));
         let both = format!("{} + {}", key("Select"), key("Start"));
-        let opens = if with_keys { format!("{} (on a controller, {both} together) opens", key("Esc")) } else { format!("{both} together open") };
-        let about = if game.buttons_help.is_empty() { String::new() } else { format!("{} ", game.buttons_help) };
-        let wide = if self.has(When::Wide) { " Display > View sets how much of the map you see." } else { "" };
+        let opens = if with_keys { format!("{} or {both}", key("Esc")) } else { both };
+        let mut about = marked(&game.buttons_help);
+        if ["A", "B", "C", "X"].iter().any(|b| about.contains(&strong(b))) {
+            about += " These letters are the Mega Drive's own buttons.";
+        }
+        if !about.is_empty() {
+            about.push(' ');
+        }
+        let wide = if self.has(When::Wide) { " Choose Display > View for widescreen." } else { "" };
         let text = vec![
-            Block::Words("The game's buttons:".into()),
             Block::Table(table, with_keys),
-            Block::Words(format!("{about}{opens} the menu at any time: save states, display, sound, controls, and this page again under Advanced > Help.{wide}")),
+            Block::Words(format!("{about}Press {opens} for the menu. Find this page in Advanced > Help.{wide}")),
         ];
-        Page::new(&format!("{}: buttons", game.title), vec![Row::action(Do::Resume, "Back to the game", "")]).says(text)
+        Page::new(&format!("{}: buttons", game.title), vec![Row::action(Do::Resume, "Resume", "")]).says(text)
     }
 
     pub(super) fn help(&self) -> Page {
         let device = &self.facts.device;
         let pad = self.pad_words();
-        let both = format!("{} + {} together", key("Select"), key("Start"));
+        let both = format!("{} + {}", key("Select"), key("Start"));
         let opens = if pad {
-            format!("{both} open it and pause the game")
+            both
         } else {
-            format!("{}, or {both} on a controller, opens it and pauses the game", key("Esc"))
+            format!("{} or {both}", key("Esc"))
         };
         let tabs = if pad { "L1 and R1".into() } else { format!("{} and {} (L1 and R1 on a controller)", key("PgUp"), key("PgDn")) };
-        let back = if pad { "B".into() } else { format!("{} (B)", key("Esc")) };
+        let b = pad_name("1", device.duo_letters);
+        let back = if pad { b } else { format!("{} ({b})", key("Esc")) };
         let bar = if self.facts.play.launched { "Quit app" } else { "Change game and Quit app" };
         let by_keys = if pad {
             String::new()
         } else {
-            let k = |a| key(&self.key(a));
-            format!("{} saves, {} loads and {} changes the slot ({}+{} goes back); on a controller, ", k("save"), k("load"), key("F7"), key("Shift"), key("F7"))
+            let own = [("save", "saves"), ("load", "loads")].map(|(a, does)| self.key(a).map_or(String::new(), |k| format!("{} {does}, ", key(&k)))).concat();
+            format!("{own}{} selects the next slot and {}+{} the previous one. ", key("F7"), key("Shift"), key("F7"))
         };
-        let button = self.button("fast");
-        let fast = fast_forward(self.value("fastButton") == "steps", &self.key("fast"), pad.then_some(button.as_str()));
-        let opening = if self.has(When::TitleReady) { ", and can skip the opening" } else { "" };
-        let rewind = match (pad, self.button("rewind")) {
-            (true, b) if b.is_empty() => "Turned on under Game > Speed and rewind. No button is set for it: pick one in Controls > Shortcuts.".into(),
-            (pad, b) => {
-                let own = if pad {
-                    format!("{b} held")
-                } else if b.is_empty() {
-                    format!("{} held", key(&self.key("rewind")))
-                } else {
-                    format!("{} held (on a controller, {b})", key(&self.key("rewind")))
-                };
-                format!("Turned on under Game > Speed and rewind, {own} runs the game backwards; let go to play on from that moment.")
-            }
-        };
-        let full = if pad { String::new() } else { format!(", and full screen ({})", key("F11")) };
+        let fast = self.fast_words();
+        let opening = if self.has(When::TitleReady) { " and lets you skip the opening" } else { "" };
+        let off = if self.rewind_is_off() { "Turn on Rewind in Game > Speed and rewind. " } else { "" };
+        let rewind = format!("{off}{}", self.hint("rewind", ""));
+        let full = if pad { String::new() } else { format!(" and full screen ({})", key("F11")) };
         let picture = if self.has(When::Wide) {
-            format!("Display > View: Fill shows more of the map around you, and Original is the console's own image. Zoom sets how big each game pixel is, so a lower Zoom shows more. Display also has the pixel shape, filters and screen effects such as scanlines{full}.")
+            format!("Choose Fill in Display > View to see more. Zoom out for a wider view. Display also has filters and effects{full}.")
         } else {
-            format!("The game is shown as the console drew it, as big as the window allows. Display has the scaling, the pixel shape, filters and screen effects such as scanlines{full}.")
+            format!("Use Display for scaling, pixel shape, filters and effects{full}.")
         };
         let mut text = vec![
-            Block::Words(format!("{} {opens}. It has four tabs: Game, Display, Controls and Advanced; {tabs} change the tab, and {back} goes back. The bottom bar has {bar}. A game's own options are at the end of a page, under its name.", strong("The menu."))),
-            Block::Words(format!("{} The game's own saves work as on the console. Save states are extra: Game > Save state and Load state use the current slot (one of twelve), State slot changes it, and All states shows every slot. While playing, {by_keys}hold {} with {} to save, {} to load, or left and right to change the slot. Saving and loading happen at once. Undo under Game reverses the last one. Autosave also makes a save state every few minutes (All states > Autosave), and on the title screen the menu offers to continue from the latest.", strong("Saving."), key("Select"), key("R1"), key("L1"))),
-            Block::Words(format!("{} Fast forward: {fast}. Game > Speed and rewind sets the mode (Hold or Steps), how fast it goes and the normal game speed{opening}.", strong("Speed."))),
+            Block::Words(format!("{} Press {opens} to pause and open the menu. Change tabs with {tabs}. Go back with {back}. Find {bar} at the bottom.", strong("The menu."))),
+            Block::Words(format!("{} Game > All states has 12 slots and autosaves, separate from in-game saves. {by_keys}During play, hold {} and press {} to save or {} to load. Left or right switches slots. Saving can replace the current slot without asking. Undo your last save or load under Game.", strong("Saving."), key("Select"), key("R1"), key("L1"))),
+            Block::Words(format!("{} {fast} Game > Speed and rewind sets the mode and speed{opening}.", strong("Speed."))),
             Block::Words(format!("{} {rewind}", strong("Rewind."))),
             Block::Words(format!("{} {picture}", strong("Picture."))),
         ];
+        if device.duo_letters {
+            text.insert(1, Block::Words(DUO_LETTERS.into()));
+        }
         if self.has(When::Panels) {
-            let f9 = if pad { "" } else { " or F9" };
-            let mut panels = format!("Maps, status and more, filled in as you play from what you have seen. On one screen, both triggers together (L2 + R2){f9} open them over the game; Display > Single screen sets their shortcuts and whether the game pauses meanwhile.");
-            if device.android {
-                panels += " On a device with two screens they are on the second one.";
-            }
-            if crate::layouts::Layout::offered(device.shape, self.screen.0, self.screen.1).len() > 1 {
-                let shows = if pad { String::new() } else { format!(" ({} shows or hides it)", self.key("companion")) };
-                let window = if device.windows { "; Display > Second screen > Panels > In its own window gives them a window" } else { "" };
-                panels += &format!(" Display > Layout puts them in a column beside the game{shows}{window}.");
+            let mut panels = if self.on_second() && !self.several_panels() {
+                "The second screen shows the panel.".into()
+            } else if self.on_second() {
+                let [before, after] = ["panelPrev", "panelNext"].map(|action| self.on_pad(action));
+                let or = if [&before, &after].iter().any(|way| *way == UNASSIGNED) { String::new() } else { format!(", or use {before} and {after}") };
+                format!("The second screen shows the panels. Tap the arrows there to switch tabs{or}.")
+            } else {
+                format!("{} Set shortcuts and pause in Display > Single screen.", self.panels_how())
+            };
+            if !self.on_second() && crate::layouts::Layout::offered(device.shape, self.screen.0, self.screen.1).len() > 1 {
+                let window = if device.windows { ". For another window, choose Display > Second screen > Panels > In its own window" } else { "" };
+                panels += &format!(" Display > Layout adds a column{window}.");
             }
             text.push(Block::Words(format!("{} {panels}", strong("Panels."))));
         }
         if device.touch {
-            text.push(Block::Words(format!("{} Controls > Touch buttons shows or hides the on-screen pad and menu button. Auto keeps them hidden on Retroid Pocket Flip 2 and Duo; panels and name boxes still take taps.", strong("Touch."))));
+            text.push(Block::Words(format!("{} Controls > Touch buttons sets the on-screen pad and menu. Auto hides them on Flip 2 and Duo. Panels and name boxes still accept taps.", strong("Touch."))));
         }
         let rows = vec![
-            Row::open(PageId::Controls, "Controls", "Remap keys and buttons, or see them all."),
+            Row::open(PageId::Controls, "Controls", "View or remap keys and buttons."),
             Row::open(PageId::Welcome, "The game's buttons", ""),
             Row::back(),
         ];

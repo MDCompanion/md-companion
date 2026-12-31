@@ -7,7 +7,11 @@ pub static GAME: Game = Game {
     six_button: false,
     speed_steps: false,
     tall_table: false,
-    button_names: Table(&[]),
+    button_names: Table(&[
+        ("A", "Change weapon"),
+        ("B", "Fire"),
+        ("C", "Jump"),
+    ]),
     touch_names: Table(&[]),
     right_stick: Table(&[]),
     title_buttons: &[],
@@ -73,6 +77,22 @@ pub static TWEAKS: &[Tweak] = &[
                 },
                 moves: true,
             },
+            // Revision 00. The shortened branch skips the checksum adjustment.
+            Choice {
+                value: "on",
+                label: "Doubled",
+                suggest: None,
+                patch: Patch {
+                    id: "slow-clock",
+                    edits: &[
+                        Edit { at: 0x1056a, expect: &[0x00, 0x32], put: &[0x00, 0x64] },
+                        Edit { at: 0x1056e, expect: &[0x60, 0x00], put: &[0x60, 0x08] },
+                        Edit { at: 0x10574, expect: &[0x00, 0x3c], put: &[0x00, 0x78] },
+                        Edit { at: 0x10570, expect: &[0x00, 0x08], put: &[0xff, 0x92] },
+                    ],
+                },
+                moves: true,
+            },
         ],
     },
     Tweak {
@@ -97,6 +117,24 @@ pub static TWEAKS: &[Tweak] = &[
                         Edit { at: 0x213d8, expect: &[0x83, 0x08], put: &[0x60, 0x02] },
                         Edit { at: 0x215da, expect: &[0x83, 0x08], put: &[0x60, 0x02] },
                         Edit { at: 0x2192a, expect: &[0x83, 0x08], put: &[0x32, 0x26] },
+                    ],
+                },
+                moves: true,
+            },
+            // Revision 00. The word skipped by the rifle branch balances all five edits.
+            Choice {
+                value: "on",
+                label: "Infinite",
+                suggest: None,
+                patch: Patch {
+                    id: "full-ammo",
+                    edits: &[
+                        Edit { at: 0x2182e, expect: &[0x83, 0x08], put: &[0x60, 0x02] },
+                        Edit { at: 0x216a2, expect: &[0x83, 0x08], put: &[0x60, 0x02] },
+                        Edit { at: 0x21108, expect: &[0x83, 0x08], put: &[0x60, 0x02] },
+                        Edit { at: 0x212de, expect: &[0x83, 0x08], put: &[0x60, 0x02] },
+                        Edit { at: 0x214e0, expect: &[0x83, 0x08], put: &[0x60, 0x02] },
+                        Edit { at: 0x21830, expect: &[0x83, 0x08], put: &[0x32, 0x26] },
                     ],
                 },
                 moves: true,

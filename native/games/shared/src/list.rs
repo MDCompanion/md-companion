@@ -3,7 +3,63 @@
 
 use crate::facts::*;
 
+/// Which memory the game's pages read as Console::ram, chosen once when the game opens.
+#[derive(Clone, Copy)]
+pub enum PageRam {
+    Work,
+    Mars,
+    CdWord,
+    CdProgram,
+    /// Word RAM in Console::ram and Program RAM in Console::more.
+    CdBoth,
+    /// Work RAM in Console::ram and Word RAM in Console::more.
+    WorkAndCdWord,
+}
+
+pub fn page_ram(id: &str) -> PageRam {
+    match id {
+        "blackthorne" => PageRam::Mars,
+        "kolibri" => PageRam::Mars,
+        "cd-def1f881" | "cd-55df7a38" => PageRam::CdProgram,
+        "cd-f0bcc900" | "cd-f5b26c7d" => PageRam::CdBoth,
+        "cd-6725b5b7" | "cd-fc15f303" => PageRam::WorkAndCdWord,
+        _ => PageRam::Work,
+    }
+}
+
+/// The copies that get no wider picture though the entry below says `wide`, by the `version` in the list of files in the
+/// game's `game.rs`. The usual answer is none.
+pub fn not_wide(id: &str) -> &'static [&'static str] {
+    match id {
+        "lemmings" => &["Japan/US revision 00 (dump)", "Europe (dump)"],
+        _ => &[],
+    }
+}
+
 pub static LIST: &[Listed] = &[
+    Listed { id: "blackthorne", level: None, wide: false, taps: false, typing: false, pages: true, squares: true },
+    Listed { id: "cd-050de24a", level: None, wide: false, taps: false, typing: false, pages: true, squares: true },
+    Listed { id: "knuckles-chaotix", level: None, wide: false, taps: false, typing: false, pages: true, squares: true },
+    Listed { id: "virtua-fighter", level: None, wide: false, taps: false, typing: false, pages: true, squares: true },
+    Listed { id: "cd-244c50f1", level: None, wide: false, taps: false, typing: false, pages: true, squares: true },
+    Listed { id: "cd-4348fb51", level: None, wide: true, taps: false, typing: false, pages: true, squares: true },
+    Listed { id: "cd-def1f881", level: None, wide: false, taps: false, typing: false, pages: true, squares: true },
+    Listed { id: "cd-f0bcc900", level: None, wide: true, taps: false, typing: false, pages: true, squares: true },
+    Listed { id: "cd-fed4e38c", level: None, wide: true, taps: false, typing: false, pages: true, squares: true },
+    Listed { id: "virtua-racing-deluxe", level: None, wide: false, taps: false, typing: false, pages: true, squares: true },
+    Listed { id: "cd-740da267", level: None, wide: false, taps: false, typing: false, pages: true, squares: true },
+    Listed { id: "space-harrier-32x", level: None, wide: false, taps: false, typing: false, pages: true, squares: true },
+    Listed { id: "cd-6725b5b7", level: None, wide: false, taps: false, typing: false, pages: true, squares: true },
+    Listed { id: "cd-8f36df0e", level: None, wide: false, taps: false, typing: false, pages: true, squares: true },
+    Listed { id: "cd-55df7a38", level: None, wide: false, taps: false, typing: false, pages: true, squares: true },
+    Listed { id: "cd-fc15f303", level: None, wide: false, taps: false, typing: false, pages: true, squares: true },
+    Listed { id: "kolibri", level: None, wide: false, taps: false, typing: false, pages: true, squares: true },
+    Listed { id: "primal-rage-32x", level: None, wide: false, taps: false, typing: false, pages: true, squares: true },
+    Listed { id: "toughman-contest-32x", level: None, wide: false, taps: false, typing: false, pages: true, squares: true },
+    Listed { id: "wwf-wrestlemania-32x", level: None, wide: false, taps: false, typing: false, pages: true, squares: true },
+    Listed { id: "cosmic-carnage-32x", level: None, wide: false, taps: false, typing: false, pages: true, squares: true },
+    Listed { id: "great-holes-32x", level: None, wide: false, taps: false, typing: false, pages: true, squares: true },
+    Listed { id: "cd-f5b26c7d", level: None, wide: true, taps: false, typing: false, pages: true, squares: true },
     Listed {
         id: "phantasy-star-4",
         level: Some("Enhanced"),
@@ -181,8 +237,8 @@ pub static LIST: &[Listed] = &[
         wide: true,
         taps: false,
         typing: false,
-        pages: false,
-        squares: false,
+        pages: true,
+        squares: true,
     },
     Listed {
         id: "gunstar-heroes",
@@ -201,6 +257,15 @@ pub static LIST: &[Listed] = &[
         typing: false,
         pages: true,
         squares: true,
+    },
+    Listed {
+        id: "might-and-magic-3",
+        level: None,
+        wide: true,
+        taps: false,
+        typing: false,
+        pages: true,
+        squares: false,
     },
     Listed {
         id: "battletech",
@@ -260,7 +325,7 @@ pub static LIST: &[Listed] = &[
     Listed {
         id: "lemmings",
         level: Some("Preliminary"),
-        wide: false,
+        wide: true,
         taps: true,
         typing: false,
         pages: true,
@@ -525,7 +590,7 @@ pub static LIST: &[Listed] = &[
         wide: false,
         taps: false,
         typing: false,
-        pages: false,
+        pages: true,
         squares: false,
     },
     Listed {

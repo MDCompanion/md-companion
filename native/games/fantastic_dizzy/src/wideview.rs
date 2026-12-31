@@ -19,6 +19,7 @@ use crate::told;
 use mdengine::game::Watches;
 use mdengine::genesis::{Board, Mem};
 use mdengine::m68k::M68k;
+use mdengine::state::Stream;
 use mdengine::vdp::Vdp;
 use shared::Bytes;
 use widescreen::{h_scroll, is_dark, nearest, plane_cell, plane_row, v_scroll, Layer, Line, Machine, Margins, Round, Scene, BLACK};
@@ -130,6 +131,9 @@ impl Scene for Area {
         }
         round.extras.clear();
         self.far = self.good && m.rom.u32(FAR_OBJECTS as i32) != 0;
+        if let Some(actors) = self.actors.as_mut().filter(|_| !self.far) {
+            actors.discard();
+        }
         if !self.on {
             return None;
         }
@@ -199,6 +203,13 @@ impl Scene for Area {
             told::reached(cpu, &board.mem.ram[..]);
         } else if let Some(actors) = self.actors.as_mut().filter(|_| self.far) {
             actors.draw(cpu, &board.mem.ram);
+        }
+    }
+
+    fn keep(&mut self, s: &mut Stream) {
+        // Rewinding can leave the camera in the same place while creatures have moved.
+        if let Some(actors) = self.actors.as_mut().filter(|_| s.reading()) {
+            actors.discard();
         }
     }
 }

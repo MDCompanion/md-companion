@@ -124,6 +124,8 @@ pub enum Pressed {
 pub struct Over {
     screen: Size,
     column: Option<Column>,
+    /// The number of shortcuts the fixed page area was laid out beside.
+    reserved: Option<usize>,
     /// Where the page is.
     pub page: Area,
     /// The choice for the shortcuts: "on", "off" or "hidden".
@@ -158,6 +160,7 @@ impl Over {
         Over {
             screen,
             column,
+            reserved: column.map(|_| count),
             page,
             shortcuts,
             clear,
@@ -201,18 +204,36 @@ impl Over {
     pub fn update(&mut self, play: &mut Play, now: f64) {
         let quiet = now - self.touched >= PLAIN && !self.stays;
         let mut edge = Edge { open: self.open, ..Edge::default() };
-        if self.column.is_some() {
+        if let (Some(reserved), Some(at)) = (self.reserved, play.squares()) {
             let nav = play.pages().nav();
             let pages: Vec<_> = nav.entries().iter().filter(|e| e.kind == mdpages::Kind::Page).collect();
-            let titles: Vec<String> = pages.iter().map(|e| e.title.clone()).collect();
-            edge.squares = pages.iter().map(|e| e.id).zip(labels(&titles)).chain([("", "+".to_string())]).collect();
-            let shown = edge.squares.iter().position(|(id, _)| *id == nav.shown() && !nav.list);
-            edge.on = self.open.then(|| shown.unwrap_or(edge.squares.len() - 1));
-            edge.faint = quiet && !self.open;
-        } else {
+            let count = pages.len() + 1;
+            if count != self.edge.squares.len() {
+                // A shop can add a page mid-game. Never widen the buttons into the existing page.
+                self.column = column(self.screen, screen_size(self.screen).ratio, at, self.clear, count.max(reserved)).map(|(mut c, _)| {
+                    if !at.left && !at.top {
+                        c.y += reserved.saturating_sub(count) as f32 * (c.side + c.gap);
+                    }
+                    c
+                });
+            }
+            if self.column.is_some() {
+                let titles: Vec<String> = pages.iter().map(|e| e.title.clone()).collect();
+                edge.squares = pages.iter().map(|e| e.id).zip(labels(&titles)).chain([("", "+".to_string())]).collect();
+                let shown = edge.squares.iter().position(|(id, _)| *id == nav.shown() && !nav.list);
+                edge.on = self.open.then(|| shown.unwrap_or(edge.squares.len() - 1));
+                edge.faint = quiet && !self.open;
+            }
+        }
+        if self.column.is_none() {
             edge.one = self.shortcuts != "hidden" && !self.shows() && !quiet;
         }
-        if play.pages().look() != self.look.as_ref() {
+        let resized = edge.squares.len() != self.edge.squares.len();
+        if resized {
+            // A release belongs to the old shortcut, not the one that moved under the finger.
+            self.beside.clear();
+        }
+        if resized || play.pages().look() != self.look.as_ref() {
             self.look = play.pages().look().cloned();
             self.ui = new_ui(self.screen, self.column, self.look.clone());
             self.stale = true;
@@ -225,6 +246,20 @@ impl Over {
 
     pub fn stale(&self) -> bool {
         self.stale
+    }
+
+    /// Where a finger presses a button at the edge, faint ones too: left, top, width and height.
+    pub fn targets(&mut self) -> Vec<[f32; 4]> {
+        // Laid out now, not at the next draw. That one still sees `stale` and draws them.
+        if self.stale {
+            self.lay_out();
+        }
+        (0..self.edge.squares.len().max(self.edge.one.into())).filter_map(|n| self.ui.rect(&n)).collect()
+    }
+
+    fn lay_out(&mut self) {
+        let Over { ui, edge, look, column, docked, .. } = self;
+        ui.show(|p| describe(p, edge, look.is_some(), column.is_some() || *docked));
     }
 
     /// The button at this point of the screen.
@@ -245,8 +280,7 @@ impl Over {
     /// The shapes under the page: what dims the game, and the buttons at the edge.
     pub fn drawn(&mut self) -> (&List, &mut Atlas) {
         if std::mem::take(&mut self.stale) {
-            let Over { ui, edge, look, column, docked, .. } = self;
-            ui.show(|p| describe(p, edge, look.is_some(), column.is_some() || *docked));
+            self.lay_out();
         }
         self.ui.drawn()
     }

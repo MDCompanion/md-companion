@@ -272,7 +272,10 @@ pub fn gear_table(ram: &[u8], rom: &[u8], hand: &InHand) -> CompareTable {
     }
     let short = left.is_some_and(|left| left < 0);
     if let Some(left) = left.filter(|_| short) {
-        verdict = format!("{} credits short. {verdict}", thousands(-left));
+        // Keep the comparison, but don't recommend a recipient until the team can pay.
+        let unit = if left == -1 { "credit" } else { "credits" };
+        let shortage = format!("{} {unit} short.", thousands(-left));
+        verdict = if tone > 0 || verdict.is_empty() { shortage } else { format!("{shortage} {verdict}") };
         tone = -1;
     }
     CompareTable {
@@ -285,7 +288,8 @@ pub fn gear_table(ram: &[u8], rom: &[u8], hand: &InHand) -> CompareTable {
         },
         purse: match left {
             None => String::new(),
-            Some(_) if short => format!("You have {}", thousands(credits)),
+            // Beside the price: what is missing, not a sum to work out.
+            Some(left) if short => format!("{} short", thousands(-left)),
             Some(left) => format!("Leaves {}", thousands(left)),
         },
         short,

@@ -3,11 +3,14 @@
 //! a line on what the chosen skill does, and a button a skill.
 
 use crate::level::*;
+use crate::look::{self, PALETTE, TABLE};
 use crate::skills::{skill, LIST};
-use mdpages::sheet::{fitting, width, Rect, Sheet};
-use mdpages::ui::{small_width, Gesture, Page, PictureId, Tap, SMALL_HIGH};
-use mdpages::{Act, Console, Entry, Game, Kept, Room, Shelf, Style, Wish};
+use mdpages::console::{colour, is_dark};
+use mdpages::sheet::{Rect, Sheet};
+use mdpages::ui::{small_width, Gesture, Look, Page, PictureId, Tap, SMALL_HIGH};
+use mdpages::{Act, Console, Entry, Game, Kept, Now, Room, Shelf, Style, Wish};
 use shared::watched::Watched;
+use shared::{hash_bytes, Bytes};
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -131,15 +134,68 @@ fn fill(s: &mut Sheet, x: f64, y: f64, w: f64, h: f64, rgb: u32) {
     s.fill([left, top, right - left, bottom - top], rgb);
 }
 
-/// The level: the ground, every lemming, ways in and out, and the part the game shows in a white frame.
-fn draw_map(s: &mut Sheet, v: &LevelView, at: &Layout) {
+/// Draw shafts back along their motion. Keep the rope dotted while in flight.
+fn draw_shots(s: &mut Sheet, shots: &[(Place, Shot)], at: &Layout) {
+    let [left, top, w, h] = at.map.map(f64::from);
+    let [x, y, ..] = at.part;
+    let k = at.scale;
+    let point = |p: Place| (left + f64::from(p.x - x) * k, top + f64::from(p.y - y) * k);
+    let inside = |(cx, cy)| cx >= left && cx < left + w && cy >= top && cy < top + h;
+    let mut dot = |(cx, cy): (f64, f64), radius: f64, colour| {
+        if !inside((cx, cy)) {
+            return;
+        }
+        let (x0, y0) = ((cx - radius).max(left), (cy - radius).max(top));
+        let (x1, y1) = ((cx + radius).min(left + w), (cy + radius).min(top + h));
+        fill(s, x0, y0, x1 - x0, y1 - y0, colour);
+    };
+    let unit = k.max(1.0);
+    for (position, shot) in shots {
+        let centre = point(*position);
+        if !inside(centre) {
+            continue;
+        }
+        let colour = match shot {
+            Shot::Spear(motion) | Shot::Arrow(motion) => {
+                let spear = matches!(shot, Shot::Spear(_));
+                let colour = if spear { CHOSEN } else { 0x70eaff };
+                let length = if spear { 7 } else { 4 };
+                let (dx, dy) = (f64::from(motion.x), f64::from(motion.y));
+                let step = unit / dx.abs().max(dy.abs()).max(1.0);
+                for (radius, rgb) in [(1.5, EDGE), (0.75, colour)] {
+                    for n in 1..=length {
+                        let d = f64::from(n) * step;
+                        dot((centre.0 - d * dx, centre.1 - d * dy), radius * unit, rgb);
+                    }
+                }
+                colour
+            }
+            Shot::Stone => SKIN,
+            Shot::Shell => WARN,
+            Shot::Rope(points) => {
+                let spacing = (4.0 * unit / k).ceil() as usize;
+                for &p in points.iter().step_by(spacing) {
+                    dot(point(p), 1.5 * unit, EDGE);
+                    dot(point(p), unit, GOOD);
+                }
+                GOOD
+            }
+        };
+        dot(centre, 2.5 * unit, EDGE);
+        dot(centre, 1.5 * unit, colour);
+    }
+}
+
+/// The level: the ground, shots, every lemming, ways in and out, and the part the game shows in a white frame.
+fn draw_map(s: &mut Sheet, v: &LevelView, at: &Layout, themed: bool) {
     let (map, k, word) = (at.map, at.scale, at.word);
     let [left, top, wide, high] = map.map(f64::from);
     let [part_x, part_y, part_w, part_h] = at.part;
     let x = |x: i32| left + f64::from(x - part_x) * k;
     let y = |y: i32| top + f64::from(y - part_y) * k;
     let sign = |s: &mut Sheet, words: &str, rgb, place: &dyn Fn(f64) -> (f64, f64)| {
-        let w = f64::from(width(words, word) + 4 * word);
+        let word = if themed { s.fitting(words, map[2] - 4 * word, word) } else { word };
+        let w = f64::from(s.width(words, word) + 4 * word);
         let h = f64::from((SMALL_HIGH + 4) * word);
         let to = place(h);
         let within = |n: f64, size: f64, from: f64, room: f64| n.min(from + room - size).max(from).round() as i32;
@@ -147,6 +203,7 @@ fn draw_map(s: &mut Sheet, v: &LevelView, at: &Layout) {
         s.fill([sx, sy, w as i32, h as i32], rgb);
         s.text(words, sx + 2 * word, sy + 2 * word, word, 0);
     };
+    draw_shots(s, &v.shots, at);
     // Above the doors, or beside one at the level's top: under them is where the lemmings are. Gone once the last is out.
     for &p in v.ins.iter().filter(|_| v.to_come != 0) {
         sign(s, "In", CHOSEN, &|h| {
@@ -178,41 +235,83 @@ fn draw_map(s: &mut Sheet, v: &LevelView, at: &Layout) {
     s.frame(shown, ((f64::from(word) / 2.0).round() as i32).max(2), TEXT);
 }
 
-fn draw_figures(s: &mut Sheet, v: &LevelView, at: &Layout) {
+fn rgb([r, g, b, _]: [u8; 4]) -> u32 {
+    u32::from_be_bytes([0, r, g, b])
+}
+
+fn draw_figures(s: &mut Sheet, v: &LevelView, at: &Layout, icons: &[Option<PictureId>; 8], look: Option<&Look>) {
     let Layout { word, name, figure, line, .. } = *at;
-    let two = |s: &mut Sheet, b: Rect, words: &str, k: i32, value: &str, word_rgb, rgb| {
-        let gap = (f64::from(word) * 1.5).round() as i32;
+    let (text, back, border) = look.map_or((TEXT, BACK, LINE), |bar| (rgb(bar.text), rgb(bar.back), rgb(bar.palette[11])));
+    let gap = (f64::from(word) * 1.5).round() as i32;
+    let label = |s: &mut Sheet, b: Rect, words: &str, k: i32, rgb| {
         let top = b[1] + ((b[3] - (k + figure) * SMALL_HIGH - gap) >> 1);
-        s.centred(words, b, top, k, word_rgb);
-        s.centred(value, b, top + k * SMALL_HIGH + gap, figure, rgb);
+        s.centred(words, b, top, k, rgb);
+        top + k * SMALL_HIGH + gap
     };
     let hurry = v.minutes == 0 && v.seconds < HURRY_SECONDS;
     let values = [
-        ("Out", v.out.to_string(), TEXT),
-        ("Coming", v.to_come.to_string(), TEXT),
-        ("Saved", v.saved.to_string(), if v.saved != 0 { GOOD } else { TEXT }),
-        ("Time", format!("{}:{:02}", v.minutes, v.seconds), if hurry { WARN } else { TEXT }),
+        ("Out", v.out.to_string(), text),
+        ("Coming", v.to_come.to_string(), text),
+        ("Saved", v.saved.to_string(), if v.saved != 0 { GOOD } else { text }),
+        ("Time", format!("{}:{:02}", v.minutes, v.seconds), if hurry { WARN } else { text }),
     ];
     for (b, (words, value, rgb)) in at.figures.into_iter().zip(values) {
-        two(s, b, words, word, &value, TEXT, rgb);
+        let y = label(s, b, words, word, text);
+        s.centred(&value, b, y, figure, rgb);
     }
     let thick = ((f64::from(word) / 2.0).round() as i32).max(2);
+    // Allow for wider letters without changing the layout used for taps.
+    let inner = |[x, y, w, h]: Rect| {
+        let edge = if look.is_some() { thick * 2 } else { 0 };
+        [x + edge, y, w - 2 * edge, h]
+    };
+    // In the game's colours the chosen button keeps the plate and stands out by its frame and words.
+    let chosen_box = if look.is_some() { BOX } else { CHOSEN_BOX };
+    let on_edge = if look.is_some() { thick * 2 } else { thick };
     let signs = [(if v.paused { "Go on" } else { "Pause" }, v.paused), ("Fast", v.fast), ("Fan", v.fan)];
     for (b, (words, on)) in at.signs.into_iter().zip(signs) {
-        s.fill(b, if on { CHOSEN_BOX } else { BOX });
-        s.frame(b, thick, if on { CHOSEN } else { LINE });
-        s.centred(words, b, b[1] + ((b[3] - SMALL_HIGH * word) >> 1), word, if on { CHOSEN } else { TEXT });
+        s.fill(b, if on { chosen_box } else { BOX });
+        s.frame(b, if on { on_edge } else { thick }, if on { CHOSEN } else { border });
+        s.centred(words, inner(b), b[1] + ((b[3] - SMALL_HIGH * word) >> 1), word, if on { CHOSEN } else { text });
     }
     let words = line_of(v);
-    let fits = fitting(words, line[2], word);
+    let fits = s.fitting(words, line[2], word);
     s.centred(words, line, line[1] + ((line[3] - SMALL_HIGH * fits) >> 1), fits, CHOSEN);
     for (i, &b) in at.skills.iter().enumerate() {
         let Some((title, _)) = v.kinds.get(i).and_then(|&kind| skill(kind)) else { continue };
         let (chosen, left) = (i as i32 == v.skill && !v.fan, v.counts[i]);
-        s.fill(b, if chosen { CHOSEN_BOX } else if left != 0 { BOX } else { BACK });
-        s.frame(b, if chosen { thick * 2 } else { thick }, if chosen { CHOSEN } else { LINE });
-        let rgb = if chosen { CHOSEN } else if left != 0 { TEXT } else { NONE };
-        two(s, b, title, name, &left.to_string(), rgb, rgb);
+        s.fill(b, if chosen { chosen_box } else if left != 0 { BOX } else { back });
+        s.frame(b, if chosen { thick * 2 } else { thick }, if chosen { CHOSEN } else { border });
+        let rgb = if chosen { CHOSEN } else if left != 0 { text } else { NONE };
+        let y = label(s, inner(b), title, name, rgb);
+        let count = left.to_string();
+        let digits = s.width(&count, figure);
+        let high = SMALL_HIGH * figure;
+        let room = b[2] - thick * 4 - digits;
+        // Keep the full-size number. Give the picture the height of that row, with
+        // a smaller "left" if needed. A narrow button can still be text only.
+        let size = (high / ICON_H).min((room - gap) / ICON_W);
+        let Some(icon) = icons[i].filter(|_| size > 0) else {
+            let mut value = count;
+            if chosen && s.width(" left", figure) + figure <= room {
+                value.push_str(" left");
+            }
+            s.centred(&value, inner(b), y, figure, rgb);
+            continue;
+        };
+        let before = ICON_W * size + gap;
+        let suffix = if chosen {
+            [figure, name].into_iter().find(|&k| gap + s.width("left", k) <= room - before)
+        } else {
+            None
+        };
+        let after = suffix.map_or(0, |k| gap + s.width("left", k));
+        let x = b[0] + (b[2] - before - digits - after) / 2;
+        s.picture(icon, [x, y + (high - ICON_H * size) / 2, ICON_W * size, ICON_H * size]);
+        s.text(&count, x + before, y, figure, rgb);
+        if let Some(k) = suffix {
+            s.text("left", x + before + digits + gap, y + (figure - k) * SMALL_HIGH / 2, k, rgb);
+        }
     }
 }
 
@@ -224,11 +323,77 @@ fn dot(block: &[u8], colours: &[u32], x: usize, y: usize) -> [u8; 4] {
     [(c >> 16) as u8, (c >> 8) as u8, c as u8, 255]
 }
 
+// Each skill is four strips of 8 by 24 pixels, before the game lays it on
+// the button and draws the digits over the top of the button.
+const ICON_W: i32 = 32;
+const ICON_H: i32 = 24;
+const STRIP: usize = ICON_H as usize * 4;
+
+struct SkillIcon {
+    name: String,
+    ink: [u8; STRIP * 4],
+    palette: [u16; 16],
+}
+
+impl SkillIcon {
+    fn pixel(&self, x: usize, y: usize) -> [u8; 4] {
+        let pair = self.ink[x / 8 * STRIP + y * 4 + (x % 8) / 2];
+        let ink = if x % 2 == 0 { pair >> 4 } else { pair & 15 };
+        if ink == 0 { [0; 4] } else { colour(self.palette[usize::from(ink)]) }
+    }
+}
+
+/// Match the skill in work RAM to the picture the game put on the bar. The
+/// window can still hold the previous level's skills during a transition.
+fn skill_icons(c: &Console, v: &LevelView) -> [Option<SkillIcon>; 8] {
+    if is_dark(c.vdp)
+        || c.vdp.reg[18] != 0x95
+        || !c.rom.get(0x1f0..0x200).is_some_and(|r| r.contains(&b'U'))
+        || c.rom.address(0xfbd6) != TABLE
+        || c.rom.address(0xfe3c) != PALETTE
+    {
+        return Default::default();
+    }
+    let palette: [u16; 16] = std::array::from_fn(|i| c.vdp.cram[32 + i]);
+    if palette.iter().enumerate().any(|(i, &p)| i32::from(p) != (c.rom.u16(PALETTE + i as i32 * 2) & 0xeee)) {
+        return Default::default();
+    }
+    let Some(table) = c.rom.get(TABLE as usize..) else { return Default::default() };
+    let Some(back) = table.get(table.u32(0x198) as usize..) else { return Default::default() };
+    let vram = &c.vdp.vram[..];
+    std::array::from_fn(|slot| {
+        let kind = *v.kinds.get(slot)?;
+        skill(kind)?;
+        let start = 0x9180 + slot * 512;
+        // First tile below the digits. The window uses palette line 2.
+        if vram.u16(0xdb80 + 8 * slot as i32) != 0xc000 + start as i32 / 32 + 1 {
+            return None;
+        }
+        let ink = table.get(table.u32((kind - 1) * 8) as usize..)?.first_chunk::<{ STRIP * 4 }>()?;
+        // The game's blitter at $FBC6 starts four lines into each tile
+        // column. A zero nibble leaves the corresponding background dot.
+        for (i, &pair) in ink.iter().enumerate() {
+            let offset = 16 + i / STRIP * 128 + i % STRIP;
+            let mask: u8 = (if pair & 0xf0 == 0 { 0xf0 } else { 0 }) | (if pair & 15 == 0 { 15 } else { 0 });
+            let expected = pair | (*back.get(offset)? & mask);
+            if vram[start + offset] != expected {
+                return None;
+            }
+        }
+        let hash = hash_bytes(ink.iter().copied().chain(palette.into_iter().flat_map(u16::to_be_bytes)));
+        Some(SkillIcon { name: format!("skill-{kind}-{hash}"), ink: *ink, palette })
+    })
+}
+
 pub struct LevelPages {
     watched: Watched<Reader>,
+    icons: [Option<SkillIcon>; 8],
+    look: Option<Look>,
     /// The size of the drawing and its layout unit, as last drawn, for the taps.
     drawn: Rc<Cell<(i32, i32, f32)>>,
     asked: Option<Wish>,
+    /// Whether the copy has the tables that shots and the rope are drawn from.
+    tables: Option<bool>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -236,7 +401,13 @@ pub struct Level;
 
 impl LevelPages {
     pub fn new() -> Self {
-        LevelPages { watched: Watched::new(Reader::default()), drawn: Rc::default(), asked: None }
+        LevelPages { watched: Watched::new(Reader::default()), icons: Default::default(), look: None, drawn: Rc::default(), asked: None, tables: None }
+    }
+
+    /// Prepare the skill bar's look in time for the first message and tab.
+    pub fn with_rom(mut self, rom: &[u8]) -> Self {
+        self.look = look::from_rom(rom);
+        self
     }
 
     fn level(&self) -> Option<(&LevelView, &Ground)> {
@@ -273,8 +444,22 @@ impl Game for LevelPages {
 
     const STYLE: Style = Style { sheets: &[STYLE], letters: [5.2, 6.0], look: &[] };
 
+    fn look(&self) -> Option<&Look> {
+        self.look.as_ref()
+    }
+
     fn after_frame(&mut self, c: &Console, _kept: &mut Kept) {
-        self.watched.after_frame(c);
+        self.tables.get_or_insert_with(|| shot_tables(c.rom) && rope_tables(c.rom));
+        if self.watched.after_frame(c) {
+            self.icons = self.level().map(|(v, _)| skill_icons(c, v)).unwrap_or_default();
+        }
+    }
+
+    fn added_now(&self, key: &str) -> Now {
+        match key {
+            "shots" if self.tables != Some(true) => Now::Absent,
+            _ => Now::Unknown,
+        }
     }
 
     fn entries(&self) -> Vec<Entry> {
@@ -283,6 +468,9 @@ impl Game for LevelPages {
 
     fn pictures(&self, shelf: &mut Shelf<Level>) {
         let Some((_, g)) = self.level() else { return };
+        for icon in self.icons.iter().flatten() {
+            shelf.add(&icon.name, ICON_W as usize, ICON_H as usize, |x, y| icon.pixel(x, y));
+        }
         for (name, block) in g.names.iter().zip(g.pictures.chunks_exact(BLOCK_BYTES)) {
             shelf.add(name, BLOCK_W as usize, BLOCK_H as usize, |x, y| dot(block, &g.colours, x, y));
         }
@@ -290,16 +478,17 @@ impl Game for LevelPages {
 
     fn page<'a>(&'a self, _id: &str, room: Room<'a>, p: &mut Page<'a, Act<Level>>) {
         let Some((level, g)) = self.level() else {
-            p.say("div", &["note"], "The level shows here while you play one.");
+            p.say("div", &["note"], "Start a level.");
             return;
         };
+        let icons = self.icons.each_ref().map(|icon| icon.as_ref().and_then(|i| room.picture(&i.name)));
         let pictures: Vec<Option<PictureId>> = g.names.iter().map(|name| room.picture(name)).collect();
         let (drawn, unit) = (self.drawn.clone(), room.unit);
         p.grip(&["level"], Act::Do(Level), move |pen| {
             let (w, h) = (pen.width as i32, pen.height as i32);
             drawn.set((w, h, unit));
             let at = layout(w, h, unit, part_of(g), places_of(level));
-            draw_figures(&mut Sheet::new(pen, BACK), level, &at);
+            draw_figures(&mut Sheet::inked(pen, [BACK, BOX, LINE, TEXT], &[CHOSEN, NONE, GOOD, WARN], room.look), level, &at, &icons, room.look);
             let [left, top, ..] = at.map.map(f64::from);
             let edge = |from: f64, level: i32| (from + f64::from(level) * at.scale).round() as f32;
             for (n, &block) in g.blocks.iter().enumerate() {
@@ -309,7 +498,7 @@ impl Game for LevelPages {
                     pen.picture(*picture, x, y, edge(left, (column + 1) * BLOCK_W) - x, edge(top, (row + 1) * BLOCK_H) - y);
                 }
             }
-            draw_map(&mut Sheet::over(pen), level, &at);
+            draw_map(&mut Sheet::dressed_over(pen, room.look), level, &at, room.look.is_some());
         });
     }
 

@@ -95,7 +95,7 @@ pub struct ChoiceReader {
     /// By return address.
     lists: Vec<(i32, List)>,
     /// The lists were found where they should be.
-    known: bool,
+    pub(crate) known: bool,
     had: Had,
     last: Option<Choice>,
     seen: Option<PortNow>,

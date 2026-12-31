@@ -15,9 +15,11 @@
 //! keep the menu's.
 
 use crate::status::in_play;
-use mdpages::gamestyle::{StyleFacts, StyleWatch};
-use mdpages::ui::Look;
+use mdpages::gamestyle::{read_from, Source, StyleFacts, StyleWatch};
+use mdpages::ui::{contrast, Look};
 use mdpages::Console;
+use shared::Bytes;
+use std::ops::Range;
 
 fn letter(code: usize) -> Option<char> {
     let c = match code {
@@ -57,6 +59,71 @@ fn is_strip(look: &Look) -> bool {
     b > r && b > g && (0x44..=0xaa).contains(&b)
 }
 
+/// The game's type 7 transfers (US $1046). Each block starts with the packed length in bytes.
+/// A run can copy earlier output one byte at a time, including bytes just copied.
+fn unpack(rom: &[u8], entry: i32, vram: &mut [u8], dest: Range<usize>) -> Option<()> {
+    if rom.u16(entry) != 7 || rom.u16(entry + 6) as usize != dest.start {
+        return None;
+    }
+    let source = (rom.u32(entry + 2) & 0xffffff) as i32;
+    let data = rom.get(source as usize + 2..)?.get(..rom.u16(source) as usize)?;
+    let mut input = data.iter().copied();
+    let out = vram.get_mut(dest)?;
+    let mut at = 0usize;
+    while let Some(code) = input.next() {
+        let code = usize::from(code);
+        let count = (code & 31) + 2;
+        match code >> 5 {
+            0 => {
+                for byte in out.get_mut(at..at + count - 1)? {
+                    *byte = input.next()?;
+                }
+                at += count - 1;
+            }
+            1 => {
+                out.get_mut(at..at + count)?.fill(input.next()?);
+                at += count;
+            }
+            2 | 3 => {
+                // Repeat a word, or just its high byte with a fresh low byte each time.
+                let high = input.next()?;
+                let low = if code >> 5 == 2 { Some(input.next()?) } else { None };
+                for pair in out.get_mut(at..at + count * 2)?.chunks_exact_mut(2) {
+                    pair[0] = high;
+                    pair[1] = low.or_else(|| input.next())?;
+                }
+                at += count * 2;
+            }
+            _ => {
+                let distance = ((code & 3) << 8) + usize::from(input.next()?) + 1;
+                let length = ((code >> 2) & 31) + 2;
+                for _ in 0..length {
+                    let byte = out[at.checked_sub(distance)?];
+                    *out.get_mut(at)? = byte;
+                    at += 1;
+                }
+            }
+        }
+    }
+    (at == out.len()).then_some(())
+}
+
+/// All four releases load the menu alphabet, then replace the colon at $7FD.
+/// The alphabet block has one spare tile beyond $7FF. Only the strip's own
+/// palette entries are needed before the first room supplies its colours.
+fn opening(rom: &[u8]) -> Option<Look> {
+    let mut vram = vec![0; 0x10020];
+    unpack(rom, 0x90210, &mut vram, 0xfa80..0x10020)?;
+    unpack(rom, 0x90218, &mut vram, 0xffa0..0xffc0)?;
+    unpack(rom, 0x90232, &mut vram, 0xd800..0xde40)?;
+    let mut cram = [0; 64];
+    for (colour, bytes) in cram[..16].iter_mut().zip(rom.get(0x4383c..0x4385c)?.chunks_exact(2)) {
+        *colour = u16::from_be_bytes([bytes[0], bytes[1]]);
+    }
+    let look = read_from(&STRIP, &Source { vram: &vram[..0x10000], cram: &cram, reg: &[0; 24] })?;
+    (is_strip(&look) && contrast(look.text, look.back) >= 4.5).then_some(look)
+}
+
 #[derive(Default)]
 pub struct Watch {
     strip: StyleWatch,
@@ -64,6 +131,12 @@ pub struct Watch {
 }
 
 impl Watch {
+    pub(crate) fn start(&mut self, rom: &[u8]) {
+        if let Some(look) = opening(rom) {
+            self.strip.start_with(look);
+        }
+    }
+
     /// Only in play: a screen before it has other tiles in these places.
     pub fn after_frame(&mut self, c: &Console) {
         if in_play(c.ram) {

@@ -4,7 +4,7 @@
 
 use crate::ground::{CHAPTER, TOWN_WIDTH};
 use crate::tables::ITEM_COUNT;
-use crate::units::{Member, FORCE, RECORD};
+use crate::units::{Member, FORCE, MEMBERS, RECORD};
 use shared::Bytes;
 
 /// The records a new game starts from, 40 bytes a member; the four curves of growth; how much each member grows.
@@ -29,6 +29,11 @@ const LIST: i32 = 0xa8c0;
 const LIST_LENGTH: i32 = 0xa93e;
 const LIST_PAGE: i32 = 0xa940;
 const LIST_PLACE: i32 = 0xa942;
+/// The list of members a shop offers a purchase to: who is on it (bit 6 marks who can use the thing), how many, and the
+/// place the hand is on. SF1DISASM names them; ROM $EE9A reads the buyer so.
+const MEMBER_LIST: i32 = 0xcb84;
+const MEMBER_LENGTH: i32 = 0xcb82;
+const MEMBER_PLACE: i32 = 0xc1c4;
 
 const TOWN_CHESTS: i32 = 0x139c6;
 const FIELD_CHESTS: i32 = 0x1d68e;
@@ -113,8 +118,10 @@ pub fn promotions(rom: &[u8], ram: &[u8], members: &[Member]) -> Vec<Promotion> 
 pub struct Shop {
     pub stock: Vec<i32>,
     pub marked: Option<i32>,
+    /// The member the hand is on while the game asks who gets a purchase.
+    pub buyer: Option<i32>,
 }
-say::fields!(Shop { stock, marked });
+say::fields!(Shop { stock, marked, buyer });
 
 /// `listed`: the game's own list is on screen.
 pub fn shop(rom: &[u8], ram: &[u8], listed: bool) -> Shop {
@@ -122,7 +129,8 @@ pub fn shop(rom: &[u8], ram: &[u8], listed: bool) -> Shop {
     if listed {
         let length = ram.u16(LIST_LENGTH).min(62);
         let marked = ram.u16(LIST + (ram.u16(LIST_PAGE) * 6 + ram.u16(LIST_PLACE)) * 2);
-        return Shop { stock: (0..length).map(|i| ram.u16(LIST + i * 2)).filter(known).collect(), marked: Some(marked).filter(known) };
+        let stock = (0..length).map(|i| ram.u16(LIST + i * 2)).filter(known).collect();
+        return Shop { stock, marked: Some(marked).filter(known), buyer: None };
     }
     let mut stock = Vec::new();
     let shop = ram.u8(SHOP);
@@ -134,7 +142,16 @@ pub fn shop(rom: &[u8], ram: &[u8], listed: bool) -> Shop {
             }
         }
     }
-    Shop { stock, marked: None }
+    Shop { stock, marked: None, buyer: None }
+}
+
+/// The game asks who gets a purchase: whom the hand is on, and the thing its closed list still marks. The list's memory
+/// serves other screens too, so a mark this shop does not sell is left out.
+pub fn buying(ram: &[u8], shop: &mut Shop) {
+    let marked = ram.u16(LIST + (ram.u16(LIST_PAGE) * 6 + ram.u16(LIST_PLACE)) * 2);
+    shop.marked = Some(marked).filter(|item| shop.stock.contains(item));
+    let place = ram.u16(MEMBER_PLACE);
+    shop.buyer = (place < ram.u16(MEMBER_LENGTH).min(MEMBERS)).then(|| ram.u8(MEMBER_LIST + place) & 0x3f);
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -199,4 +216,27 @@ pub fn ways_out(rom: &[u8], ram: &[u8]) -> Vec<(i32, i32)> {
     let list = rom.address(rom.address(EXITS) + (ram.u8(CHAPTER) - 1) * 4);
     let all = (0..100).map(|i| list + i * 4).take_while(|&at| rom.u8(at) < 0x80);
     all.filter(|&at| rom.u8(at) == ram.u8(CHAPTER + 1)).map(|at| (rom.u8(at + 1), rom.u8(at + 2))).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_hand_tells_the_buyer() {
+        let mut ram = vec![0; 0x10000];
+        let word = |ram: &mut [u8], at: i32, v: u16| ram[at as usize..][..2].copy_from_slice(&v.to_be_bytes());
+        word(&mut ram, MEMBER_LENGTH, 3);
+        word(&mut ram, MEMBER_PLACE, 1);
+        ram[MEMBER_LIST as usize + 1] = 0x40 | 8;
+        word(&mut ram, LIST + 2, 30);
+        word(&mut ram, LIST_PLACE, 1);
+        let mut shop = Shop { stock: vec![30], marked: None, buyer: None };
+        buying(&ram, &mut shop);
+        assert_eq!((shop.buyer, shop.marked), (Some(8), Some(30)));
+        word(&mut ram, MEMBER_PLACE, 3);
+        word(&mut ram, LIST + 2, 45);
+        buying(&ram, &mut shop);
+        assert_eq!((shop.buyer, shop.marked), (None, None));
+    }
 }

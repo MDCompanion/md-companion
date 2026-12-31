@@ -10,12 +10,17 @@
 //! Camera: the high words of the 16.16 longs at $FFA900 (plane A x) and $FFA904 (plane A y).
 //! In the opening stage every tile the blocks name stays in video memory while the stage runs. Plane B is a fixed
 //! 512 x 256 picture that only scrolls: it is repeated sideways, never wrapped up or down.
-//! The top panel is the window plane (lines 0-23): its halves go to the top corners.
+//! The top panel is the window plane (lines 0-23): its halves go to the top corners. The half of a player who is not
+//! there is one plain blue with nothing but the words that ask for that player, 32 frames on and 32 off: only the words
+//! are kept, and the stage shows around them.
 //! Above and below: above the stage lies the backdrop's colour where it is a sky, and otherwise the picture's top mirrored.
-//! Below the picture, each column's lowest cell that draws something is repeated down (the floor), and so is the far
-//! plane's lowest row on it.
+//! Below the picture the stage goes on as its tables have it, with the rows of the far plane's page that the picture does
+//! not reach. From the first row in which the stage draws nothing, all is black: no cell is drawn twice to fill it.
+//! What stands in front at the bottom of the fortress and the road (gold rails, signs) is on the far plane.
 
+use crate::map::part_of;
 use crate::waiting::Waiting;
+use core::ops::Range;
 use mdengine::game::Watches;
 use mdengine::genesis::{Board, Mem};
 use mdengine::m68k::M68k;
@@ -23,7 +28,8 @@ use mdengine::state::Stream;
 use mdengine::vdp::Vdp;
 use shared::Bytes;
 use widescreen::{
-    before, h_scroll, is_dark, nearest, plane_cell, plane_row, v_scroll, Corners, Grow, Layer, Machine, Margins, Panel, Place, Round, Scene, Sprite, To,
+    before, h_scroll, is_dark, nearest, plane_cell, plane_row, v_scroll, Corners, Ends, Grow, Layer, Machine, Margins, Panel, Place, Round, Scene, Sprite, To,
+    BLACK,
 };
 
 pub const SCREEN_WIDTH: i32 = 320;
@@ -69,6 +75,9 @@ pub const WALL_END: i32 = 160;
 pub const WALL_ROWS: i32 = 20;
 /// The routine that builds the sprite list starts a fresh one here, even if the previous one lasted several frames.
 const FRESH_LIST: u32 = 0x1e6e;
+/// The sprites the game sets up for the top panel ($A7D0), by number: Y, size and X as the chip has them.
+const PANEL_SPRITES: [(usize, (i32, i32, i32)); 5] =
+    [(0, (136, 5, 240)), (1, (136, 5, 256)), (2, (136, 5, 400)), (3, (136, 5, 416)), (5, (128, 6, 0))];
 /// Where the builders clear a clipped piece's Y, and the data register that still holds its X: single pieces use D5, composed
 /// frames finish each piece with it in D0. A3 is 6 past the start of its entry.
 const CLIPS: [(u32, usize); 4] = [(0x1f3c, 5), (0x1ff8, 0), (0x20be, 0), (0x2184, 0)];
@@ -90,17 +99,34 @@ fn blank(vram: &[u8], entry: i32) -> bool {
     vram[(entry as usize & 0x7ff) << 5..][..32].iter().all(|&b| b == 0)
 }
 
-/// The lowest row of column `x` of the stage that draws something, or -1 when none does.
-/// Entry 0 is not the test: under stage 1's floor some columns hold entries whose tiles are empty.
-pub fn floor_row(ram: &[u8], vram: &[u8], x: i32) -> i32 {
-    let chunks = (0..32).rev().filter(|chunk| ram.u8(LAYOUT + chunk * 32 + (x >> 5)) != 0);
-    let mut rows = chunks.flat_map(|chunk| (chunk * 32..chunk * 32 + 32).rev());
-    rows.find(|&y| {
-        let mut cell = [0];
-        stage_row(ram, x, y, &mut cell);
-        !blank(vram, cell[0])
-    })
-    .unwrap_or(-1)
+/// Whether the stage draws something in these columns of row `y`. Entry 0 is not the test: under stage 1's floor some
+/// columns hold entries whose tiles are empty.
+fn draws(ram: &[u8], vram: &[u8], columns: Range<i32>, y: i32) -> bool {
+    let mut cells = vec![0; columns.len()];
+    stage_row(ram, columns.start, y, &mut cells);
+    cells.iter().any(|&cell| !blank(vram, cell))
+}
+
+/// The first of `rows` that is empty, or the one after them.
+fn first_empty(rows: Range<i32>, draws: impl Fn(i32) -> bool) -> i32 {
+    rows.clone().find(|&y| !draws(y)).unwrap_or(rows.end.max(rows.start))
+}
+
+/// The first and the last row of the far plane, by the pixel row at the picture's top. Its page has 32 rows: below the
+/// picture come those left of them, but not the ones that stand at the top already.
+fn far_rows(top: i32) -> (i32, i32) {
+    let first = top >> 3;
+    (first, ((top + SCREEN_HEIGHT - 1) >> 3).max(31 + first.min(0)))
+}
+
+/// How many of `spare` rows go under the console's picture: half, or the fewest the stage has had left there, so that
+/// its ground stands on the picture's lower edge. `low`: that number and its stage. `now`: the same for this frame,
+/// where it is known. It never grows within a stage, so that neither a shake nor a climb moves the picture back.
+fn rows_below(spare: i32, low: &mut Option<(i32, i32)>, stage: i32, now: Option<i32>) -> i32 {
+    let before = low.filter(|(of, _)| *of == stage).map(|(_, rows)| rows);
+    let least = before.into_iter().chain(now.map(|rows| rows.max(0))).min();
+    *low = least.map(|rows| (stage, rows));
+    least.unwrap_or(spare).min(spare - (spare >> 1))
 }
 
 /// True in the dice maze, which keeps the console's size: nothing lies beside its rooms.
@@ -121,6 +147,16 @@ pub fn at_title(ram: &[u8]) -> Option<bool> {
 pub fn playing(ram: &[u8]) -> bool {
     let plays = |bit: i32, y: i32| ram.u8(ACTIVE) & bit != 0 && ram.u16(y) != 0;
     ram.u16(SCENE) == STAGE_PLAY && (plays(1, 0xa414) || plays(2, 0xa614))
+}
+
+/// The top panel's halves, by who plays. It goes by the players and not by the pixels, which hold no word half the time.
+fn halves(ram: &[u8]) -> Corners {
+    let ends = match ram.u8(ACTIVE) & 3 {
+        1 => Ends::Clear { right: true },
+        2 => Ends::Clear { right: false },
+        _ => Ends::None,
+    };
+    Corners { split: 160, ends, ..Corners::default() }
 }
 
 /// The player is in a stage and the tables read as one: a layout this view can extend.
@@ -267,16 +303,18 @@ pub struct Stage {
     ends: (i32, i32),
     /// At the fortress: the upper picture slides by itself, and nothing lies beside it.
     wall: bool,
-    /// Per column of the stage, for this frame: its floor row, -1 for none. None: not yet looked for.
-    floor: Vec<Option<i32>>,
-    /// The lowest row of cells of the stage wholly on the console's picture.
-    bottom: i32,
-    /// The far plane's rows on the picture.
+    /// The first row under the stage: black from there on.
+    end: i32,
+    /// A row past the stage's end that a shake brings onto the console's last lines: the one above it is shown.
+    shaken: Option<i32>,
+    /// The far plane's first and last row (`far_rows`).
     far: (i32, i32),
     /// For how many frames the plane has not shown the stage.
     odd: i32,
-    /// The left margin of the last picture, while there is one.
-    left: Option<i32>,
+    /// The left and the top margin of the last picture, while there is one.
+    last: Option<(i32, i32)>,
+    /// `rows_below`.
+    low: Option<(i32, i32)>,
     pieces: Vec<Piece>,
     waiting: Waiting,
 }
@@ -309,43 +347,60 @@ impl Stage {
             let (first, end) = self.ends;
             margins.left = before(SCREEN_WIDTH, spare, end - first, x - first);
         }
-        if let Some(left) = self.left {
+        // Over the parts that have a map lies open sky. Elsewhere the rows above are the picture's own once more, and
+        // the picture stays in the middle.
+        let rows = margins.top + margins.bottom;
+        let known = self.low.is_some();
+        // On a dark screen the tiles may not be there yet, and without them every row is empty.
+        let looks = self.odd == 0 && !is_dark(m.vdp) && part_of(m.ram).is_some();
+        let Layer { x, y, .. } = round.layers[0];
+        let under = y + SCREEN_HEIGHT;
+        let room = looks.then(|| self.find_end(m, round, (x, y), margins.bottom, (under + 7) >> 3) * 8 - under);
+        margins.top = rows - rows_below(rows, &mut self.low, m.ram.u16(STAGE), room);
+        if let Some((left, top)) = self.last {
             margins.left = margins.left.clamp(left - PAN, left + PAN).clamp(0, spare);
+            // The first time the rows are counted, as the screen lights up, the picture goes to its place at once.
+            let pan = if known { PAN } else { rows };
+            margins.top = margins.top.clamp(top - pan, top + pan).clamp(0, rows);
         }
         margins.right = spare - margins.left;
+        margins.bottom = rows - margins.top;
         margins
     }
 
-    /// The stage, its floor repeated below the picture.
-    fn ground_row(&mut self, m: &Machine, x: i32, y: i32, row: &mut [i32]) {
-        if y <= self.bottom {
-            return stage_row(m.ram, x, y, row);
+    /// Where the stage ends below the picture, whose top left pixel is `x`, `y`: `from` or a later row, up to those that
+    /// `below` pixels under it reach. Looked for again in each picture, as tiles may still be arriving, and wider than
+    /// the view, so that it seldom moves.
+    fn find_end(&self, m: &Machine, round: &Round, (x, y): (i32, i32), below: i32, from: i32) -> i32 {
+        let vram = &m.vdp.vram[..];
+        let seen = ((y + SCREEN_HEIGHT + below) >> 3) + 1;
+        if self.repeats || self.shaft {
+            // The plane itself is shown: its page has 32 rows, and on the track those that loop are the track's.
+            return first_empty(from..seen.min((y >> 3) + 32), |row| {
+                let mut cells = [0; 64];
+                plane_row(m.vdp, 0, 0, row, &mut cells);
+                self.shaft || cells[..32] == cells[32..] && cells.iter().any(|&cell| !blank(vram, cell))
+            });
         }
-        for (x, cell) in (x..CELLS).zip(row).filter(|(x, _)| *x >= 0) {
-            let floor = *self.floor[x as usize].get_or_insert_with(|| floor_row(m.ram, &m.vdp.vram[..], x));
-            // Hollows under the floor are not meant to be seen.
-            for y in (self.bottom..=if floor >= 0 { y.min(floor) } else { y }).rev() {
-                stage_row(m.ram, x, y, core::slice::from_mut(cell));
-                if !blank(&m.vdp.vram[..], *cell) {
-                    break;
-                }
-            }
+        let columns = ((x >> 3) - 100).max(self.ends.0 >> 3)..((x >> 3) + 140).min(self.ends.1 >> 3);
+        if !draws(m.ram, vram, columns.clone(), ((y + SCREEN_HEIGHT) >> 3) - 1) {
+            // No ground at all, as in space: the far plane alone.
+            return (((self.far.1 + 1) * 8 - round.layers[1].y + y) >> 3).max(from);
         }
+        // Another place may lie below on the same layout.
+        let last = part_of(m.ram).map_or(CELLS, |(parts, n)| parts[n].bottom * 32);
+        first_empty(from..seen.min(last), |row| draws(m.ram, vram, columns.clone(), row))
     }
 
     /// Where each layer's world sits at the picture's top-left, with the scroll the chip has now.
     fn place(&mut self, m: &Machine, round: &mut Round) {
-        // Looked for again each frame: tiles may still be arriving when the view grows.
-        self.floor.clear();
-        self.floor.resize(CELLS as usize, None);
         let (h, v) = (h_scroll(m.vdp, 0, STAGE_LINE), v_scroll(m.vdp, 0));
         let (x, y) = (nearest(m.ram.u16(CAMERA_X), -h, 512), nearest(m.ram.u16(CAMERA_Y), v, 256));
-        self.bottom = ((y + SCREEN_HEIGHT) >> 3) - 1;
         let (far_h, far_v) = (h_scroll(m.vdp, 1, STAGE_LINE), v_scroll(m.vdp, 1));
         round.lines = FIRST_LINE..i32::MAX;
         // Rows from the bottom of the page can stand at the top.
         let top = if far_v & 255 >= 256 - 32 { (far_v & 255) - 256 } else { far_v & 255 };
-        self.far = (top >> 3, ((top + SCREEN_HEIGHT - 1) >> 3).min(31));
+        self.far = far_rows(top);
         round.layers =
             [Layer { x, y, scroll_x: h, scroll_y: v }, Layer { x: -far_h & 511, y: top, scroll_x: far_h, scroll_y: far_v }];
     }
@@ -374,7 +429,10 @@ impl Scene for Stage {
             shown || self.held()
         };
         let margins = self.grow.step(good, is_dark(m.vdp), || true).then(|| self.margins(m, round));
-        self.left = margins.map(|m| m.left);
+        self.last = margins.map(|m| (m.left, m.top));
+        if margins.is_none() {
+            self.low = None;
+        }
         margins
     }
 
@@ -383,30 +441,38 @@ impl Scene for Stage {
             return false;
         }
         round.sprites.fill(Place::Game);
+        // A piece out of the picture has Y zero.
+        round.parked = Some(0);
         self.restore_pieces(m.vdp, round);
         round.panel = None;
         if round.asked.displays_at_edges && m.vdp.reg[17] == 0 && m.vdp.reg[18] == 3 {
-            round.panel = Some(Panel { lines: 24, bottom: false, to: To::Corners(Corners { split: 160, ..Corners::default() }) });
+            round.panel = Some(Panel { lines: 24, bottom: false, to: To::Corners(halves(m.ram)) });
             // The first four sprites are the panel's icons and go with its lines. In the map drawn there they are not wanted.
+            // The sixth, at X zero, hides all that flies behind the panel's lines ($A7D0): not in the map either.
             let table = (m.vdp.reg[5] as i32 & 126) << 9;
             let vram = &m.vdp.vram[..];
-            for (n, x) in [240, 256, 400, 416].into_iter().enumerate() {
+            for (n, own) in PANEL_SPRITES {
                 let at = table + n as i32 * 8;
-                if (vram.u16(at), vram.u8(at + 2), vram.u16(at + 6)) == (136, 5, x) {
+                if (vram.u16(at), vram.u8(at + 2), vram.u16(at + 6)) == own {
                     round.sprites[n] = Place::Round(Sprite { y: -1024, ..Sprite::default() });
                 }
             }
         }
         // The row of cells that a shake uncovers below the picture is not always the stage's.
         let (x, y) = (round.at[0].x, round.at[0].y);
-        self.bottom = ((y + SCREEN_HEIGHT) >> 3) - 1;
-        let (row, mut cells, mut plane) = (self.bottom + 1, [0; 40], [0; 40]);
-        self.ground_row(m, x >> 3, row, &mut cells);
+        let (row, mut cells, mut plane) = ((y + SCREEN_HEIGHT) >> 3, [0; 40], [0; 40]);
+        stage_row(m.ram, x >> 3, row, &mut cells);
         plane_row(m.vdp, 0, x >> 3, row, &mut plane);
-        round.lines.end = if self.repeats || cells == plane { i32::MAX } else { row * 8 - y };
+        let own = self.repeats || cells == plane;
+        round.lines.end = if own { i32::MAX } else { row * 8 - y };
         round.extras.clear();
         self.waiting.add(m.rom, m.ram, (x, y), SCREEN_WIDTH + round.margins.right, self.ends.1, &mut round.extras);
-        self.shown(m, y) || self.held()
+        let shown = self.shown(m, y) || self.held();
+        let from = if own { (y + SCREEN_HEIGHT + 7) >> 3 } else { row };
+        self.end = self.find_end(m, round, (x, y), round.margins.bottom, from);
+        self.shaken = (!own && self.end == row && y & 7 != 0).then_some(row);
+        self.end += self.shaken.is_some() as i32;
+        shown
     }
 
     fn cells(&mut self, m: &Machine, round: &Round, layer: usize, x: i32, y: i32, row: &mut [i32]) {
@@ -418,14 +484,17 @@ impl Scene for Stage {
             return row.iter_mut().filter(|cell| **cell != 0).for_each(|cell| *cell ^= 0x1000);
         }
         if layer == 1 {
-            // Repeated sideways, with the backdrop above and its lowest row below.
+            // Repeated sideways, with the backdrop above and below.
+            if y > self.far.1 {
+                return;
+            }
             if y >= self.far.0 {
-                plane_row(m.vdp, 1, x, y.min(self.far.1), row);
+                plane_row(m.vdp, 1, x, y.min(31), row);
             }
             // The floor and the ceiling around the core end on the plane: mirrored there.
             if m.ram.u16(STAGE) == 20 && m.ram.u16(CAMERA_X) >= CORE {
                 let mut plane = [0; 64];
-                plane_row(m.vdp, 1, 0, y.clamp(self.far.0, self.far.1), &mut plane);
+                plane_row(m.vdp, 1, 0, y.clamp(self.far.0, 31), &mut plane);
                 let end = plane.iter().rposition(|&cell| !blank(&m.vdp.vram[..], cell)).map_or(0, |n| n + 1);
                 for (x, cell) in (x..).zip(row.iter_mut()).filter(|(x, _)| (32..64).contains(&end) && x & 63 >= end as i32) {
                     *cell = plane[(2 * end - 1).saturating_sub((x & 63) as usize)] ^ 0x800;
@@ -445,7 +514,7 @@ impl Scene for Stage {
                 *cell = 0;
             }
         } else if self.repeats {
-            plane_row(m.vdp, 0, x, y.clamp(round.layers[0].y >> 3, self.bottom), row);
+            plane_row(m.vdp, 0, x, y.max(round.layers[0].y >> 3), row);
         } else if self.shaft {
             let first = round.layers[0].x >> 3;
             for (x, cell) in (x - first..).zip(row) {
@@ -453,11 +522,17 @@ impl Scene for Stage {
                 *cell = plane_cell(m.vdp, 0, first + at, y);
             }
         } else {
-            self.ground_row(m, x, y, row);
+            stage_row(m.ram, x, if self.shaken == Some(y) { y - 1 } else { y }, row);
             let (first, end) = (self.ends.0 >> 3, self.ends.1 >> 3);
             for (_, cell) in (x..).zip(row).filter(|(x, _)| !(first..end).contains(x)) {
                 *cell = 0;
             }
+        }
+    }
+
+    fn cover(&mut self, _m: &Machine, _round: &Round, _x: i32, y: i32, row: &mut [u8]) {
+        if y >= self.end {
+            row.fill(BLACK);
         }
     }
 
@@ -494,5 +569,65 @@ impl Scene for Stage {
             self.pieces.clear();
             self.waiting.forget();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_half_of_an_absent_player_shows_the_stage() {
+        let mut ram = vec![0; 0x10000];
+        let mut ends = |players| {
+            ram[ACTIVE as usize] = players;
+            halves(&ram).ends
+        };
+        assert_eq!(ends(1), Ends::Clear { right: true });
+        assert_eq!(ends(2), Ends::Clear { right: false });
+        assert_eq!([ends(3), ends(0)], [Ends::None; 2]);
+    }
+
+    #[test]
+    fn the_stage_ends_at_its_first_empty_row() {
+        let (mut ram, mut vram) = (vec![0; 0x10000], vec![0; 0x10000]);
+        // Chunk 1 at the layout's top left. Block 1 fills it but for its last row of blocks, where an entry names tile 2,
+        // which has no pixel.
+        ram[LAYOUT as usize] = 1;
+        ram[CHUNKS as usize + 64..][..56].fill(1);
+        ram[CHUNKS as usize + 64 + 56..][..8].fill(2);
+        (0..16).for_each(|n| ram[BLOCKS as usize + 32 + n * 2 + 1] = 1);
+        (0..16).for_each(|n| ram[BLOCKS as usize + 64 + n * 2 + 1] = 2);
+        vram[32] = 0x10;
+        let end = |rows| first_empty(rows, |y| draws(&ram, &vram, 0..64, y));
+        assert_eq!(end(20..40), 28);
+        assert_eq!(end(28..40), 28);
+        // What the view or the place on the layout does not reach is not looked at.
+        assert_eq!([end(20..24), end(30..20)], [24, 30]);
+    }
+
+    #[test]
+    fn the_far_plane_goes_on_to_the_end_of_its_page_and_never_round_it() {
+        assert_eq!(far_rows(0), (0, 31));
+        assert_eq!(far_rows(20), (2, 31));
+        // Two rows of the page's end stand at the top.
+        assert_eq!(far_rows(-16), (-2, 29));
+        // The console's own picture goes round the page.
+        assert_eq!(far_rows(64), (8, 35));
+    }
+
+    #[test]
+    fn the_ground_stands_on_the_lower_edge_and_stays_there() {
+        let mut low = None;
+        // The wood: no row is left under the console's picture. A shake or a climb changes nothing.
+        assert_eq!([0, 3, -3, 900].map(|now| rows_below(46, &mut low, 0, Some(now))), [0; 4]);
+        assert_eq!(rows_below(46, &mut low, 0, None), 0);
+        // The fortress has 32: half of the rows, or all of those in a tall picture.
+        assert_eq!(rows_below(46, &mut low, 12, Some(32)), 23);
+        assert_eq!(rows_below(136, &mut low, 12, Some(32)), 32);
+        // Not known: the middle, the odd row below as in `Asked::centred`.
+        assert_eq!(rows_below(47, &mut low, 4, None), 24);
+        // From high up down to the ground.
+        assert_eq!([100, 10, 0].map(|now| rows_below(46, &mut low, 0, Some(now))), [23, 10, 0]);
     }
 }

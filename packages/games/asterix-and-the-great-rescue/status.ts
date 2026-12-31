@@ -31,7 +31,7 @@ export const pagePanels: PagePanels<ReturnType<typeof status>> = {
         }
         if (drewAlready(box, view, size)) return;
         if (!view) {
-          box.replaceChildren(el("div", "", "Enter a stage to see your status."));
+          box.replaceChildren(el("div", "", "Enter a stage."));
           return;
         }
         const row = (label: string, value: string) => {

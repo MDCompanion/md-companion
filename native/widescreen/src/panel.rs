@@ -136,6 +136,11 @@ pub enum Ends {
     /// The map shows instead of the padding around each part: the pixels connected to the part's edges that have the
     /// colour of its first pixel.
     Float,
+    /// In one part, the right one or else the left, the map shows instead of every pixel with the colour of the part's
+    /// first one, also inside letters: a display that holds nothing but words on a plain ground.
+    Clear {
+        right: bool,
+    },
     /// The columns just before the split are a spacer this wide. Each part ends in the panel's own first columns
     /// instead, mirrored for the left one. Without room for that the panel stays in the middle, inside what the
     /// screen shows.
@@ -290,6 +295,13 @@ impl Panels {
     /// The plane whose pixels alone are moved of line `y`.
     pub fn plane(&self, y: i32) -> Option<usize> {
         self.plan.plane.filter(|_| self.takes(y))
+    }
+
+    /// Whether moved line `y` lets the map show between its pixels, which may be others in the next picture: the row it
+    /// goes to is then drawn anew.
+    pub fn see_through(&self, y: i32) -> bool {
+        let clear = matches!(self.plan.panel, Some(Panel { to: To::Corners(Corners { ends: Ends::Clear { .. }, .. }), .. }));
+        self.takes(y) && (clear || self.plan.plane.is_some())
     }
 
     /// The same for one plane's line buffer: its pixels alone.
@@ -553,7 +565,18 @@ fn place_lines(to: &mut Target, saved: &SavedLines, plan: &Plan, panel: Panel) {
         Ends::Float => {
             for part in [0..split, split..width] {
                 let left = if part.start < split { side } else { right };
-                float(to, saved, lines, part, first, left);
+                float(to, saved, lines, part, first, left, false);
+            }
+        }
+        Ends::Clear { right: clear } => {
+            for (part, left, clear) in [(0..split, side, !clear), (split..width, right, clear)] {
+                if clear {
+                    float(to, saved, lines, part, first, left, true);
+                    continue;
+                }
+                for y in 0..lines {
+                    to.put(saved, y, part.clone(), first + y, left + part.start);
+                }
             }
         }
         Ends::Closed(ends) => {
@@ -611,15 +634,15 @@ fn most(colours: impl Iterator<Item = u32>) -> i32 {
 }
 
 /// Draws the columns `part` of the first `lines` lines without their padding (`Ends::Float`), from row `row` on.
-/// `left` is where the panel's column 0 would be.
-fn float(to: &mut Target, saved: &SavedLines, lines: i32, part: Range<i32>, row: i32, left: i32) {
+/// `left` is where the panel's column 0 would be. `enclosed`: also without what else has its colour (`Ends::Clear`).
+fn float(to: &mut Target, saved: &SavedLines, lines: i32, part: Range<i32>, row: i32, left: i32, enclosed: bool) {
     if part.is_empty() || lines <= 0 {
         return;
     }
     let (wide, high) = (part.len(), lines as usize);
     let colours: Vec<u32> =
         (0..lines).flat_map(|y| to.colours(saved, y).skip(part.start as usize).take(wide)).collect();
-    let mut padding = vec![false; wide * high];
+    let mut padding: Vec<bool> = colours.iter().map(|&colour| enclosed && colour == colours[0]).collect();
     let mut next = Vec::new();
     let seed = |padding: &mut [bool], next: &mut Vec<usize>, i: usize| {
         if !padding[i] && colours[i] == colours[0] {
@@ -692,6 +715,33 @@ mod tests {
     fn parts_keep_their_distance_in_proportion() {
         let part = |columns, right| Part { columns, right, then: None }.start(320, 480);
         assert_eq!([part([0, 48], None), part([48, 160], None), part([160, 192], Some(208)), part([280, 312], Some(312))], [0, 72, 264, 436]);
+    }
+
+    #[test]
+    fn a_part_with_words_alone_shows_the_map_around_and_inside_them() {
+        // Two parts of four columns, both on ground 1. In each a letter 7 encloses a dot of the ground.
+        let line = |word: [u8; 3]| [1, word[0], word[1], word[2], 1, word[0], word[1], word[2]];
+        let mut saved = SavedLines::new(8, 3);
+        for (y, word) in [[7, 7, 7], [7, 1, 7], [7, 7, 7]].into_iter().enumerate() {
+            saved.keep(y as i32, &line(word), 0);
+        }
+        let mut palettes: Vec<Palette> = vec![std::array::from_fn(|n| n as u32)];
+        let plan = Plan { lines: 3, size: (8, 3), whole: (10, 3), ..Plan::default() };
+        let mut drawn = |right| {
+            // The map is 9 all over.
+            let mut dots = [9; 30];
+            let mut to = Target { width: 10, dots: &mut dots, rows: &[0; 3], palettes: &mut palettes, places: Places::default() };
+            let to_corners = To::Corners(Corners { split: 4, ends: Ends::Clear { right }, ..Corners::default() });
+            place_lines(&mut to, &saved, &plan, Panel { lines: 3, bottom: false, to: to_corners });
+            dots
+        };
+        let dots = drawn(true);
+        assert_eq!(dots[..10], [1, 7, 7, 7, 9, 9, 9, 7, 7, 7]);
+        assert_eq!(dots[10..20], [1, 7, 1, 7, 9, 9, 9, 7, 9, 7]);
+        assert_eq!(dots[20..], dots[..10]);
+        let dots = drawn(false);
+        assert_eq!(dots[..10], [9, 7, 7, 7, 9, 9, 1, 7, 7, 7]);
+        assert_eq!(dots[10..20], [9, 7, 9, 7, 9, 9, 1, 7, 1, 7]);
     }
 
     #[test]

@@ -55,7 +55,7 @@ const LOOK: &str = "
 .look .rop .head { color: var(--gs-yellow); font-size: var(--gs-head); }
 .look .rop .stock, .look .rop .row, .look .rop .taught { border-bottom: 2px solid var(--gs-stone); }
 .look .rop .learn, .look .rop .stock.gauge { border-bottom: none; }
-.look .rop .meter { background: var(--gs-back); border: 2px solid var(--gs-stone); }
+.look .rop .meter { height: calc(0.28em + 4px); background: var(--gs-back); border: 2px solid var(--gs-stone); }
 .look .rop .meter .fill { background: var(--gs-red); }
 .look .rop .meter.power .fill { background: var(--gs-yellow); }
 .look .rop button { background: var(--gs-back); color: var(--gs-text); border: 2px solid var(--gs-stone); border-radius: 0; }

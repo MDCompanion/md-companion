@@ -8,5 +8,6 @@ publish = false
 [dependencies]
 mdengine = { path = "../../engine" }
 say = { path = "../../tools/say" }
+mdpages = { path = "../../pages" }
 shared = { path = "../shared" }
 widescreen = { path = "../../widescreen" }

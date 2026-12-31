@@ -53,10 +53,13 @@ pub fn levels(p: &mut P, v: &Views) {
         if !v.asked.ways {
             return;
         }
+        if ways.is_empty() {
+            return p.say("div", &["way", "head"], if v.picked == LAST { "The last level" } else { "No exits listed" });
+        }
+        p.say("p", &[], "Counts assume you can reach each flag or teleporter.");
         p.el("div", &["way", "head"], |p| {
-            let more = !ways.is_empty();
-            p.say("span", &["to"], if more { "Way on" } else { "The last level" });
-            p.say("span", &["left"], if more { "Levels left at best" } else { "" });
+            p.say("span", &["to"], "Exits");
+            p.say("span", &["left"], "Levels left at best");
         });
         let mut pads = 0;
         for way in ways {

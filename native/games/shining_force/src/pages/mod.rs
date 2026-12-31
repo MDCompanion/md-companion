@@ -8,6 +8,7 @@ mod promotion;
 mod roster;
 mod shop;
 mod style;
+mod window;
 
 use crate::reader::{Reader, Views, UNIT_DOTS};
 use crate::tables::Tables;
@@ -15,7 +16,7 @@ use mdpages::explored::Cells;
 use mdpages::gamestyle::StyleWatch;
 use mdpages::map::MapView;
 use mdpages::ui::{Gesture, Look};
-use mdpages::{Console, Entry, Game, Kept, Room, Shelf, Style, Wanted};
+use mdpages::{Console, Entry, Game, Kept, Now, Room, Shelf, Style, Wanted};
 use shared::serde_json;
 use style::P;
 
@@ -40,7 +41,7 @@ pub enum Ask {
 
 /// Name in `Kept`: what is hidden is shown.
 const SECRETS: &str = "secrets";
-const WAITING: &str = "Start or continue a game to see this.";
+const WAITING: &str = "Start or continue a game.";
 
 const PAGES: [(&str, &str); 6] =
     [("roster", "Roster"), ("shop", "Shop"), ("map", "Map"), ("battle", "Battle"), ("promotion", "Promotion"), ("goals", "Goals")];
@@ -53,8 +54,8 @@ pub struct Pages {
     view: MapView,
     secrets: bool,
     promoted: Option<i32>,
-    /// The item tapped on the open shelf, and the one the game marked then: it holds until that mark moves.
-    tapped: Option<(i32, Option<i32>)>,
+    /// The previewed item, the game's mark and the stock when tapped.
+    tapped: Option<(i32, Option<i32>, Vec<i32>)>,
     rings: bool,
     item: Option<i32>,
 }
@@ -76,6 +77,13 @@ pub fn earlier(record: &mut dyn FnMut(&str) -> Option<Vec<u8>>, kept: &mut Kept)
 }
 
 impl Pages {
+    pub(crate) fn with_rom(mut self, rom: &[u8]) -> Self {
+        if let Some(first) = window::read(rom) {
+            self.look.start_with(first);
+        }
+        self
+    }
+
     /// `ratio` is that of the screen.
     pub fn new(kept: &Kept, ratio: f32) -> Pages {
         Pages {
@@ -108,10 +116,26 @@ impl Game for Pages {
     fn after_frame(&mut self, c: &Console, _kept: &mut Kept) {
         self.look.after_frame(&style::FACTS, c);
         self.changed |= self.reader.after_frame(c);
+        if let Some((_, mark, stock)) = &self.tapped {
+            if self.shelf_state() != Some((*mark, stock.as_slice())) {
+                self.tapped = None;
+                self.changed = true;
+            }
+        }
     }
 
     fn look(&self) -> Option<&Look> {
         self.look.look()
+    }
+
+    fn added_now(&self, key: &str) -> Now {
+        match key {
+            // Without the tables of the cartridge the pages show none of this.
+            _ if self.reader.tables.is_none() => Now::Absent,
+            "hidden" => Now::Chosen(if self.secrets { "On" } else { "Off" }.into()),
+            "gear-list" => Now::Chosen(if self.rings { "Rings" } else { "Weapons" }.into()),
+            _ => Now::Unknown,
+        }
     }
 
     fn entries(&self) -> Vec<Entry> {
@@ -141,7 +165,7 @@ impl Game for Pages {
     fn page<'a>(&'a self, id: &str, room: Room<'a>, p: &mut P<'a>) {
         let (Some(v), Some(tables)) = (&self.reader.views, &self.reader.tables) else {
             let force = matches!(id, "roster" | "shop" | "map");
-            return p.el("div", &["sf1"], |p| p.say("div", &[], if force { "Start or continue a game to see the Force." } else { WAITING }));
+            return p.el("div", &["sf1"], |p| p.say("div", &[], if force { "Start or continue your campaign." } else { WAITING }));
         };
         let s = Sight { pages: self, v, tables, room };
         match id {
@@ -165,7 +189,12 @@ impl Game for Pages {
                 kept.turn(SECRETS, self.secrets);
             }
             Ask::Promote(member) => self.promoted = Some(member),
-            Ask::Shelf(item) => self.tapped = Some((item, self.marked())),
+            Ask::Shelf(item) => {
+                self.tapped = self
+                    .shelf_state()
+                    .filter(|(_, stock)| stock.contains(&item))
+                    .map(|(mark, stock)| (item, mark, stock.to_vec()));
+            }
             Ask::Rings(on) => (self.rings, self.item) = (on, None),
             Ask::Item(item) => self.item = Some(item),
             Ask::List => self.item = None,
@@ -198,6 +227,7 @@ impl Game for Pages {
     fn set_state(&mut self, state: &str, frame: u64) {
         self.reader.fog.load(Some(state).filter(|s| !s.is_empty()), frame);
         self.reader.reset();
+        self.tapped = None;
         self.changed = true;
     }
 
@@ -207,8 +237,9 @@ impl Game for Pages {
 }
 
 impl Pages {
-    /// The item the open shop's list marks.
-    fn marked(&self) -> Option<i32> {
-        self.reader.views.as_ref()?.shop.as_ref()?.marked
+    /// A closed shop differs from an open shelf with no mark.
+    fn shelf_state(&self) -> Option<(Option<i32>, &[i32])> {
+        let shop = self.reader.views.as_ref()?.shop.as_ref()?;
+        Some((shop.marked, &shop.stock))
     }
 }

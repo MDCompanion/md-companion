@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! What the games' crates share, and `Module`, the interface of each to the program.
 
+pub mod added;
 pub mod axepages;
 pub mod blind;
 pub mod blockmap;
@@ -77,6 +78,9 @@ pub trait LookOut {
     fn forget(&mut self);
 }
 
+/// Takes a look from the running console, while the console shows it.
+pub type LiveLook = fn(&mdengine::vdp::Vdp) -> Option<pages::Look>;
+
 /// Reads what the pages show from the cartridge and work RAM.
 pub trait View {
     type Seen: say::Say;
@@ -87,6 +91,16 @@ pub trait View {
     /// Called after every frame, for what only the VDP holds.
     fn after_frame(&mut self, _m: &Machine) {}
 
+    /// The look of Saves and Tweaks for a disc without pages of its own. Read once on opening.
+    fn shared_look(&self, _disc: &pages::Sectors<'_>) -> Option<pages::Look> {
+        None
+    }
+
+    /// The same where the look shows only during play: how to read it from the player's console.
+    fn live_look(&self) -> Option<LiveLook> {
+        None
+    }
+
     /// For a game that does more than show the current moment.
     fn follow(&mut self) -> Option<&mut dyn Follow> {
         None
@@ -96,6 +110,8 @@ pub trait View {
 /// Any game's `View` as one type, with what it reads written as text to compare.
 pub trait Said {
     fn lines(&mut self, rom: &[u8], ram: &[u8], frame: u64) -> String;
+    fn shared_look(&self, disc: &pages::Sectors<'_>) -> Option<pages::Look>;
+    fn live_look(&self) -> Option<LiveLook>;
     fn follow(&mut self) -> Option<&mut dyn Follow>;
     fn after_frame(&mut self, m: &Machine);
 }
@@ -107,6 +123,14 @@ impl<V: View> Said for V {
 
     fn after_frame(&mut self, m: &Machine) {
         View::after_frame(self, m);
+    }
+
+    fn shared_look(&self, disc: &pages::Sectors<'_>) -> Option<pages::Look> {
+        View::shared_look(self, disc)
+    }
+
+    fn live_look(&self) -> Option<LiveLook> {
+        View::live_look(self)
     }
 
     fn follow(&mut self) -> Option<&mut dyn Follow> {

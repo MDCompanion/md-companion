@@ -3,7 +3,8 @@
 
 use super::{picture_name, Ask, Pages, P};
 use crate::puzzles::{far, marks, At as Place, Mark, Spot};
-use crate::status::Seen;
+use crate::status::{Guide, Seen};
+use crate::wideview::{WIDTH, WINDOW};
 use mdpages::artmap::Picture;
 use mdpages::map::{At, Follow, Map, Open};
 use mdpages::ui::{when, Colour, Pen, PictureId, Tap};
@@ -14,8 +15,6 @@ const ACROSS: f32 = 1200.0;
 /// The marks' letters and how far a tap may miss, in layout units.
 const LETTER: f32 = 4.6;
 const REACH: f32 = 6.0;
-/// What of the console's picture shows the playfield: the bottom four rows are the window.
-const SCREEN: [f32; 2] = [320.0, 192.0];
 const LETTERS: [&str; 8] = ["A", "B", "C", "D", "E", "F", "G", "H"];
 
 const BLACK: Colour = [0, 0, 0, 255];
@@ -147,10 +146,6 @@ fn guide(pen: &mut Pen, at: &At, over: &Over) {
 
 fn overlay(pen: &mut Pen, at: &At, over: &Over) {
     let (seen, dot) = (over.seen, over.ratio);
-    let camera = [seen.camera_x as f32, seen.camera_y as f32];
-    let [x, y] = at.to([camera[0].max(0.0), camera[1].max(0.0)]);
-    let [right, bottom] = at.to([(camera[0] + SCREEN[0]).min(4096.0), (camera[1] + SCREEN[1]).min(1024.0)]);
-    pen.edge(x, y, right - x, bottom - y, 2.0 * dot, WHITE);
     for ladder in &seen.ladders {
         let (top, low) = (at.to([ladder.x as f32, ladder.top as f32]), at.to([ladder.x as f32, ladder.bottom as f32]));
         for side in [-3.0, 3.0] {
@@ -168,6 +163,15 @@ fn overlay(pen: &mut Pen, at: &At, over: &Over) {
     let [x, y] = place(at, seen.hero());
     pen.circle(x, y, 9.5 * dot, 0.0, BLACK);
     pen.circle(x, y, 8.0 * dot, 0.0, HERO);
+}
+
+/// The original 320 x 192 playfield above the counters when it fits the level and its key is on the page.
+fn original_view(corner: Option<[i32; 2]>, size: [usize; 2], guide: Guide) -> Option<[f32; 4]> {
+    let [x, y] = corner?;
+    let fits = !guide.puzzles && !guide.secrets && x >= 0 && y >= 0
+        && x + WIDTH <= size[0].min(i32::MAX as usize) as i32
+        && y + WINDOW <= size[1].min(i32::MAX as usize) as i32;
+    fits.then_some([x as f32, y as f32, WIDTH as f32, WINDOW as f32])
 }
 
 impl Pages {
@@ -200,20 +204,24 @@ impl Pages {
         let over = Over { seen: v, marks: shown(v), picked: self.picked, pictures: pictures.collect(), letter, ratio: room.ratio };
         let open = if self.whole { Open::Fit } else { Open::At(room.width / ACROSS) };
         let key = format!("{}-{}", made.key, self.whole);
+        let original = original_view(self.original, [made.land.width(), made.land.height()], v.guide);
         p.el("div", &["gods", "map"], |p| {
             p.grip(&["room"], Act::Do(Ask::Map), move |pen| {
                 let target = Some([v.x as f32, v.y as f32]);
                 let map = Map { follow: Follow::Walking, ..Map::new(&key, &made.land, target, open) };
                 self.view.draw(pen, room.now, &map, |pen, at| {
                     self.reach.set(REACH * over.letter / LETTER / at.scale[0]);
+                    if let Some(frame) = original {
+                        at.frame(pen, frame, 2.0 * over.ratio, WHITE);
+                    }
                     overlay(pen, at, &over);
                 });
             });
-            self.words(p, v, &all);
+            self.words(p, v, &all, original.is_some());
         });
     }
 
-    fn words<'a>(&self, p: &mut P<'a>, v: &Seen, all: &[Mark]) {
+    fn words<'a>(&self, p: &mut P<'a>, v: &Seen, all: &[Mark], original: bool) {
         let guide = v.guide;
         let asked = guide.puzzles || guide.secrets;
         p.el("div", &["pick"], |p| {
@@ -233,7 +241,9 @@ impl Pages {
                         p.say("span", &[], "Nothing left to do here");
                     } else {
                         p.say("span", &["hero"], "● Hero");
-                        p.say("span", &[], "□ View");
+                        if original {
+                            p.say("span", &["original"], "□ Original view");
+                        }
                         if !v.ladders.is_empty() {
                             p.say("span", &["rung"], "H Ladder");
                         }
@@ -261,5 +271,216 @@ impl Pages {
                 p.say("div", &["line"], "Go past the ring, that is all.");
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mdengine::vdp::Vdp;
+    use mdpages::ui::{Land, List, Screen, Ui, ROUND};
+    use mdpages::{Console, Game, Kept, Surface};
+    use shared::pages::PictureShown;
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    const SCREEN: Screen = Screen { width: 1280.0, height: 960.0, unit: 8.13, ratio: 2.23 };
+
+    fn write_u16(ram: &mut [u8], at: usize, value: u16) {
+        ram[at..at + 2].copy_from_slice(&value.to_be_bytes());
+    }
+
+    fn write_u32(ram: &mut [u8], at: usize, value: u32) {
+        ram[at..at + 4].copy_from_slice(&value.to_be_bytes());
+    }
+
+    fn level_ram(cam_x: i32, cam_y: i32) -> Vec<u8> {
+        let mut ram = vec![0u8; 0x10000];
+        write_u32(&mut ram, 0xea2c, 0x1595c);
+        write_u32(&mut ram, 0xea48, 0x1595c);
+        write_u16(&mut ram, 0xea24, 128);
+        write_u16(&mut ram, 0xea26, 64);
+        write_u16(&mut ram, 0xea40, 64);
+        write_u16(&mut ram, 0xea42, 32);
+        write_u32(&mut ram, 0xea44, 0x478d8);
+        write_u16(&mut ram, 0xea38, cam_x as u16);
+        write_u16(&mut ram, 0xea3a, cam_y as u16);
+        write_u16(&mut ram, 0xef3c, 24);
+        write_u16(&mut ram, 0xf18c, (cam_x + 120) as u16);
+        write_u16(&mut ram, 0xf18e, (cam_y + 80) as u16);
+        ram
+    }
+
+    fn level_vdp(cam_x: i32, cam_y: i32) -> Vdp {
+        let mut vdp = Vdp::new(false);
+        vdp.reg[1] = 0x40;
+        vdp.reg[2] = 0x30;
+        vdp.reg[4] = 7;
+        vdp.reg[11] = 0;
+        vdp.reg[12] = 0x81;
+        vdp.reg[13] = 0;
+        vdp.reg[16] = 1;
+        vdp.reg[18] = 0x98;
+        vdp.cram[0] = 0x0eee;
+        let scroll = (-cam_x).rem_euclid(512) as u16;
+        vdp.vram[0..2].copy_from_slice(&scroll.to_be_bytes());
+        vdp.vsram[0] = (cam_y & 0xff) as u16;
+        vdp
+    }
+
+    fn picture(width: usize, height: usize) -> Picture {
+        let land = Land::new(width / 8, vec![0; (width / 8) * (height / 8)], vec![[16, 16, 16, 255]; 64]).unwrap();
+        Picture { key: "gods-1#0".into(), land: Arc::new(land) }
+    }
+
+    fn seen(cam_x: i32, cam_y: i32, guide: Guide) -> Seen {
+        Seen {
+            art: HashMap::new(),
+            camera_x: cam_x,
+            camera_y: cam_y,
+            level: 1,
+            score: 0,
+            carried: 0,
+            gold: 0,
+            price: None,
+            energy: 24,
+            lives: 2,
+            x: cam_x + 136,
+            y: cam_y + 104,
+            ladders: Vec::new(),
+            shop: false,
+            shelf: None,
+            bag: Vec::new(),
+            compare: None,
+            wants: None,
+            guide,
+            spots: Vec::new(),
+            things: Vec::new(),
+        }
+    }
+
+    fn white_frames(list: &List) -> Vec<[f32; 4]> {
+        list.shapes
+            .iter()
+            .filter(|s| s.kind == ROUND && s.round == 0.0 && s.thick > 0.0 && s.colour == WHITE)
+            .map(|s| s.to)
+            .collect()
+    }
+
+    fn render_map(pages: &Pages, v: &Seen, made: &Picture) -> (String, Vec<[f32; 4]>) {
+        let mut ui = Ui::<Act<Ask>>::new(
+            SCREEN,
+            None,
+            Pages::STYLE.sheets,
+            (Pages::STYLE.letters[0], Pages::STYLE.letters[1], ""),
+        )
+        .unwrap();
+        let room = Room::plain(SCREEN, 1.0);
+        ui.show(|p| pages.map(p, v, Some(made), room));
+        assert!(ui.faults().is_empty(), "{:?}", ui.faults());
+        (ui.said(), white_frames(ui.list()))
+    }
+
+    #[test]
+    fn original_view_keeps_320x192_playfield_and_rejects_out_of_bounds_edges() {
+        let off = Guide::default();
+        assert_eq!(original_view(Some([640, 200]), [4096, 1024], off), Some([640.0, 200.0, 320.0, 192.0]));
+        assert_eq!(original_view(Some([0, 0]), [4096, 1024], off), Some([0.0, 0.0, 320.0, 192.0]));
+        assert_eq!(original_view(Some([4096 - 320, 1024 - 192]), [4096, 1024], off), Some([3776.0, 832.0, 320.0, 192.0]));
+        // Never shorten or widen past the level edges.
+        assert_eq!(original_view(Some([-1, 0]), [4096, 1024], off), None);
+        assert_eq!(original_view(Some([0, -1]), [4096, 1024], off), None);
+        assert_eq!(original_view(Some([4096 - 319, 0]), [4096, 1024], off), None);
+        assert_eq!(original_view(Some([0, 1024 - 191]), [4096, 1024], off), None);
+        assert_eq!(original_view(Some([640, 200]), [4096, 1024], Guide { puzzles: true, secrets: false }), None);
+        assert_eq!(original_view(Some([640, 200]), [4096, 1024], Guide { puzzles: false, secrets: true }), None);
+        assert_eq!(original_view(None, [4096, 1024], off), None);
+    }
+
+    #[test]
+    fn map_preserves_original_view_even_with_wide_or_stale_picture_shown() {
+        let mut kept = Kept::default();
+        let wide = PictureShown { left: 80, top: 46, width: 480, height: 270, aspect: 1.0 };
+        kept.set("picture", &wide.write());
+        let mut pages = Pages::new(&kept, SCREEN.ratio, 1);
+        let made = picture(4096, 1024);
+
+        let ram = level_ram(640, 200);
+        let vdp = level_vdp(640, 200);
+        let console = Console { rom: &[], ram: &ram, more: &[], vdp: &vdp, battery: &[], frame: 3 };
+        pages.after_frame(&console, &mut kept);
+        assert_eq!(pages.original, Some([640, 200]));
+
+        // Near me and Whole map keep the 320 x 192 ratio even when Kept holds wide or torn geometry.
+        let v = seen(640, 200, Guide::default());
+        let (said, near_frames) = render_map(&pages, &v, &made);
+        assert_eq!(said.matches("□ Original view").count(), 1, "{said}");
+        assert_eq!(near_frames.len(), 1);
+        assert!((near_frames[0][2] / near_frames[0][3] - 320.0 / 192.0).abs() < 0.05, "{near_frames:?}");
+
+        let stale = PictureShown { left: 80, top: 0, width: 320, height: 224, aspect: 1.0 };
+        kept.set("picture", &stale.write());
+        pages.ask(Ask::Whole, &mut kept);
+        let (_, whole_before) = render_map(&pages, &v, &made);
+        assert_eq!(whole_before.len(), 1);
+        assert!((whole_before[0][2] / whole_before[0][3] - 320.0 / 192.0).abs() < 0.05, "{whole_before:?}");
+
+        // Camera movement moves the outline across the whole map.
+        let ram_moved = level_ram(960, 200);
+        let vdp_moved = level_vdp(960, 200);
+        let moved = Console { rom: &[], ram: &ram_moved, more: &[], vdp: &vdp_moved, battery: &[], frame: 7 };
+        pages.after_frame(&moved, &mut kept);
+        assert_eq!(pages.original, Some([960, 200]));
+        let v_moved = seen(960, 200, Guide::default());
+        let (_, whole_after) = render_map(&pages, &v_moved, &made);
+        assert_eq!(whole_after.len(), 1);
+        assert!(whole_after[0][0] > whole_before[0][0]);
+    }
+
+    #[test]
+    fn guide_modes_shop_dark_and_state_reset_clear_or_hide_original_view() {
+        let mut kept = Kept::default();
+        let mut pages = Pages::new(&kept, SCREEN.ratio, 1);
+        let made = picture(4096, 1024);
+        let ram = level_ram(640, 200);
+        let vdp = level_vdp(640, 200);
+        let play = Console { rom: &[], ram: &ram, more: &[], vdp: &vdp, battery: &[], frame: 3 };
+        pages.after_frame(&play, &mut kept);
+        assert_eq!(pages.original, Some([640, 200]));
+
+        // Puzzles and Secrets replace the key and hide the outline.
+        for guide in [Guide { puzzles: true, secrets: false }, Guide { puzzles: false, secrets: true }] {
+            let v = seen(640, 200, guide);
+            let (said, frames) = render_map(&pages, &v, &made);
+            assert!(!said.contains("Original view"), "{said}");
+            assert!(frames.is_empty(), "{frames:?}");
+        }
+
+        // Entering a shop clears the sampled playfield corner.
+        let mut shop_vdp = level_vdp(640, 200);
+        shop_vdp.vram[0xdc00..0xdc02].copy_from_slice(&0xe781u16.to_be_bytes());
+        shop_vdp.vram[0xdc4e..0xdc50].copy_from_slice(&0xe78au16.to_be_bytes());
+        let in_shop = Console { rom: &[], ram: &ram, more: &[], vdp: &shop_vdp, battery: &[], frame: 4 };
+        pages.after_frame(&in_shop, &mut kept);
+        assert_eq!(pages.original, None);
+
+        // Resampling restores it; a masked/dark screen clears it again.
+        let again = Console { rom: &[], ram: &ram, more: &[], vdp: &vdp, battery: &[], frame: 7 };
+        pages.after_frame(&again, &mut kept);
+        assert_eq!(pages.original, Some([640, 200]));
+        let mut dark = level_vdp(640, 200);
+        dark.reg[1] = 0;
+        let off = Console { rom: &[], ram: &ram, more: &[], vdp: &dark, battery: &[], frame: 8 };
+        pages.after_frame(&off, &mut kept);
+        assert_eq!(pages.original, None);
+
+        // State changes clear it until the next sampled frame.
+        let resampled = Console { rom: &[], ram: &ram, more: &[], vdp: &vdp, battery: &[], frame: 11 };
+        pages.after_frame(&resampled, &mut kept);
+        assert_eq!(pages.original, Some([640, 200]));
+        pages.set_state("", 12);
+        assert_eq!(pages.original, None);
+
+        assert!(Surface::new(pages, SCREEN, kept).is_ok());
     }
 }

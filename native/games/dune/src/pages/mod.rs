@@ -8,7 +8,7 @@ mod land;
 pub mod tables;
 
 use crate::artmap::{DuneViews, Reader};
-use crate::build::{BuildMenuView, ITEM_EXIT, ITEM_FIX, ITEM_STOP};
+use crate::build::{BuildMenuView, Factory, CAMPAIGN, ITEM_EXIT, ITEM_FIX, ITEM_STOP};
 use crate::menuinput::{CHOOSE, OPEN};
 use crate::panels::SQUARE_PIXELS;
 use land::{Battlefield, PACE, SIMPLE};
@@ -17,7 +17,7 @@ use mdpages::artmap::Builder;
 use mdpages::gamestyle::{self, StyleFacts};
 use mdpages::map::MapView;
 use mdpages::ui::{Gesture, Land, Look, Page, Tap};
-use mdpages::{Act, Bytes, Console, Entry, Game, Kept, Room, Style, Wanted, Wish};
+use mdpages::{Act, Bytes, Console, Entry, Game, Kept, Now, Room, Style, Wanted, Wish};
 use shared::View;
 use std::sync::Arc;
 use widescreen::Machine;
@@ -33,8 +33,8 @@ pub enum Ask {
     Options,
     Zoom,
     Ground,
-    /// An item of the open menu, by its place and its byte there.
-    Choose { place: i32, code: i32 },
+    /// An item of the open menu, by its building, place and byte there.
+    Choose { building: i32, from: i32, place: i32, code: i32 },
     /// A building's item with its menu closed; a type below 0 only opens the menu.
     Open { building: i32, r#type: i32 },
     /// A name on the Build page: shows its details.
@@ -141,6 +141,8 @@ pub struct Pages {
     /// The item of the Build page looked at by a tap, -1 for none, and the one the game's highlight was on last.
     item: i32,
     lit: i32,
+    menu_factory: Option<Factory>,
+    menu_has_order: bool,
     enemy: bool,
     rule: &'static str,
     wish: Option<Wish>,
@@ -149,9 +151,29 @@ pub struct Pages {
     map_note: String,
     build_note: String,
     busy: bool,
+    /// The factory key of the Build page's last request, and the mission's number at the last read; -1 before either.
+    asked: i32,
+    campaign: i32,
+}
+
+/// Whether a note of the Build page says the request was carried out.
+fn went_well(note: &str) -> bool {
+    note.starts_with("Chose ") || note.ends_with("menu is open.")
 }
 
 impl Pages {
+    /// What was tapped and how it ended belong to the moment that was left.
+    fn forget(&mut self) {
+        (self.item, self.waiting, self.busy) = (-1, None, false);
+        self.map_note.clear();
+        self.build_note.clear();
+    }
+
+    /// Read once on opening, or at the first frame for callers without a cartridge at construction.
+    pub(crate) fn prepare_look(&mut self, rom: &[u8]) {
+        self.look.get_or_insert_with(|| read_look(rom));
+    }
+
     /// `ratio` is that of the screen; `run` any number, another one each time the program runs.
     pub fn new(kept: &Kept, ratio: f32, run: u32) -> Pages {
         let mut pages = Pages {
@@ -170,6 +192,8 @@ impl Pages {
             options: false,
             item: -1,
             lit: -1,
+            menu_factory: None,
+            menu_has_order: false,
             enemy: false,
             rule: "",
             wish: None,
@@ -177,6 +201,8 @@ impl Pages {
             map_note: String::new(),
             build_note: String::new(),
             busy: false,
+            asked: -1,
+            campaign: -1,
         };
         pages.settings(kept);
         pages
@@ -248,6 +274,11 @@ impl Pages {
     }
 }
 
+/// The menu bytes can survive Exit. The battlefield taking over the screen ends the offer.
+fn visible_menu(views: &DuneViews) -> Option<&BuildMenuView> {
+    (views.build.menu.open && !views.playing && views.screen.is_some()).then_some(&views.build.menu)
+}
+
 /// The type of the menu's lit item, if that is something to build.
 fn lit_item(menu: &BuildMenuView) -> Option<i32> {
     menu.items.iter().find(|i| i.place == menu.highlight && i.kind == "build").map(|i| i.r#type)
@@ -277,8 +308,11 @@ impl Game for Pages {
             // The frame number jumped: a saved state was loaded, or the game was rewound.
             self.art.reset();
         }
+        if c.frame < self.frame {
+            self.forget();
+        }
         self.frame = c.frame;
-        self.look.get_or_insert_with(|| read_look(c.rom));
+        self.prepare_look(c.rom);
         self.art.after_frame(c);
         self.reader.after_frame(&Machine { rom: c.rom, ram: c.ram, vdp: c.vdp });
         if c.frame % EVERY != EVERY - 1 {
@@ -286,11 +320,28 @@ impl Game for Pages {
         }
         self.settings(kept);
         let views = self.reader.read(c.rom, c.ram, c.frame);
-        // A name that was tapped holds until the game's highlight moves.
-        let lit = lit_item(&views.build.menu).unwrap_or(-1);
-        if lit != self.lit && lit >= 0 {
+        let menu = visible_menu(&views);
+        self.menu_factory = menu.and_then(|_| Factory::menu(c.ram));
+        self.menu_has_order = self.menu_factory.is_some_and(|f| f.pending(c.ram));
+        // A name holds until the highlight moves or the menu changes. Units and structures share type numbers.
+        let lit = menu.and_then(lit_item).unwrap_or(-1);
+        let previous = self.views.as_ref().and_then(visible_menu);
+        if previous.map(|m| m.building) != menu.map(|m| m.building) || (lit != self.lit && lit >= 0) {
             self.item = -1;
         }
+        if menu.is_none() && self.build_note.ends_with("menu is open.") {
+            self.build_note.clear();
+        }
+        // An order's line goes with its factory: another one's menu, or a success whose factory is no longer the player's.
+        let other = self.menu_factory.is_some_and(|f| f.key() != self.asked);
+        if other || (went_well(&self.build_note) && Factory::from_key(self.asked, c.ram).is_none()) {
+            self.build_note.clear();
+        }
+        let campaign = c.ram.u16(CAMPAIGN as usize);
+        if self.campaign >= 0 && campaign != self.campaign {
+            self.forget();
+        }
+        self.campaign = campaign;
         self.lit = lit;
         self.views = Some(views);
         self.lay_out();
@@ -300,19 +351,41 @@ impl Game for Pages {
         self.look.as_ref()?.as_ref()
     }
 
+    fn added_now(&self, key: &str) -> Now {
+        // The US catalogue and picture tables are checked even outside a mission.
+        if !self.views.as_ref().is_some_and(|v| v.build.known) {
+            return Now::Absent;
+        }
+        let value = match key {
+            "zoom" => if self.near { "Near the view" } else { "Whole map" },
+            "ground" => if self.all_ground { "Shown" } else { "As the game" },
+            "enemy" => if self.enemy { "On" } else { "Off" },
+            "rule" => {
+                let Some(rule) = tables::RULES.iter().find(|r| r.id == self.rule) else { return Now::Unknown };
+                rule.name
+            }
+            _ => return Now::Unknown,
+        };
+        Now::Chosen(value.into())
+    }
+
     fn entries(&self) -> Vec<Entry> {
         [("map", "Map"), ("build", "Build"), ("status", "Status"), ("goal", "Goal"), ("rules", "Rules")].map(|(id, title)| Entry::new(id, title)).into()
     }
 
     fn wanted(&self) -> Option<Wanted> {
         let views = self.views.as_ref()?;
-        let page = if views.build.menu.open {
+        let page = if visible_menu(views).is_some() {
             "build"
         } else if !views.goal.on || !views.playing {
             return None;
         } else if views.goal.seconds < GOAL_SECONDS {
             "goal"
-        } else if views.goal.seconds < MAP_SECONDS && !self.waits_for_radar(views) {
+        } else if views.goal.seconds < MAP_SECONDS {
+            if self.waits_for_radar(views) {
+                // There is no map to see yet: the goal stays.
+                return Some(Wanted::STAY);
+            }
             "map"
         } else {
             return None;
@@ -341,8 +414,15 @@ impl Game for Pages {
             Ask::Options => self.options = !self.options,
             Ask::Zoom => self.near = !self.near,
             Ask::Ground => kept.set(ALL_GROUND, turned(self.all_ground)),
-            Ask::Choose { place, code } => self.wants(Waiting::Build, Wish::Press { what: CHOOSE, numbers: [place, code] }),
-            Ask::Open { building, r#type } => self.wants(Waiting::Build, Wish::Press { what: OPEN, numbers: [building, r#type] }),
+            Ask::Choose { building, from, place, code } => {
+                self.asked = building;
+                let item = from << 16 | place << 8 | code;
+                self.wants(Waiting::Build, Wish::Press { what: CHOOSE, numbers: [building, item] });
+            }
+            Ask::Open { building, r#type } => {
+                self.asked = building;
+                self.wants(Waiting::Build, Wish::Press { what: OPEN, numbers: [building, r#type] });
+            }
             Ask::Look(item) => self.item = item,
             Ask::Enemy => kept.set(ENEMY, turned(self.enemy)),
             Ask::Rule(id) => kept.set(RULE, id),
@@ -391,6 +471,7 @@ impl Game for Pages {
 
     fn set_state(&mut self, _state: &str, _frame: u64) {
         self.art.reset();
+        self.forget();
     }
 
     fn moving(&self, now: f64) -> bool {

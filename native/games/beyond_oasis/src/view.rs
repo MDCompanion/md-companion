@@ -50,6 +50,8 @@ struct Known {
     rows: i32,
     atlas: Option<Atlas>,
     gems: Vec<Gem>,
+    /// The US copy.
+    us: bool,
 }
 
 impl Known {
@@ -62,6 +64,7 @@ impl Known {
             names,
             rows: build.map_or(28, |build| build.lines / 8),
             gems: atlas.as_ref().map_or(Vec::new(), all_gems),
+            us: build.is_some_and(|build| build.version == "US"),
             atlas,
         }
     }
@@ -86,12 +89,22 @@ impl Reader {
         Reader { guide, visited: Rc::new(visited), ..Reader::default() }
     }
 
+    /// Whether the cartridge's menus are known. False before the first look at the game.
+    pub fn knows_menus(&self) -> bool {
+        self.known.as_ref().is_some_and(|known| known.confirm.is_some())
+    }
+
+    /// The same for its rooms and tables, without which there is no area, foes, weapons or gems.
+    pub fn knows_rooms(&self) -> bool {
+        self.known.as_ref().is_some_and(|known| known.atlas.is_some())
+    }
+
     /// The map, the way, the foes, weapons and gems. `ali` is the place in the room.
     fn guided(&mut self, rom: &[u8], ram: &[u8], ali: Option<Spot>, views: &mut Views) {
         self.tapped = false;
         let guide = self.guide;
         views.guide = Some(guide);
-        let Some(Known { names, atlas: Some(atlas), gems, .. }) = &mut self.known else { return };
+        let Some(Known { names, atlas: Some(atlas), gems, us, .. }) = &mut self.known else { return };
         let here = room_id(ram.u16(ROOM));
         let step = next_step(ram);
         let ways = (guide.way || guide.gems).then(|| atlas.ways(ram, here));
@@ -101,7 +114,7 @@ impl Reader {
         views.way = guide.way.then(|| WayView::read(atlas, ram, names, here, step, way.as_ref()));
         views.foes = Some(FoesView::read(ram, names, here));
         views.arms = Some(ArmsView::read(ram, names));
-        views.gems = Some(GemsView::read(atlas, gems, ram, names, here, ways.as_ref().filter(|_| guide.gems)));
+        views.gems = Some(GemsView::read(atlas, gems, ram, names, here, ways.as_ref().filter(|_| guide.gems), *us));
     }
 
     /// The pause menu, and the change from one room to the next, clear Ali's record for a moment: the last pages stay.
@@ -140,7 +153,7 @@ impl View for Reader {
         let Known { names, confirm, .. } = known;
         let mut views = Views {
             on: true,
-            status: Some(StatusView::read(ram, names, next_step(ram).goal)),
+            status: Some(StatusView::read(rom, ram, names, next_step(ram).goal)),
             inventory: confirm.map(|confirm| InventoryView::read(ram, names, menu, confirm)),
             ..Views::default()
         };

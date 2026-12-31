@@ -115,8 +115,10 @@ pub fn players(ram: &[u8]) -> i32 {
 pub fn money(ram: &[u8], player: i32) -> i64 {
     decimal(ram.u32(MONEY + player * 4))
 }
-pub fn purse(ram: &[u8]) -> i64 {
-    decimal(ram.u32(PURSE))
+/// Only quote purchases against an ordinary shop balance with eight decimal digits.
+pub fn purse(ram: &[u8]) -> Option<i64> {
+    let value = ram.u32(PURSE);
+    (ram.u8(VERSUS) == 0 && (0..8).all(|n| (value >> (n * 4) & 15) <= 9)).then(|| decimal(value))
 }
 pub fn bought(ram: &[u8], weapon: &Weapon, player: i32) -> i32 {
     ram.u8(CHARGES + weapon.kind * 4 + player)
@@ -125,14 +127,14 @@ pub fn left(ram: &[u8], weapon: &Weapon, player: i32) -> i32 {
     ram.u8(LEFT + weapon.kind * 4 + player)
 }
 
+/// Raw levels in parts shop order, before limiting them for the race tables.
+pub fn part_levels(ram: &[u8], player: i32) -> [i32; 4] {
+    [ENGINE, ARMOUR_LEVEL, TYRES, SHOCKS].map(|at| ram.u8(at + player))
+}
+
 pub fn car_of(ram: &[u8], player: i32) -> Car {
-    Car {
-        kind: ram.u8(CAR + player),
-        engine: ram.u8(ENGINE + player) & 3,
-        armour: ram.u8(ARMOUR_LEVEL + player) & 3,
-        tyres: ram.u8(TYRES + player) & 3,
-        shocks: ram.u8(SHOCKS + player) & 3,
-    }
+    let [engine, armour, tyres, shocks] = part_levels(ram, player).map(|level| level & 3);
+    Car { kind: ram.u8(CAR + player), engine, armour, tyres, shocks }
 }
 
 pub fn season_of(ram: &[u8]) -> Season {

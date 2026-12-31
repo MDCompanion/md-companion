@@ -96,9 +96,11 @@ fn layout_note(sheet: &SheetView) -> &'static str {
         (false, ..) => "",
         (_, true, _) => "Full layout shown.",
         (_, _, true) => "The full layout shows while you are here.",
-        _ => "This place is not checked yet, so there is no full layout.",
+        _ => "Full layout unavailable. This area is not checked yet.",
     }
 }
+
+pub const NOWHERE: &str = "No map in this scene.";
 
 pub fn map<'a>(p: &mut P<'a>, pages: &'a Pages, v: &'a Views, room: Room<'a>) {
     let found = v.card.as_ref().filter(|c| c.kind == "found");
@@ -106,7 +108,7 @@ pub fn map<'a>(p: &mut P<'a>, pages: &'a Pages, v: &'a Views, room: Room<'a>) {
         p.el("div", &["upper"], |p| match &v.map {
             _ if v.book.on => sheet_page(p, pages, v, room),
             Some(near) => ground(p, near),
-            None => p.say("div", &[], "No map in this scene."),
+            None => p.say("div", &[], NOWHERE),
         });
         if let Some(card) = found {
             party::card(p, card);

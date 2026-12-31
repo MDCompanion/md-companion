@@ -3,6 +3,7 @@
 //! disassembly (xmen2disasm), confirmed on the running game. The game's variables lie at offsets below A5, which is
 //! $FF0200.
 
+pub mod added;
 mod draw;
 pub mod game;
 pub mod heroes;
@@ -35,7 +36,7 @@ static PAGES: Pages = Pages {
     rows: &[THEME],
     squares: Squares { left: false, top: false },
     open: |with| {
-        let game = pages::Pages::new(&with.kept, with.screen.ratio, with.run);
+        let game = pages::Pages::new(&with.kept, with.screen.ratio, with.run).with_rom(with.rom);
         with.show(game)
     },
     earlier: Some(pages::earlier),

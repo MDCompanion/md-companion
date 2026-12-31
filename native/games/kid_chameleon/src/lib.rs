@@ -2,6 +2,7 @@
 //! Kid Chameleon (Sega, 1992). Addresses are for the US and European release and those of the public disassembly
 //! (sonicretro/kid-chameleon-disasm), confirmed on the running game.
 
+pub mod added;
 mod far;
 pub mod game;
 pub mod levels;
@@ -30,7 +31,7 @@ static PAGES: Pages = Pages {
     rows: &[THEME],
     squares: Squares { left: false, top: false },
     open: |with| {
-        let game = pages::Pages::new(&with.kept, with.screen.ratio, with.run);
+        let game = pages::Pages::new(&with.kept, with.screen.ratio, with.run).with_rom(with.rom);
         with.show(game)
     },
     earlier: Some(pages::earlier),

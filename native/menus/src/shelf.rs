@@ -40,11 +40,13 @@ pub const STYLE: &str = "
 
 /// The same for a game's own look.
 pub const LOOK: &str = "
-.look .push, .look .slot { background: var(--gs-back); color: var(--gs-text); border: 1px solid transparent; border-radius: 0; frame: var(--gs-button-fw); }
-.look .push.go, .look .slot.go { color: var(--gs-light); }
+.look .push, .look .slot { background: var(--gs-back); color: var(--gs-text); border: 1px solid var(--gs-shelf-edge); border-radius: 0; frame: var(--gs-shelf-fw); }
+.look .push.go { color: var(--gs-light); }
+.look .slot.go { color: var(--gs-shelf-go-text); background: var(--gs-shelf-go-back); }
 .look .push.no { opacity: 0.5; }
 .look .words, .look .said { font-size: var(--gs-body); line-height: 1.1; }
 .look .words b, .look .said { color: var(--gs-text); }
+.look .slot.go .words b, .look .slot.go .said { color: var(--gs-shelf-go-words); }
 ";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -140,18 +142,32 @@ fn said<A>(p: &mut Page<A>, program: &dyn Program, idle: &str) {
 
 /// The saves page: save, load and pause, the slots with their pictures, and undo.
 pub fn saves<'a, A>(p: &mut Page<'a, A>, program: &dyn Program, room: Room, pictures: &dyn Fn(u8) -> Option<PictureId>, ask: impl Fn(Press) -> A) {
+    saves_with_layout(p, program, room, false, pictures, ask);
+}
+
+/// The same; `shared_look` makes room for the game's letters, sixteen dots wide, on a game with only the shared pages.
+pub fn saves_with_layout<'a, A>(
+    p: &mut Page<'a, A>, program: &dyn Program, room: Room, shared_look: bool,
+    pictures: &dyn Fn(u8) -> Option<PictureId>, ask: impl Fn(Press) -> A,
+) {
     let facts = program.facts();
     let states = &facts.states;
     let current: u8 = program.settings().get("slot", &facts.game.traits, facts.device.starting).parse().unwrap_or(0);
     let shown = states.gallery(current);
     let at = shown.iter().position(|&n| n == current).unwrap_or(0);
     let state = |n: u8| states.slots[usize::from(n)].as_ref();
-    let words = |p: &mut Page<'a, A>, n: u8, wide: bool| {
+    let other = |n| state(n).is_some_and(|s| s.other);
+    // The width of one such letter at the size of those pages, in pixels.
+    let letter = 16.0 * ((room.unit * 0.52).floor() / 2.0).floor().max(1.0);
+    // Both marks after the number are too long for one line of a two-column cell in a game's wide letters.
+    let long = |n| !shared_look && states.newest == Some(n) && other(n);
+    // `below` puts the warning of another version on a line of its own.
+    let words = |p: &mut Page<'a, A>, n: u8, wide: bool, below: bool| {
         let mut name = format!("Slot {n}");
         if states.newest == Some(n) {
             name += " · Newest";
         }
-        if state(n).is_some_and(|s| s.other) {
+        if !below && other(n) {
             name += &format!(" · {OTHER_COPY_TAG}");
         }
         let when = state(n).map_or("Empty".into(), |s| saved_short(program, s.time));
@@ -161,6 +177,9 @@ pub fn saves<'a, A>(p: &mut Page<'a, A>, program: &dyn Program, room: Room, pict
                 p.text(&format!("  {when}"));
             } else {
                 p.el("div", &[], |p| p.say("b", &[], &name));
+                if below && other(n) {
+                    p.say("div", &[], OTHER_COPY_TAG);
+                }
                 p.say("div", &[], &when);
             }
         });
@@ -172,6 +191,16 @@ pub fn saves<'a, A>(p: &mut Page<'a, A>, program: &dyn Program, room: Room, pict
     };
     let unit = room.unit;
     let undo = states.undos.0 || states.undos.1;
+    // In the game's letters a slot takes two lines, and the warning of another version a third.
+    let slot_height = |other| if other { 17.0 } else { 12.0 };
+    let current_high = if shared_look { slot_height(other(current)) } else { 10.0 };
+    let row = if shared_look {
+        slot_height(shown.iter().any(|&n| other(n)))
+    } else if shown.iter().any(|&n| long(n)) {
+        14.0
+    } else {
+        10.5
+    };
     p.el("div", &["kit"], |p| {
         p.el("div", &["bar"], |p| {
             push(p, &["go", "grow"], "Save state", ask(Press::SaveState), true);
@@ -183,31 +212,42 @@ pub fn saves<'a, A>(p: &mut Page<'a, A>, program: &dyn Program, room: Room, pict
             let to = |by: usize| ask(Press::Slot(shown[(at + by) % shown.len()]));
             let works = when(shown.len() < 2, "no");
             p.press("div", &["push", works], to(shown.len() - 1), |p| p.drawing(&["point"], |pen| pen.arrow(true)));
-            p.sized("div", &["slot"], Own { height: Some((unit * 10.0).round()), ..Own::default() }, |p| {
+            p.sized("div", &["slot"], Own { height: Some((unit * current_high).round()), ..Own::default() }, |p| {
                 shot(p, current, unit * 9.0);
-                words(p, current, false);
+                words(p, current, false, shared_look);
             });
             p.press("div", &["push", works], to(1), |p| p.drawing(&["point"], |pen| pen.arrow(false)));
         });
         // Layout units taken below the cells by the undo bar, the message and the tick box.
-        let below = if undo { 11.0 } else { 0.0 } + if facts.play.said.is_some() { 6.0 } else { 0.0 } + 10.7;
-        let high = room.height / unit - 22.5 - below;
+        let message = match &facts.play.said {
+            None => 0.0,
+            // Up to three lines.
+            Some((text, _)) if shared_look && text.chars().count() as f32 * letter > room.width => 17.0,
+            Some(_) => 6.0,
+        };
+        let below = if undo { 11.0 } else { 0.0 } + message + 10.7;
+        let high = room.height / unit - (12.5 + current_high) - below;
         p.el("div", &["cells"], |p| {
-            if shown.len() < 2 || high < 10.5 {
+            if shown.len() < 2 || high < row {
                 return;
             }
             // Up to four saves are shown large, with the text below the picture, and the empty slot has a line of its own.
             let saved: Vec<u8> = shown.iter().copied().filter(|&n| state(n).is_some()).collect();
-            let across = saved.len().min(2).min((room.width / unit / 55.0) as usize).max(1);
+            // The longest lines of a slot have fifteen letters. Three units more for its padding and border.
+            let text = 15.0 * letter / unit + 3.0;
+            let columns = if shared_look { (room.width / unit + 1.0) / (text + 1.0) } else { room.width / unit / 55.0 };
+            let across = saved.len().min(2).min(columns as usize).max(1);
             let down = saved.len().div_ceil(across);
             let large = saved.len() <= 4 && high >= (down * 26 + 14) as f32;
             let (slots, across, cell) = if large {
                 (saved, across, (high - if shown.len() > down { 13.0 } else { 0.0 }) / down as f32 - 1.0)
             } else {
                 // As many columns as leave room for a picture and a date of about eighteen letters.
-                let across = ((room.width / unit + 1.0) / 57.0).floor().clamp(1.0, 3.0) as usize;
+                // Beside the text, a picture up to 17 units high and the gaps.
+                let column = if shared_look { text + 27.0 } else { 57.0 };
+                let across = ((room.width / unit + 1.0) / column).floor().clamp(1.0, 3.0) as usize;
                 let need = shown.len().div_ceil(across);
-                let fits = ((high + 1.0) / 11.5).floor().max(1.0) as usize;
+                let fits = ((high + 1.0) / (row + 1.0)).floor().max(1.0) as usize;
                 let down = need.min(fits);
                 let first = at / (across * down) * (across * down);
                 let slots = shown[first..(first + across * down).min(shown.len())].to_vec();
@@ -218,8 +258,14 @@ pub fn saves<'a, A>(p: &mut Page<'a, A>, program: &dyn Program, room: Room, pict
                 let empty = state(n).is_none();
                 let names = ["slot", when(n == current, "go"), when(empty, "none"), when(large && !empty, "tall")];
                 p.press_sized("div", &names, own, ask(Press::Slot(n)), |p| {
-                    shot(p, n, if large { cell - 11.5 } else { cell - 1.0 } * unit);
-                    words(p, n, large && empty);
+                    let reserve = match (large, shared_look) {
+                        (true, true) => row + 1.0,
+                        (true, false) => if long(n) { 16.0 } else { 11.5 },
+                        (false, true) => 3.0,
+                        (false, false) => 1.0,
+                    };
+                    shot(p, n, (cell - reserve) * unit);
+                    words(p, n, large && empty, shared_look || long(n));
                 });
             };
             for line in slots.chunks(across) {
@@ -280,9 +326,9 @@ pub fn tweaks<A>(p: &mut Page<A>, program: &dyn Program, room: Room, turn: &mut 
         });
         if turns > 1 {
             p.el("div", &["bar"], |p| {
-                push(p, &[], "Earlier", ask(Press::Turn(false)), *turn > 0);
+                push(p, &[], "Previous", ask(Press::Turn(false)), *turn > 0);
                 p.el("div", &["grow"], |_| {});
-                push(p, &[], "Later", ask(Press::Turn(true)), *turn + 1 < turns);
+                push(p, &[], "Next", ask(Press::Turn(true)), *turn + 1 < turns);
             });
         }
         said(p, program, idle);

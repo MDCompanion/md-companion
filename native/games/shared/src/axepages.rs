@@ -4,12 +4,12 @@
 
 mod draw;
 
+use crate::pages::Row;
 use crate::watched::Watched;
 use crate::View;
 use mdpages::sheet::Sheet;
-use mdpages::ui::Page;
+use mdpages::ui::{Look, Page};
 use mdpages::{Act, Console, Entry, Game, Kept, Room, Style};
-use std::collections::HashMap;
 
 #[derive(Default)]
 pub struct AxeHero {
@@ -67,37 +67,34 @@ impl View for AxeReader {
     }
 }
 
-/// For a game that does not store a foe's full health. A foe that appears in an empty slot is unhurt, so its health then is
-/// the full one. A foe that was there already, because the page was opened or a state loaded in mid fight, gets none.
-pub struct RememberFull {
-    read: fn(&[u8]) -> Option<AxeView>,
-    /// By the foe's id, as of the last read. None: nothing is known of the fight.
-    before: Option<HashMap<String, Option<i32>>>,
-    last: u64,
+/// Golden Axe II and III replace just the hint to explain how each game spends magic.
+pub const FORECAST: Row = Row {
+    name: "magic-forecast",
+    label: "Magic forecast",
+    choices: &[("off", "Off"), ("on", "On")],
+    normal: "off",
+    hint: "When damage is known, Magic shows it per foe and when more pots help. Unverified copies may differ.",
+};
+
+/// The numbers of the foes on the Fight page.
+pub const FOE_MARKS: Row = Row {
+    name: "foe-marks",
+    label: "Foe marks",
+    choices: &[("on", "On"), ("off", "Off")],
+    normal: "on",
+    hint: "On the Fight page, number the foes from the nearest, both on the ground and in their rows.",
+};
+
+/// What is shown of the two things a game may let the player choose.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Shows {
+    forecast: bool,
+    marks: bool,
 }
 
-impl RememberFull {
-    pub fn new(read: fn(&[u8]) -> Option<AxeView>) -> Self {
-        RememberFull { read, before: None, last: 0 }
-    }
-}
-
-impl View for RememberFull {
-    type Seen = Option<AxeView>;
-
-    fn read(&mut self, _rom: &[u8], ram: &[u8], frame: u64) -> Option<AxeView> {
-        let before = self.before.take().filter(|_| (self.last..=self.last + 120).contains(&frame));
-        self.last = frame;
-        let mut view = (self.read)(ram)?;
-        let mut now = HashMap::new();
-        for foe in &mut view.foes {
-            let id = foe.id.clone().unwrap_or_default();
-            let full = before.as_ref().and_then(|b| b.get(&id).copied().unwrap_or(Some(foe.left)));
-            foe.full = full.filter(|&f| f != 0).map(|f| f.max(foe.left));
-            now.insert(id, foe.full);
-        }
-        self.before = Some(now);
-        Some(view)
+impl Shows {
+    fn chosen(kept: &Kept) -> Self {
+        Shows { forecast: kept.is_on(FORECAST.name, false), marks: kept.is_on(FOE_MARKS.name, true) }
     }
 }
 
@@ -106,11 +103,28 @@ pub struct AxePages<V: View<Seen = Option<AxeView>>> {
     pub watched: Watched<V>,
     /// What the game's magic is counted in, such as "Magic books".
     word: &'static str,
+    look: Option<Look>,
+    /// The game lists `FORECAST` and `FOE_MARKS` among its rows.
+    choices: bool,
+    shows: Shows,
 }
 
 impl<V: View<Seen = Option<AxeView>>> AxePages<V> {
     pub fn new(view: V, word: &'static str) -> Self {
-        AxePages { watched: Watched::new(view), word }
+        AxePages { watched: Watched::new(view), word, look: None, choices: false, shows: Shows { forecast: true, marks: true } }
+    }
+
+    /// For a game that lists `FORECAST` and `FOE_MARKS`: what is chosen is followed. Without this both are shown.
+    pub fn with_choices(mut self, kept: &Kept) -> Self {
+        self.choices = true;
+        self.shows = Shows::chosen(kept);
+        self
+    }
+
+    /// The game's look from its cartridge, so that already the first words wear it.
+    pub fn with_look(mut self, look: Option<Look>) -> Self {
+        self.look = look;
+        self
     }
 }
 
@@ -121,12 +135,20 @@ impl<V: View<Seen = Option<AxeView>>> Game for AxePages<V> {
 
     const STYLE: Style = Style {
         sheets: &[".axe-page { width: 100%; height: 100%; } .axe-note { font-size: calc(4.5 * var(--mm)); }"],
-        letters: [4.5, 4.5],
+        letters: [5.2, 5.2],
         look: &[],
     };
 
-    fn after_frame(&mut self, c: &Console, _kept: &mut Kept) {
+    // `changed` stays at its usual "perhaps", so a new choice shows at once.
+    fn after_frame(&mut self, c: &Console, kept: &mut Kept) {
         self.watched.after_frame(c);
+        if self.choices {
+            self.shows = Shows::chosen(kept);
+        }
+    }
+
+    fn look(&self) -> Option<&Look> {
+        self.look.as_ref()
     }
 
     fn entries(&self) -> Vec<Entry> {
@@ -135,22 +157,46 @@ impl<V: View<Seen = Option<AxeView>>> Game for AxePages<V> {
 
     fn page<'a>(&'a self, id: &str, room: Room<'a>, p: &mut Page<'a, Act<()>>) {
         let Some(view) = self.watched.seen().and_then(Option::as_ref) else {
-            return p.say("div", &["axe-note"], "This page fills when a stage starts.");
+            return p.say("div", &["axe-note"], "Enter a stage.");
         };
         let (magic, journey) = (id == "magic", id == "journey");
         p.drawing(&["axe-page"], move |pen| {
-            let s = &mut Sheet::new(pen, draw::BACK);
+            let themed = room.look.is_some();
+            let s = &mut Sheet::inked(pen, draw::OWN, &draw::MEANT, room.look);
             if magic {
-                draw::magic(s, view, room.unit, self.word);
+                draw::magic(s, view, room.unit, self.word, self.shows.forecast, themed);
             } else if journey {
                 draw::journey(s, view, room.unit);
             } else {
-                draw::fight(s, view, room.unit);
+                draw::fight(s, view, room.unit, self.shows.marks, themed);
             }
         });
     }
 
     fn ask(&mut self, _ask: (), _kept: &mut Kept) -> Option<&'static str> {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_choice_counts_alone_and_only_where_it_is_listed() {
+        let pages = || AxePages::new(AxeReader(|_| None), "Magic pots");
+        let shows = |forecast, marks| Shows { forecast, marks };
+        let mut kept = Kept::default();
+        assert_eq!(pages().with_choices(&kept).shows, shows(false, true));
+        kept.turn(FORECAST.name, true);
+        assert_eq!(pages().with_choices(&kept).shows, shows(true, true));
+        kept.turn(FORECAST.name, false);
+        kept.turn(FOE_MARKS.name, false);
+        assert_eq!(pages().with_choices(&kept).shows, shows(false, false));
+        kept.turn(FORECAST.name, true);
+        assert_eq!(pages().with_choices(&kept).shows, shows(true, false));
+        // A game that does not list them.
+        kept.turn(FORECAST.name, false);
+        assert_eq!(pages().shows, shows(true, true));
     }
 }

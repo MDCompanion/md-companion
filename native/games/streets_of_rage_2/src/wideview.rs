@@ -8,11 +8,12 @@
 //! layer scrolls, where the camera stops.
 //! The counters are alone on the window, its top five rows, so only their own pixels are moved to the edges.
 
+use crate::facts;
 use mdengine::game::Watches;
 use mdengine::genesis::{Board, Mem};
 use mdengine::m68k::M68k;
 use mdengine::state::Stream;
-use shared::figures::{ends, hide_masks, shows_map, FigureCode, Figures, Room, Test, Write};
+use shared::figures::{ends, hide_masks, shows_map, FigureCode, Figures, Room, Test, Whose, Write};
 use shared::Bytes;
 use widescreen::{
     h_scroll, is_dark, nearest, v_scroll, Corners, Grow, Layer, Line, Machine, Margins, Panel, Round, Scene, To, BLACK,
@@ -111,12 +112,19 @@ pub static FIGURES: FigureCode = FigureCode {
     list: 3,
     list_at: 0xec80,
     room: Room { at: 0xfc14, bytes: 2, empty: 0 },
+    whose: Whose::Records(facts::drawn),
 };
 
 impl Tables {
     pub fn of(rom: &[u8]) -> Option<&'static Tables> {
         KNOWN.iter().find(|t| rom.get(t.streamer as usize..).is_some_and(|b| b.starts_with(&STREAMER)) && rom.u32(t.screens) == 0xff_0000)
     }
+}
+
+/// Whether `facts::drawn` holds for this copy. It was measured on the American one, and the bytes in `FIGURES`, by which the
+/// routine is found in both, do not include its test of the bit.
+fn tells_who_is_drawn(tables: &'static Tables) -> bool {
+    tables.streamer == KNOWN[0].streamer
 }
 
 /// The current stage's list in one of the tables: each word is relative to itself.
@@ -315,6 +323,10 @@ impl Scene for Stage {
         ends(line, round, street.start * 8 - at.x..street.end * 8 - at.x, y >= COUNTERS);
     }
 
+    fn figures(&self) -> &[i32] {
+        if self.tables.is_some_and(tells_who_is_drawn) { self.figures.drawn() } else { &[] }
+    }
+
     fn power_on(&mut self, mem: &Mem, watches: &mut Watches) {
         self.tables = Tables::of(mem.rom());
         self.figures.power_on(mem, watches, &FIGURES);
@@ -336,5 +348,15 @@ impl Stage {
     fn street(&self, round: &Round, y: i32) -> std::ops::Range<i32> {
         let map = &self.maps[round.primary];
         if y >= 0 && y >> 5 < map.rows { 0..map.end } else { 0..0 }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_american_copy_tells_who_is_drawn() {
+        assert_eq!([&KNOWN[0], &KNOWN[1]].map(tells_who_is_drawn), [true, false]);
     }
 }

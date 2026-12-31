@@ -162,7 +162,7 @@ const race: PagePanel<View> = {
   title: "Race",
   draw(root, view, size, tools) {
     const now = view.race;
-    if (!now) return wait(root, "The track shows here during a race.");
+    if (!now) return wait(root, "Start a race to see the track.");
     const picture = pictureOf(view, tools);
     const spoken = [...now.racers].sort((a, b) => a.place - b.place).map((r) => `${r.place} ${r.name}, armour ${r.armour} of ${r.full}`);
     sheet(root, now, size, spoken.join(". "), picture, (w, h, k, measure) => racePage(now, picture !== null, w, h, k, measure));
@@ -173,7 +173,7 @@ const season: PagePanel<View> = {
   id: "season",
   title: "Season",
   draw(root, { season: now }, size) {
-    if (!now) return wait(root, "The points show here between races.");
+    if (!now) return wait(root, "Points appear between races.");
     const spoken = now.players.map((p) => `${p.name}: ${p.have} of ${now.need} points, race ${now.run} of ${now.races}`);
     sheet(root, now, size, spoken.join(". "), null, (w, h, k, measure) => seasonPage(now, w, h, k, measure));
   },

@@ -242,6 +242,16 @@ impl Ground {
         Ground { code: Code::read(rom, a), things: Things::new(rom, a), surface: None, made: None, colours: [-1; 16], drive: None }
     }
 
+    /// Whether this cartridge's surface can be shown.
+    pub fn reads(&self) -> bool {
+        self.code.is_some()
+    }
+
+    /// Whether its places worth a visit can be listed too.
+    pub fn lists_sites(&self) -> bool {
+        self.reads() && self.things.lists_sites()
+    }
+
     /// The ground of the planet on show.
     pub fn land(&self) -> Option<&Arc<Land>> {
         self.made.as_ref().map(|m| &m.2)

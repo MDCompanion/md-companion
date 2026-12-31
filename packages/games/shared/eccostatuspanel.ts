@@ -95,7 +95,7 @@ const statusPanel: PagePanel<EccoViews> = {
     air.hidden = health.hidden = !s;
     level.className = s ? "level" : "note";
     if (!s) {
-      level.textContent = "No status here: it shows while Ecco swims in a level.";
+      level.textContent = "Status appears as Ecco swims through a level.";
       return;
     }
     const lines = statusLines(s);

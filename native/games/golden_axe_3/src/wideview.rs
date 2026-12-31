@@ -24,6 +24,7 @@
 //! The camera stops at or just before the map's end, so on a stage's last screen, the boss of Stage 1 included, the picture
 //! stops at the map's edge and the extra width shows the stage behind it. The same at a stage's start.
 
+use mdengine::state::Stream;
 use shared::Bytes;
 use std::collections::BTreeSet;
 use widescreen::{
@@ -57,6 +58,8 @@ const SPELL_STEP: i32 = 0xdc4a;
 /// the base entry.
 const WAGON_GRID: i32 = 0x2ce2c;
 const MOVING_PARTS: i32 = 0x818e;
+/// Plane A's map origin in cells after the wagon leaves. The first origin is one chunk in.
+const AFTER_WAGON: i32 = 104;
 /// That scene's last screen ends here. The map goes on with a piece of wall the camera never reaches.
 const WAGON_END: i32 = 14 * CHUNK_W;
 /// Stage 7 repeats one chunk across an arena that stands still.
@@ -267,6 +270,7 @@ pub struct Stage {
     short: bool,
     /// The wagon's moving parts, or none in other scenes.
     parts: Vec<MovingPart>,
+    restored: bool,
 }
 
 impl Stage {
@@ -284,6 +288,7 @@ impl Stage {
         self.still = routine == STILL_BACKDROP;
         self.short = routine == SHORT_BACKDROP;
         let redrawing = ram.u16(REDRAWING) != 0;
+        let restored = std::mem::take(&mut self.restored);
         for (layer, held) in self.held.iter_mut().enumerate() {
             let map = Map::of(m, layer);
             // While the game redraws a plane its record counts through the rows: the place before that still holds.
@@ -296,6 +301,10 @@ impl Stage {
                 // A spell's redraws leave the column alone, so it still tells a loaded state from the place shown before.
                 if ram.u8(SPELL_STEP) != 0 {
                     held.base.0 = now.0;
+                } else if restored && layer == 0 && map.grid == WAGON_GRID && now.0 == AFTER_WAGON {
+                    // Reloading from later in the same stage can leave both origins on the new ground.
+                    // While the row counts down, follow_redraw needs the old origin for rows still on the wagon.
+                    held.base.0 = if (0..CHUNK_H).contains(&now.1) { CHUNK_W } else { now.0 };
                 }
                 continue;
             }
@@ -509,6 +518,17 @@ impl Stage {
 
 impl Scene for Stage {
     const ROWS_OUTSIDE: bool = true;
+
+    fn keep(&mut self, s: &mut Stream) {
+        if s.reading() {
+            self.restored = true;
+            // A wheel outside the plane has no match in follow_parts. Start with the map's own
+            // picture until the restored plane supplies one, never a pose from another moment.
+            for part in &mut self.parts {
+                part.shown = 0;
+            }
+        }
+    }
 
     fn before_frame(&mut self, m: &Machine, round: &mut Round) -> Option<Margins> {
         let playing = round.asked.beyond(SCREEN_WIDTH, SCREEN_HEIGHT) && in_play(m);

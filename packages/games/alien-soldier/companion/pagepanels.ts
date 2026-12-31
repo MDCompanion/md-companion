@@ -49,7 +49,7 @@ const weapons: PagePanel<Views> = {
     }
     if (drewAlready(box, game, size)) return;
     if (!game) {
-      box.replaceChildren(el("div", "", "Start a stage to see your weapons."));
+      box.replaceChildren(el("div", "", "Start a stage."));
       return;
     }
     const list = el("div", "weapons");

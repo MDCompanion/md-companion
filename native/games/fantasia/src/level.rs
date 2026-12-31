@@ -79,7 +79,7 @@ pub fn part_size(rom: &[u8], ram: &[u8]) -> Option<[i32; 2]> {
 pub struct Screens(RefCell<HashMap<i32, Rc<[u16]>>>);
 
 /// One screen of 40 by 32 cells ($A9FE): runs of one entry, and runs of different ones with the high bit set.
-fn unpack(rom: &[u8], at: i32) -> Rc<[u16]> {
+pub fn unpack(rom: &[u8], at: i32) -> Rc<[u16]> {
     let mut cells = vec![0u16; (ACROSS * DOWN) as usize];
     let mut p = at + 2;
     if rom.u16(at) == 0 {

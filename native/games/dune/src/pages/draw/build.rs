@@ -7,9 +7,10 @@
 
 use super::look::{page, Sight, P};
 use crate::artmap::DuneFacts;
-use crate::build::YARD;
+use crate::build::{Factory, YARD};
 use crate::figures::{duel, usual_foes, Fighter};
-use crate::pages::{code_of, Ask};
+use crate::pages::{code_of, visible_menu, went_well, Ask};
+use crate::status::HouseStatus;
 use mdpages::ui::{when, Own};
 use mdpages::Act;
 
@@ -35,7 +36,7 @@ pub const STYLE: &str = "
 .d-page .foes4 { grid-template-columns: repeat(5, auto); }
 ";
 
-const ADVICE: &str = "Tap a price to build, a name to look.";
+const ADVICE: &str = "Tap a name for details or a price to order.";
 const LEGEND: &str = "Rate: shots a minute. Speed: squares in 10 seconds over sand.";
 const HEADS: [&str; 5] = ["Life", "Harm", "Rate", "Reach", "Speed"];
 /// Width of the table of units with its longest name, in letters.
@@ -44,9 +45,17 @@ const WIDTH: f32 = 29.8;
 struct Offer<'a> {
     name: &'a str,
     cost: i32,
+    quoted: bool,
     r#type: i32,
     lit: bool,
     ask: Ask,
+}
+
+impl Offer<'_> {
+    /// The highlighted price can come from the menu itself instead of the cartridge's table.
+    fn balance(&self, credits: i64) -> Option<i64> {
+        (self.cost >= 0).then_some(credits - i64::from(self.cost))
+    }
 }
 
 /// The buttons of one building.
@@ -64,10 +73,13 @@ fn parts<'a>(s: &Sight<'a>) -> Vec<Part<'a>> {
     let menu = &build.menu;
     if menu.open {
         let (mut orders, mut offers) = (Vec::new(), Vec::new());
+        let building = s.pages.menu_factory.map_or(-1, Factory::key);
         for i in &menu.items {
-            let (lit, ask) = (i.place == menu.highlight, Ask::Choose { place: i.place, code: code_of(i.kind, i.r#type) });
+            let lit = i.place == menu.highlight;
+            let ask = Ask::Choose { building, from: menu.highlight, place: i.place, code: code_of(i.kind, i.r#type) };
             if i.kind == "build" {
-                offers.push(Offer { name: &i.name, cost: i.cost, r#type: i.r#type, lit, ask });
+                let quoted = lit && i.quoted_price(&menu.line) == Some(i.cost);
+                offers.push(Offer { name: &i.name, cost: i.cost, quoted, r#type: i.r#type, lit, ask });
             } else {
                 orders.push((&i.name[..], lit, ask));
             }
@@ -75,11 +87,14 @@ fn parts<'a>(s: &Sight<'a>) -> Vec<Part<'a>> {
         return vec![Part { heading: String::new(), units: menu.building != YARD, orders, offers }];
     }
     let of = |f: &'a crate::build::PlayerBuilding| {
-        let heading = if f.busy { format!("{} (building)", f.name) } else { f.name.clone() };
-        let ask = |r#type| Ask::Open { building: f.number, r#type };
+        let heading = if f.busy { format!("{} (order pending)", f.name) } else { f.name.clone() };
+        let building = Factory { number: f.number, kind: f.r#type }.key();
+        let ask = |r#type| Ask::Open { building, r#type };
         let (orders, offers) = match &f.options {
             Some(all) => {
-                let offer = |i: &'a crate::build::MenuItem| Offer { name: &i.name, cost: i.cost, r#type: i.r#type, lit: false, ask: ask(i.r#type) };
+                let offer = |i: &'a crate::build::MenuItem| Offer {
+                    name: &i.name, cost: i.cost, quoted: false, r#type: i.r#type, lit: false, ask: ask(i.r#type),
+                };
                 (Vec::new(), all.iter().filter(|i| i.kind == "build").map(offer).collect())
             }
             None => (vec![("Open its menu", false, ask(-1))], Vec::new()),
@@ -109,7 +124,8 @@ fn cells(facts: Option<&DuneFacts>, r#type: i32) -> [i32; 5] {
 
 fn price(p: &mut P, offer: &Offer, credits: i64) {
     p.button(&["price", when(offer.lit, "on")], Act::Do(offer.ask), |p| {
-        let short = i64::from(offer.cost) > credits;
+        let Some(left) = offer.balance(credits) else { return p.text("?") };
+        let short = left < 0;
         p.say("span", &[if short { "bad" } else { "figure" }], &offer.cost.to_string());
     });
 }
@@ -143,26 +159,32 @@ fn foes(p: &mut P, me: &Fighter, facts: &DuneFacts) {
     });
 }
 
-fn ready(p: &mut P, name: &str, build: f64, left: i64) {
+fn estimate(p: &mut P, name: &str, build: f64, offer: &Offer, credits: i64) {
     p.el("div", &["apart about"], |p| {
         p.say("span", &["lit"], name);
-        p.say("span", &[if left < 0 { "bad" } else { "figure" }], &format!("Ready in {build} s, leaves {left}"));
+        let source = if offer.quoted { "Menu" } else { "List" };
+        let (tone, balance) = match offer.balance(credits) {
+            Some(n) if n < 0 => ("bad", format!("{source} · {} short", -n)),
+            Some(n) => ("figure", format!("{source} · {n} left")),
+            None => ("head", "Price unknown".into()),
+        };
+        p.say("span", &[tone], &format!("Base {build} s, {balance}"));
     });
 }
 
-fn about_unit(p: &mut P, r#type: i32, facts: &DuneFacts, credits: i64) {
-    let Some(unit) = facts.figures.units.get(r#type as usize) else { return };
-    ready(p, &unit.name, unit.build, credits - i64::from(unit.price));
+fn about_unit(p: &mut P, offer: &Offer, facts: &DuneFacts, credits: i64) {
+    let Some(unit) = facts.figures.units.get(offer.r#type as usize) else { return };
+    estimate(p, &unit.name, unit.build, offer, credits);
     if unit.fighter.reload != 0 && unit.fighter.harm != 0 {
         foes(p, &unit.fighter, facts);
     }
     p.say("div", &[], unit.words);
 }
 
-fn about_building(p: &mut P, s: &Sight, r#type: i32, facts: &DuneFacts) {
-    let me = s.views.status.houses.iter().find(|h| h.mine);
-    let (Some(b), Some(me)) = (facts.figures.buildings.get(r#type as usize), me) else { return };
-    ready(p, &title(r#type, &b.name), b.build, i64::from(me.credits) - i64::from(b.price));
+fn about_building(p: &mut P, me: &HouseStatus, offer: &Offer, facts: &DuneFacts) {
+    let r#type = offer.r#type;
+    let Some(b) = facts.figures.buildings.get(r#type as usize) else { return };
+    estimate(p, &title(r#type, &b.name), b.build, offer, i64::from(me.credits));
     let gun = b.turret();
     if r#type > 1 {
         let shoots = gun.map_or(String::new(), |g| format!(", harm {}, rate {}, reach {}", g.harm, g.shots_a_minute(), g.reach));
@@ -186,18 +208,22 @@ fn about_building(p: &mut P, s: &Sight, r#type: i32, facts: &DuneFacts) {
 }
 
 /// The page's message and its style: how the last request ended, or what the player can do.
-fn note<'a>(s: &Sight<'a>, none: bool) -> (&'a str, &'static str) {
+fn note<'a>(s: &Sight<'a>, parts: &[Part]) -> (&'a str, &'static str) {
     let note = &s.pages.build_note[..];
     if !note.is_empty() {
-        let well = note.starts_with("Chose ") || note.ends_with("menu is open.");
+        let well = went_well(note);
         return (note, if well { "head" } else { "bad" });
     }
     let words = if s.pages.busy {
         "Working… don't press anything."
-    } else if !none {
+    } else if parts.iter().any(|part| !part.offers.is_empty()) {
         ADVICE
+    } else if s.views.build.menu.open {
+        "No prices in this menu."
+    } else if !parts.is_empty() {
+        "Open a menu for prices."
     } else if s.views.map.on {
-        "None of your buildings can build."
+        "No buildings can take orders."
     } else {
         "Open a building's menu to build."
     };
@@ -216,19 +242,28 @@ pub fn build(p: &mut P, s: &Sight) {
         if !s.views.build.known {
             return p.say("div", &["head"], "Build buttons need the US cartridge.");
         }
+        let Some(me) = s.views.status.houses.iter().find(|h| h.mine) else {
+            return p.say("div", &["head"], "Build prices appear during a mission.");
+        };
+        let menu = visible_menu(s.views);
+        if s.views.build.menu.open && menu.is_none() {
+            return p.say("div", &["head"], "Open a building's menu for current prices.");
+        }
         let facts = s.views.facts.as_ref();
-        let credits = s.views.status.houses.iter().find(|h| h.mine).map_or(0, |h| i64::from(h.credits));
+        let credits = i64::from(me.credits);
         let parts = parts(s);
         let all = || parts.iter().flat_map(|part| &part.offers);
-        let has = |t: &i32| all().any(|o| o.r#type == *t);
-        let shown = [Some(s.pages.item), all().find(|o| o.lit).map(|o| o.r#type)].into_iter().flatten().find(has);
-        let shown = shown.or(all().next().map(|o| o.r#type));
-        let open = s.views.build.menu.open;
+        let offer = all().find(|o| o.r#type == s.pages.item).or_else(|| all().find(|o| o.lit)).or_else(|| all().next());
+        let shown = offer.map(|o| o.r#type);
         let mut y = 0.0;
+        if let Some(menu) = menu.filter(|_| s.pages.menu_has_order) {
+            p.say("div", &["head"], &format!("{} (order pending)", menu.building_name));
+            y += 1.15;
+        }
         for (n, part) in parts.iter().enumerate() {
             p.el("div", &["top"], |p| {
                 let purse = format!("Credits {credits}");
-                if open {
+                if menu.is_some() {
                     p.say("div", &["first figure"], &purse);
                 } else {
                     p.say("div", &["first head"], &part.heading);
@@ -265,17 +300,17 @@ pub fn build(p: &mut P, s: &Sight) {
             }
         }
         // The result of a tap goes above the figures, the general advice below them.
-        let (words, tone) = note(s, parts.is_empty());
+        let (words, tone) = note(s, &parts);
         let advice = words == ADVICE;
         if !advice {
             p.say("div", &[tone], words);
         }
         let units = parts.iter().rfind(|part| !part.offers.is_empty()).is_some_and(|part| part.units);
-        if let (Some(facts), Some(shown)) = (facts, shown) {
+        if let (Some(facts), Some(offer)) = (facts, offer) {
             if units {
-                about_unit(p, shown, facts, credits);
+                about_unit(p, offer, facts, credits);
             } else {
-                about_building(p, s, shown, facts);
+                about_building(p, me, offer, facts);
             }
         }
         p.el("div", &["foot head"], |p| {

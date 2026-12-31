@@ -33,7 +33,8 @@ fn small_print(k: &Kit, less: usize) -> String {
 }
 
 fn kit_of<'v>(v: &'v Views, m: &MemberView) -> Option<&'v Kit> {
-    v.kit.iter().find(|k| k.name == m.name)
+    // Names can repeat, and either reader can skip an incomplete record.
+    v.kit.iter().find(|k| k.slot == m.slot && k.name == m.name)
 }
 
 /// In layout units: a member's two large lines with the bar and the rule, a line of small print, and a letter of it.
@@ -52,10 +53,12 @@ fn fitting(v: &Views, room: Room) -> usize {
     (0..=LEAST).find(|&less| high(less) <= room.height / room.unit).unwrap_or(0)
 }
 
+pub const NOBODY: &str = "Choose a party to begin.";
+
 pub fn party(p: &mut P, v: &Views, room: Room) {
     p.el("div", &["wotes", "mates"], |p| {
         if v.party.is_empty() {
-            return p.say("div", &[], "Choose a party to begin.");
+            return p.say("div", &[], NOBODY);
         }
         let less = fitting(v, room);
         for m in &v.party {

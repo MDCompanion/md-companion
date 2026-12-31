@@ -3,6 +3,7 @@
 //! Retro's disassembly skdisasm, and each was looked up in this cartridge.
 
 pub mod act;
+pub mod added;
 pub mod game;
 mod land;
 pub mod level;
@@ -30,7 +31,8 @@ static PAGES: Pages = Pages {
     rows: &[THEME],
     squares: Squares { left: false, top: false },
     open: |with| {
-        let game = pages::Pages::new(&with.kept, with.screen.ratio, with.run);
+        let mut game = pages::Pages::new(&with.kept, with.screen.ratio, with.run);
+        game.read_look(with.rom);
         with.show(game)
     },
     earlier: Some(pages::earlier),

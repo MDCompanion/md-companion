@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! How the pages look. With the game's own look, names and headings are in its letters and sentences and figures in
-//! plain ones: its own are too odd to read a line in.
+//! Opening messages, names and headings follow the theme. Longer descriptions and figures use plain letters.
 
 pub const STYLE: &str = "
 .tje { height: 100%; width: 100%; box-sizing: border-box; display: flex; flex-direction: column; gap: calc(var(--mm) * 1.6); font-size: calc(var(--mm) * 5.2); line-height: 1.2; color: #ece7ff; }
 .tje .room { flex: 1 1 0; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: var(--mm); }
-.tje .wait { padding: calc(var(--mm) * 4); }
+.tje .wait { flex: none; padding: calc(var(--mm) * 4); }
 .tje .text, .tje .figure, .tje .column { font-family: plain; }
 .tje .text, .tje .pair, .tje .kind, .tje .food, .tje .beside, .tje .entry, .tje .wraps, .tje .ship, .tje .bar { flex: none; }
 .tje .pair { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; column-gap: calc(var(--mm) * 2); }
@@ -53,6 +52,13 @@ pub const STYLE: &str = "
 
 pub const LOOK: &str = "
 .look .tje { color: var(--gs-text); }
+.look .tje .orange, .look .tje .title { color: var(--gs-orange, var(--gs-text)); }
 .look .tje button, .look .tje .tick { background: var(--gs-back); color: var(--gs-text); border: 2px solid var(--gs-purple, var(--gs-text)); border-radius: 0; }
+.look .tje button { border-color: transparent; frame: var(--gs-button-fw); }
 .look .tje button.on { color: var(--gs-orange, var(--gs-text)); border-color: var(--gs-orange, var(--gs-text)); }
+.look .tje .piece { background: var(--gs-back); border-color: var(--gs-purple, var(--gs-text)); }
+.look .tje .piece.found { background: #45b36b; border-color: #45b36b; }
+.look .tje .piece.here { border-color: #ffd76a; }
+.look .tje .bar { box-sizing: border-box; background: var(--gs-back); border: 1px solid var(--gs-purple, var(--gs-text)); }
+.look .tje .picture { background: var(--gs-back); border: 2px solid var(--gs-purple, var(--gs-text)); }
 ";

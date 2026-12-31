@@ -143,7 +143,7 @@ const map: PagePanel<MapView> = {
       s.map = null;
       if (box.textContent !== text) box.replaceChildren(el("div", "wait", text));
     };
-    if (!at || !art) return wait("The map shows once a stage is under way.");
+    if (!at || !art) return wait("Maps appear during stages.");
     const take = (bytes: Uint8Array): void => {
       s.picture = artMapCanvas(bytes);
       s.key = art;

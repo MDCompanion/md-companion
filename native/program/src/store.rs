@@ -31,6 +31,9 @@ const UNFINISHED: &str = ".tmp";
 /// Checks whether the game would accept these bytes. The app can be paused in the middle of the game's own save.
 pub type Proof = fn(&[u8]) -> bool;
 
+/// Saves whose times are this close count as made at the same moment.
+pub(crate) const SAME_MOMENT_MS: u64 = 5000;
+
 /// The largest value that can be stored, far above any real save.
 pub const MOST: usize = 64 << 20;
 
@@ -85,6 +88,17 @@ enum Opened {
     None,
     Whole(Record),
     Damaged,
+}
+
+/// Whether the game with memory of `size` bytes is played with the save under the shared name, where `own` is the one under
+/// the name of that size: the later of the two. A save from another device got its number when it came here, so the times
+/// decide, and the numbers only where the times are close or one of them cannot be right.
+pub(crate) fn plays_shared(shared: Option<&Kept>, own: Option<&Kept>, size: usize) -> bool {
+    let Some(shared) = shared.filter(|kept| kept.bytes.len() == size) else { return false };
+    let Some(own) = own else { return true };
+    let latest = crate::disk::now() + SAME_MOMENT_MS;
+    let told = [shared, own].iter().all(|kept| kept.time > 0 && kept.time <= latest);
+    if told && shared.time.abs_diff(own.time) > SAME_MOMENT_MS { shared.time > own.time } else { shared.number > own.number }
 }
 
 /// Length and checksum, used to compare contents.
@@ -321,6 +335,32 @@ impl Store {
         read_in(self.disk(key), key, proof)
     }
 
+    /// The newest copy of this length, for a key whose newest copy has another length.
+    pub fn of_length(&self, key: &str, length: usize) -> Result<Option<Kept>, Trouble> {
+        let pair = self.open(key)?;
+        let fits = |i: &usize| matches!(&pair.ours[*i], Opened::Whole(r) if r.bytes.len() == length);
+        let newest = (0..2).filter(fits).max_by_key(|&i| pair.number(i)).map(Which::Ours);
+        let plain = (pair.bytes(Which::Plain).len() == length && length > 0).then_some(Which::Plain);
+        Ok(newest.or(plain).map(|which| pair.take(which)))
+    }
+
+    /// Where a cartridge's save of this length that comes from elsewhere belongs, by the rule of `Saves::cartridge_of`: never
+    /// over one of another length, and where both names hold one of this length, the one that is played. Any other key is
+    /// returned as it is.
+    pub fn place_of(&self, key: &str, length: usize) -> Result<String, Trouble> {
+        let Some((folder, _)) = key.rsplit_once('/').filter(|_| proof::is_cartridge(key)) else { return Ok(key.into()) };
+        let here = |key: &str| match self.get(key) {
+            Err(Trouble::Damaged) => Ok(None),
+            kept => kept,
+        };
+        let (own, shared) = (format!("{folder}/{}", proof::sized(length)), format!("{folder}/{}", proof::SHARED));
+        Ok(match (here(&own)?, here(&shared)?) {
+            (None, None) => key.into(),
+            (in_own, in_shared) if plays_shared(in_shared.as_ref(), in_own.as_ref(), length) => shared,
+            _ => own,
+        })
+    }
+
     pub fn set(&mut self, key: &str, bytes: &[u8]) -> Result<u64, Trouble> {
         self.set_proved(key, bytes, None, None)
     }
@@ -427,15 +467,16 @@ impl Store {
     }
 
     /// Renames damaged files, and those whose contents do not pass `fits`, after the player was told, so that the key can be
-    /// used again.
+    /// used again. One that can be the whole save of another edition stays where it is.
     pub fn put_aside(&mut self, key: &str, fits: impl Fn(&[u8]) -> bool) -> Result<(), Trouble> {
         let pair = self.open(key)?;
+        let of_no_use = |bytes: &[u8]| !fits(bytes) && !(proof::is_cartridge(key) && proof::can_be_whole(key, bytes.len()));
         let useless = |ours: &Opened| match ours {
             Opened::None => false,
-            Opened::Whole(r) => !fits(&r.bytes),
+            Opened::Whole(r) => of_no_use(&r.bytes),
             Opened::Damaged => true,
         };
-        let plain = pair.plain.as_ref().is_some_and(|(bytes, _)| bytes.is_empty() || !fits(bytes));
+        let plain = pair.plain.as_ref().is_some_and(|(bytes, _)| bytes.is_empty() || of_no_use(bytes));
         let disk = self.disk(key);
         for (end, useless) in [(ENDS[0], useless(&pair.ours[0])), (ENDS[1], useless(&pair.ours[1])), ("", plain)] {
             if !useless {

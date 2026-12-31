@@ -40,8 +40,18 @@ fn carried(ram: &[u8]) -> i32 {
     }
 }
 
-fn throws_left(jewels: i32, of: &Throw) -> i32 {
-    jewels / of.cost
+/// The page sees the running cartridge. Only suppress finite counts when the whole Tweak is in effect.
+pub fn keeps_jewels(rom: &[u8]) -> bool {
+    crate::game::TWEAKS.iter().flat_map(|t| t.choices).any(|choice| {
+        let patch = &choice.patch;
+        if patch.id != "infinite-jewels" || patch.edits.is_empty() {
+            return false;
+        }
+        patch.edits.iter().all(|edit| {
+            let shared::facts::Edit { at, put, .. } = *edit else { return false };
+            rom.get(at as usize..).is_some_and(|bytes| bytes.starts_with(put))
+        })
+    })
 }
 
 /// The records of the two pools with things that lie, stand and fly about.
@@ -128,8 +138,10 @@ pub struct Guardian {
     pub blows: i32,
     pub throws: i32,
     pub strong_throws: i32,
+    /// Hits left in Bartley's current set of spheres, zero when the count is unavailable.
+    pub hits_to_damage: i32,
 }
-say::fields!(Guardian { id, name, left, all, blows, throws, strong_throws });
+say::fields!(Guardian { id, name, left, all, blows, throws, strong_throws, hits_to_damage });
 
 struct Foe {
     /// Which part of it holds the strength.
@@ -195,15 +207,41 @@ fn until(left: i32, harm: i32) -> i32 {
     if harm > 0 { left / harm + 1 } else { 0 }
 }
 
-pub fn guardians(ram: &[u8]) -> Vec<Guardian> {
+/// The US game loads the sphere count less one at $2DD40. Only the hit that takes it below
+/// zero costs Bartley strength ($2E17E), using that hit's damage saved before scaling at $2DD82.
+fn bartley_hits(rom: &[u8], ram: &[u8], at: i32) -> i32 {
+    let set = ram.u16(at + 0x7a);
+    if rom.get(0x183..0x18d) != Some(b"T-95076-00".as_slice())
+        || rom.u16(0x18e) != 0xb7bd
+        || ram.u8(ROOM) != 0x34
+        || sub(ram, at) != 0
+        || !matches!(ram.u16(at + 0x4e), 8 | 9)
+        || !(1..=4).contains(&set)
+    {
+        return 0;
+    }
+    // The timer runs before the hit is accepted. Hide the count during recovery or a pending hit.
+    let time = ram.u32(at + 0x72) as i32;
+    let tick = ram.u32(at + 0x76) as i32;
+    if tick <= 0 || time < tick || ram.u8(at + 0x15) != 1 || ram.u16(at + 0x3c) != 0 {
+        return 0;
+    }
+    let hits = ram.u8(at + 0x6c) + 1;
+    let table = 0x2dd10;
+    let initial = rom.u8(table + rom.u16(table + set * 2) + 0x0b);
+    if (4..=6).contains(&initial) && hits <= initial { hits } else { 0 }
+}
+
+pub fn guardians(rom: &[u8], ram: &[u8]) -> Vec<Guardian> {
     let own = arms(ram);
     let room = ram.u8(ROOM);
     let guardian = |at: i32| {
         let foe = foe(ram, at)?;
         let kind = kind(ram, at);
         let (left, all) = (foe.read)(ram, at);
-        // A guardian that has fallen, or is not there yet, holds a figure of its own beyond its most.
-        if left < 1 || left > all {
+        let hits_to_damage = if kind == COUNTESS { bartley_hits(rom, ram, at) } else { 0 };
+        // Bartley can still take hits at exactly zero. Her defeat is marked by a negative word.
+        if left > all || (left == 0 && hits_to_damage == 0) {
             return None;
         }
         let times = if DOUBLE.contains(&(kind, room)) { 2 } else { 1 };
@@ -218,7 +256,7 @@ pub fn guardians(ram: &[u8]) -> Vec<Guardian> {
                 let hit = FACES_HIT[ram.u16(DIFFICULTY) as usize & 3];
                 ((left + hit - 1) / hit, 0, 0)
             }
-            // Her strength goes down with the spheres, not with the harm.
+            // A fresh set can start on timeout, so there is no total for the fight.
             COUNTESS => (0, 0, 0),
             _ => {
                 let strong = special.and_then(|s| s.strong.as_ref());
@@ -226,7 +264,7 @@ pub fn guardians(ram: &[u8]) -> Vec<Guardian> {
             }
         };
         let ghost = if foe.name == "Ghost knight" { "b" } else { "" };
-        Some(Guardian { id: format!("{kind:x}{ghost}"), name: foe.name, left, all, blows, throws, strong_throws })
+        Some(Guardian { id: format!("{kind:x}{ghost}"), name: foe.name, left, all, blows, throws, strong_throws, hits_to_damage })
     };
     objects(ram).filter_map(guardian).collect()
 }
@@ -265,40 +303,40 @@ pub fn hunter_table(hunter: i32) -> CompareTable {
 }
 
 /// Every special beside the others: harm, cost, throws left; and what the one lying there would change.
-pub fn weapon_table(a: &Arms, secrets: bool) -> CompareTable {
+pub fn weapon_table(a: &Arms, secrets: bool, keeps_jewels: bool) -> CompareTable {
     let own = &HUNTERS[a.hunter as usize];
     let strength = a.strength as usize;
-    let line = |label: String, t: &Throw, on: bool| CompareRow {
-        label,
-        cells: [t.harm, t.cost, throws_left(a.jewels, t)].map(cell).into(),
-        on: Some(on),
-        ..CompareRow::default()
-    };
     let mut rows = Vec::new();
     for (n, s) in (0..).zip(SPECIALS) {
         let on = n == a.special;
+        let after = a.change.as_ref().is_some_and(|c| c.after == n);
+        let line = |label: String, t: &Throw| {
+            let mut cells = vec![cell(t.harm), cell(t.cost)];
+            if !keeps_jewels {
+                let when = if on { "Now " } else if after { "After " } else { "" };
+                cells.push(cell(format!("{when}{}", a.jewels / t.cost)));
+            }
+            CompareRow { label, cells, on: Some(on), ..CompareRow::default() }
+        };
         match (&s.strong, s.plain.does) {
             (Some(strong), _) => {
-                rows.push(line(s.name.into(), &s.plain, on));
-                rows.push(line(format!("Strong: {}", strong.does.unwrap_or("")), strong, on));
+                rows.push(line(s.name.into(), &s.plain));
+                rows.push(line(format!("Strong: {}", strong.does.unwrap_or("")), strong));
             }
-            (None, does) => rows.push(line(format!("{}: {}", s.name, does.unwrap_or("")), &s.plain, on)),
+            (None, does) => rows.push(line(format!("{}: {}", s.name, does.unwrap_or("")), &s.plain)),
         }
     }
     let special = |n: i32| &SPECIALS[n as usize];
-    let worth = |n: i32| {
-        let plain = &special(n).plain;
-        format!("harm {}, throws {}", plain.harm, throws_left(a.jewels, plain))
-    };
+    let carried = SPECIALS.get(a.special as usize).map_or("None", |s| s.name);
     // What lies there matters now; the way to the flame can wait.
     let note = match &a.change {
         Some(c) if c.after == a.special => "You carry it already.".into(),
-        Some(c) => {
-            let now = if a.special >= 0 { format!("Now {}. ", worth(a.special)) } else { String::new() };
-            let name = if c.after == c.lies { String::new() } else { format!("{}, ", special(c.after).name) };
-            let lost = if c.lost >= 0 { format!(" {} is lost.", special(c.lost).name) } else { String::new() };
-            format!("{now}After: {name}{}.{lost}", worth(c.after))
+        Some(c) if c.lost >= 0 => {
+            let lost = special(c.lost);
+            format!("You lose {}. Regular throw damage goes from {} to {}.",
+                lost.name, lost.plain.harm, special(c.after).plain.harm)
         }
+        Some(c) => format!("Regular throw damage is {}.", special(c.after).plain.harm),
         None if secrets && a.crest != 0 => {
             format!("A crest is in candle {} from now. Candles with specials do not count.", a.crest)
         }
@@ -312,13 +350,19 @@ pub fn weapon_table(a: &Arms, secrets: bool) -> CompareTable {
     };
     CompareTable {
         title: format!("{} {} of 4", own.weapon, a.strength + 1),
-        sub: format!("Harm {}, reach {}. {next}", own.harm[strength], own.reach[strength]),
-        price: format!("Jewels {}", a.jewels),
+        sub: format!("Damage {}, reach {}. {next}", own.harm[strength], own.reach[strength]),
+        price: if keeps_jewels { format!("Jewels {} (no cost)", a.jewels) } else { format!("Jewels {}", a.jewels) },
         layout: "many",
-        heads: ["Harm", "Jewels", "Throws"].map(String::from).into(),
+        heads: if keeps_jewels {
+            ["Damage", "Usual cost"].map(String::from).into()
+        } else {
+            ["Damage", "Cost", "Throws"].map(String::from).into()
+        },
         rows,
+        // Narrow layouts can omit notes. Keep both sides of the choice in the verdict.
         verdict: match &a.change {
-            Some(c) => format!("On the way: {}", special(c.lies).name),
+            Some(c) if c.after != c.lies => format!("Now: {carried}. After taking {}: Flame", special(c.lies).name),
+            Some(c) => format!("Now: {carried}. After pickup: {}", special(c.after).name),
             None if a.special < 0 => "No special carried".into(),
             None => format!("You carry: {}", special(a.special).name),
         },

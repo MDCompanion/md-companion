@@ -4,6 +4,7 @@
 
 mod art;
 mod cards;
+mod first;
 mod map;
 mod style;
 
@@ -13,7 +14,7 @@ use art::Art;
 use mdpages::gamestyle::StyleWatch;
 use mdpages::map::MapView;
 use mdpages::ui::{Gesture, Look, Page, Unseen};
-use mdpages::{Act, Console, Entry, Game, Kept, Room, Shelf, Style, Wanted};
+use mdpages::{Act, Console, Entry, Game, Kept, Now, Room, Shelf, Style, Wanted};
 use shared::pages::PictureShown;
 use shared::watched::Watched;
 use shared::fnv;
@@ -142,6 +143,14 @@ impl Pages {
         }
     }
 
+    pub(crate) fn with_rom(mut self, rom: &[u8]) -> Self {
+        self.build = builds::of(rom);
+        if let Some(look) = self.build.and_then(|build| first::read(rom, build)) {
+            self.look.start_with(look);
+        }
+        self
+    }
+
     fn page_of(&self, list: List) -> usize {
         self.turned[list as usize]
     }
@@ -220,6 +229,18 @@ impl Game for Pages {
         self.look.look()
     }
 
+    fn added_now(&self, key: &str) -> Now {
+        // The pages only say which cartridge they need where its tables do not read.
+        if self.build.is_none() || self.last.as_ref().is_some_and(|v| v.other_version) {
+            return Now::Absent;
+        }
+        match key {
+            "fog" => Now::Chosen(if self.watched.view.hidden { "On" } else { "Off" }.into()),
+            "rooms" => Now::Chosen(if self.rooms { "Rooms" } else { "Map" }.into()),
+            _ => Now::Unknown,
+        }
+    }
+
     fn entries(&self) -> Vec<Entry> {
         let all = [("status", "Status"), ("map", "Map"), ("gear", "Gear"), ("pack", "Pack"), ("shop", "Shop")];
         all.map(|(id, title)| Entry::new(id, title)).into()
@@ -237,7 +258,8 @@ impl Game for Pages {
             guide.battle.as_ref()?;
             "status"
         };
-        Some(Wanted { page, scene: "" })
+        // With a scene the status in a boss fight is a page that goes again.
+        Some(Wanted { page, scene: page })
     }
 
     fn pictures(&self, shelf: &mut Shelf<Ask>) {

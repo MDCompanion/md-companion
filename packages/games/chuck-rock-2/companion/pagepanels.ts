@@ -63,13 +63,13 @@ const map: PagePanel<MapView> = {
       root.replaceChildren(box);
     }
     if (!at || !art) {
-      box.replaceChildren(el("div", "wait", at ? "Drawing the stage…" : "Start a game to see the map of the stage."));
+      box.replaceChildren(el("div", "wait", at ? "Drawing the stage…" : "Enter a stage."));
       return;
     }
     if (at.dark && !lit) {
       if (box.querySelector(".hidden")) return;
       const wait = el("div", "wait hidden");
-      wait.append(el("p", "", "This cave is dark: the game shows only what is round Chuck Junior."), lamp(false, tools?.act));
+      wait.append(el("p", "", "Dark cave. Only the area around Chuck Junior is visible."), lamp(false, tools?.act));
       box.replaceChildren(wait);
       return;
     }

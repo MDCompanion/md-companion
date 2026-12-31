@@ -2,6 +2,7 @@
 //! The host on Linux, for handhelds without a window system: one thread that polls the file descriptors of KMS, the
 //! input devices and the signals.
 
+mod folder;
 mod input;
 mod panels;
 mod speaker;
@@ -11,7 +12,7 @@ use crate::pace::{monotonic, Pace};
 use crate::pad::Pad;
 use crate::picture::Graphics;
 use crate::speaker::Speaker;
-use crate::{note, About, Ask, Event, How, Make, Next, Screen, Shell, Step};
+use crate::{note, About, Ask, Entry, Event, How, Make, Next, Screen, Shell, Step};
 use input::{Action, Input};
 use panels::Panels;
 use speaker::Stream;
@@ -57,6 +58,10 @@ impl Shell for Linux {
     fn give_way(&self) {
         // SAFETY: 0 is the calling thread, 10 the priority of background work.
         unsafe { setpriority(0, 0, 10) };
+    }
+
+    fn list(&self, folder: &str) -> io::Result<Vec<Entry>> {
+        folder::list(folder)
     }
 
     fn open(&self, file: &str, how: How) -> io::Result<File> {
@@ -218,7 +223,11 @@ pub fn run(mut about: About, make: Make) -> Result<(), String> {
                 }
                 Ask::PickFolder { tag, .. } | Ask::PickFile { tag } => program.event(Event::Picked { tag, place: None }),
                 Ask::SaveAs { tag, name, .. } => {
-                    let place = shell.files.join(name).to_str().map(String::from);
+                    // A backup made earlier on the same day has the same name. It stays.
+                    let (stem, end) = name.rsplit_once('.').unwrap_or((name.as_str(), "txt"));
+                    let free = (2..).map(|n| format!("{stem}-{n}.{end}"));
+                    let place = std::iter::once(name.clone()).chain(free).map(|name| shell.files.join(name)).find(|place| !place.exists());
+                    let place = place.and_then(|place| place.to_str().map(String::from));
                     program.event(Event::Picked { tag, place });
                 }
                 Ask::SecondScreen(_) | Ask::Forget { .. } | Ask::Sixty(_) | Ask::ScreenSleep(_) | Ask::Type(_) => {}

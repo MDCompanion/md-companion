@@ -78,4 +78,4 @@ export const OTHER_COPY_LOADED = "Autosave is off until you save a state.";
 export const OTHER_COPY_PAUSED = "Paused: you loaded a save from another version. Save a state to go on.";
 /** At start, in place of loading it. */
 export const OTHER_COPY_EXIT =
-  "The Exit state is from another version of the game, so it was not loaded: it is in All states until you leave the game.";
+  "The Exit state is from another version of the game. It was not loaded. Find it under All states until you leave the game.";

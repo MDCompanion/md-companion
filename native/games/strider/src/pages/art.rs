@@ -7,7 +7,8 @@ use mdpages::artmap::{brightness, Facts};
 use mdpages::console::colour;
 use mdpages::gamestyle::{read_from, Source, StyleFacts};
 use mdpages::ui::{contrast, Colour, Look};
-use mdpages::{Console, Shelf};
+use mdpages::unpack::nemesis;
+use mdpages::{Bytes, Console, Shelf};
 use widescreen::Machine;
 
 #[derive(Default)]
@@ -115,6 +116,9 @@ const BAR_FONT: usize = 0x680;
 const BAR_BACK: usize = 0x6ff;
 /// What they are. The hero's picture and the health bar are left out.
 const BAR: &[u8] = b"0123456789-:TIMEPAUSHRBN     CDF";
+/// The same tiles in the cartridge, packed, and the first palette line of play.
+const BAR_AT: usize = 0x4e24e;
+const LINE_AT: usize = 0x4fd98;
 /// Colours of the first palette line: the letters, their drop shadow, and the bar.
 const INK: u8 = 12;
 const SHADOW: u8 = 10;
@@ -160,44 +164,124 @@ fn drawn(rows: &[u8; 7]) -> [u8; 32] {
     })
 }
 
-/// The bar's letters laid out by ASCII with the drawn ones. None on another screen, or in a fade.
+/// The bar as the console shows it. None on another screen, or in a fade.
 fn read(c: &Console) -> Option<Look> {
-    let own = |tile: usize| &c.vdp.vram[tile * 32..][..32];
+    let own = |tile: usize, count: usize| &c.vdp.vram[tile * 32..][..count * 32];
+    laid(own(BAR_FONT, BAR.len()), own(BAR_BACK, 1), &c.vdp.cram)
+}
+
+/// The bar from the cartridge. Its empty tile is all of one colour.
+fn from_rom(rom: &[u8]) -> Option<Look> {
+    let bar = nemesis(rom, BAR_AT, BAR.len()).filter(|bar| bar.len() == BAR.len() * 32)?;
+    let line = rom.get(LINE_AT..)?.get(..32)?;
+    let cram = std::array::from_fn(|n| if n < 16 { line.u16(n * 2) as u16 } else { 0 });
+    laid(&bar, &[BACK << 4 | BACK; 32], &cram).map(both_cases)
+}
+
+/// The bar's letters laid out by ASCII with the drawn ones.
+fn laid(bar: &[u8], back: &[u8], cram: &[u16; 64]) -> Option<Look> {
+    let own = |n: usize| &bar[n * 32..][..32];
     let mut vram = vec![0; 0x10000];
     let mut lay = |letter: u8, dots: &[u8]| vram[(FONT + usize::from(letter - b' ')) * 32..][..32].copy_from_slice(dots);
-    lay(b' ', own(BAR_BACK));
+    lay(b' ', back);
     for (n, &letter) in BAR.iter().enumerate().filter(|(_, letter)| **letter != b' ') {
-        lay(letter, own(BAR_FONT + n));
+        lay(letter, own(n));
     }
     // The game writes it so.
-    lay(b'O', own(BAR_FONT));
+    lay(b'O', own(0));
     DRAWN.iter().for_each(|(letter, rows)| lay(*letter, &drawn(rows)));
-    let look = read_from(&FACTS, &Source { vram: &vram, cram: &c.vdp.cram, reg: &[0; 24] })?;
+    let look = read_from(&FACTS, &Source { vram: &vram, cram, reg: &[0; 24] })?;
     (contrast(look.text, look.back) >= 4.5).then_some(look)
+}
+
+/// The options screen keeps a whole font in the bar's colours: figures from this tile, then the capitals and marks.
+const FULL: usize = 66;
+/// How many of its tiles are read, up to the question mark.
+const FULL_TILES: usize = 44;
+/// Glyphs that the bar and that font draw alike, as places in each. By them the font is known.
+const ALIKE: [(usize, usize); 12] =
+    [(0, 0), (1, 1), (13, 18), (14, 22), (15, 14), (16, 25), (18, 30), (19, 28), (20, 17), (21, 27), (22, 11), (23, 23)];
+/// The marks taken from it, at their places.
+const FULL_MARKS: [(usize, char); 4] = [(39, ','), (40, '.'), (41, '!'), (43, '?')];
+
+/// The letters of the whole font, if it stands in video memory. `bar` is the status bar's tiles from the cartridge.
+fn full_font(vram: &[u8], bar: &[u8]) -> Option<Vec<(char, [u8; 16])>> {
+    let font = vram.get(FULL * 32..(FULL + FULL_TILES) * 32)?;
+    let tile = |n: usize| &font[n * 32..][..32];
+    if !ALIKE.iter().all(|&(b, f)| bar.get(b * 32..(b + 1) * 32) == Some(tile(f))) {
+        return None;
+    }
+    let capitals = ('0'..='9').chain('A'..='Z').enumerate();
+    let mut letters = Vec::new();
+    for (n, letter) in capitals.chain(FULL_MARKS) {
+        let mut rows = [0u8; 16];
+        for (i, &two) in tile(n).iter().enumerate() {
+            for (x, dot) in [(i % 4 * 2, two >> 4), (i % 4 * 2 + 1, two & 15)] {
+                match dot {
+                    INK => rows[i / 4] |= 0x80 >> x,
+                    SHADOW | BACK => {}
+                    _ => return None,
+                }
+            }
+        }
+        if rows == [0; 16] {
+            return None;
+        }
+        letters.push((letter, rows));
+        if letter.is_ascii_uppercase() {
+            letters.push((letter.to_ascii_lowercase(), rows));
+        }
+    }
+    Some(letters)
+}
+
+/// The whole font's letters in place of the bar's and the drawn ones.
+fn dress(look: &mut Look, full: &[(char, [u8; 16])]) {
+    look.letters.retain(|l| !full.iter().any(|f| f.0 == l.0));
+    look.letters.extend_from_slice(full);
 }
 
 /// Frames from one look at the bar to the next.
 const EVERY: u64 = 30;
 
-/// The look, taken when two readings one after another are the same.
+/// The look: the cartridge's, or the bar's once two readings one after another show others of its colours. The letters
+/// are the bar's and the drawn ones until the options screen's whole font has been read.
 #[derive(Default)]
 pub struct LookWatch {
+    /// The bar's tiles from the cartridge, to know the whole font by.
+    bar: Vec<u8>,
+    full: Vec<(char, [u8; 16])>,
     last: Option<Look>,
     look: Option<Look>,
 }
 
 impl LookWatch {
+    pub fn start_with(&mut self, rom: &[u8]) {
+        self.bar = nemesis(rom, BAR_AT, BAR.len()).unwrap_or_default();
+        self.look = from_rom(rom);
+    }
+
     pub fn look(&self) -> Option<&Look> {
         self.look.as_ref()
     }
 
     pub fn after_frame(&mut self, c: &Console) {
-        if c.frame % EVERY != 0 || !play_layout(c.vdp) {
+        if c.frame % EVERY != 0 {
+            return;
+        }
+        if self.full.is_empty() {
+            if let Some(full) = full_font(&c.vdp.vram[..], &self.bar) {
+                self.full = full;
+                self.look.iter_mut().for_each(|look| dress(look, &self.full));
+            }
+        }
+        if !play_layout(c.vdp) {
             return;
         }
         let look = read(c);
         if look.is_some() && look == self.last && self.look.as_ref().map(shades) != look.as_ref().map(shades) {
             self.look = look.clone().map(both_cases);
+            self.look.iter_mut().for_each(|look| dress(look, &self.full));
         }
         self.last = look;
     }
@@ -224,5 +308,33 @@ mod tests {
         assert_eq!(blank_tile(&vram), 0x7ff);
         vram[96..128].fill(0);
         assert_eq!(blank_tile(&vram), 3);
+    }
+
+    #[test]
+    fn a_cartridge_without_the_bar_gives_no_look() {
+        assert!(from_rom(&[]).is_none());
+        assert!(from_rom(&vec![0; 0x100000]).is_none());
+    }
+
+    #[test]
+    fn the_whole_font_is_taken_only_beside_the_bar() {
+        let tile = |n: usize| {
+            let mut tile = [BACK << 4 | BACK; 32];
+            tile[0] = INK << 4 | SHADOW;
+            tile[1 + n % 31] = INK << 4 | INK;
+            tile
+        };
+        let bar: Vec<u8> = (0..BAR.len()).flat_map(tile).collect();
+        let mut vram = vec![0; 0x10000];
+        for n in 0..FULL_TILES {
+            let like = ALIKE.iter().find(|a| a.1 == n).map_or(100 + n, |a| a.0);
+            vram[(FULL + n) * 32..][..32].copy_from_slice(&tile(like));
+        }
+        let letters = full_font(&vram, &bar).unwrap();
+        assert_eq!(letters.len(), 10 + 2 * 26 + 4);
+        assert_eq!(letters.iter().find(|l| l.0 == 'g').unwrap().1[0], 0x80);
+        assert!(full_font(&vram, &[]).is_none());
+        vram[(FULL + 18) * 32] = 0;
+        assert!(full_font(&vram, &bar).is_none());
     }
 }

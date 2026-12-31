@@ -197,7 +197,7 @@ impl Disk for Tree<'_> {
 
 #[cfg(test)]
 #[path = "../tests/folder/mod.rs"]
-mod folder;
+pub(crate) mod folder;
 
 #[cfg(test)]
 mod tests {

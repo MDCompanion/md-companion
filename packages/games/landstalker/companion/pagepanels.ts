@@ -77,7 +77,7 @@ export const HEIGHTS_DISPLAY: PanelDisplaySetting = {
   ],
   normal: "room",
   hint: () =>
-    "The room's: lighter ground is higher. From Nigel: teal is level with where he is, green is ground or a thing no more than one jump higher, dark is too high, blue is lower. It compares heights only, not how far away a ledge is.",
+    "In the room view, lighter ground is higher. From Nigel uses teal for level, green for up to one jump higher, dark for too high and blue for lower. Check the distance too.",
   changed: (value) => {
     heightsFallback = value;
   },

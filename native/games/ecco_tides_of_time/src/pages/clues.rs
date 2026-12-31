@@ -45,7 +45,7 @@ pub fn clues(p: &mut Page<Act<Ask>>, views: &TidesViews, forgets: bool) {
             let note = if views.swim.map.on {
                 "Nothing heard in this level yet. What the game tells Ecco here is kept to read again."
             } else {
-                "No clues here: they show while Ecco swims in a level."
+                "Clues appear as Ecco swims through a level."
             };
             p.say("div", &["note"], note);
         }

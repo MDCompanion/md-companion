@@ -71,7 +71,8 @@ pub struct Line {
     pub does: Does,
     pub label: String,
     pub detail: String,
-    /// A note in another colour, such as "Likely supported".
+    pub primary: bool,
+    /// A note in another colour, such as "Name match".
     pub note: String,
     pub tick: Option<bool>,
     /// For a message that cannot be pressed: whether it reports success.
@@ -79,8 +80,8 @@ pub struct Line {
 }
 
 impl Line {
-    fn new(does: Does, label: impl Into<String>, detail: impl Into<String>) -> Line {
-        Line { does, label: label.into(), detail: detail.into(), note: String::new(), tick: None, good: None }
+    pub(crate) fn new(does: Does, label: impl Into<String>, detail: impl Into<String>) -> Line {
+        Line { does, label: label.into(), detail: detail.into(), primary: false, note: String::new(), tick: None, good: None }
     }
 
     fn words(label: &str, good: bool) -> Line {
@@ -178,19 +179,19 @@ impl Files {
         let all_ticked = !files.is_empty() && files.iter().all(|f| self.ticked.contains(&f.path));
         let shown = files.len();
         lines.extend(files.into_iter().map(|file| Line {
-            note: if file.likely { "Likely supported".into() } else { String::new() },
+            note: if file.likely { "Name match".into() } else { String::new() },
             tick: Some(self.ticked.contains(&file.path)),
             ..Line::new(Does::Tick(file.path.clone()), &file.path[self.dir.len()..], size(file.size))
         }));
         if lines.is_empty() {
-            lines.push(Line::new(Does::Nothing, "No game file here matches.", ""));
+            lines.push(Line::new(Does::Nothing, "No game files match.", ""));
         }
         let ticked = thousands(self.ticked.len());
         Sheet {
             title,
             tools: vec![
-                Line::new(Does::Box, if self.text.is_empty() { "Type part of a name" } else { &self.text }, ""),
-                Line::new(Does::LikelyOnly, if self.likely_only { "Show every game file" } else { "Show only likely supported" }, ""),
+                Line::new(Does::Box, if self.text.is_empty() { "Search by name" } else { &self.text }, ""),
+                Line::new(Does::LikelyOnly, if self.likely_only { "Show all files" } else { "Name matches only" }, ""),
                 Line::new(Does::TickShown, if all_ticked { "Untick all shown".into() } else { format!("Tick all shown ({})", thousands(shown)) }, ""),
             ],
             lines,
@@ -267,40 +268,63 @@ impl Form {
         }
     }
 
-    pub fn sheet(&self, program: &dyn Program, files: &Files, sort: &str) -> Sheet {
+    pub fn sheet(&self, program: &dyn Program, files: &Files, sort: &str, first_add: Option<&str>) -> Sheet {
         let facts = program.facts();
         let have_games = !facts.list.games.is_empty();
         let title = |id: &str| facts.list.games.iter().find(|g| g.id == id).map_or(String::new(), |g| g.title.clone());
-        let back_line = if have_games { Line::new(Does::ToGames, "Back to the games", "") } else { Line::new(Does::Open(Form::Add), "Add games", "") };
+        let back_line = if have_games { Line::new(Does::ToGames, "Back", "") } else { Line::new(Does::Open(Form::Add), "Back", "") };
         let quit = Line::new(Does::Open(Form::Quit), "Quit app", "");
         let cancel = |words: &str| Line::new(Does::Back, words, "");
         match self {
             // The page hides the list and the line under it, for example why a file from a frontend did not open.
-            Form::Add => Sheet { said: facts.list.line.clone(), ..add(&facts.folder, have_games, facts.device.picks, quit) },
+            Form::Add => {
+                let another = facts.device.picks && facts.device.android && program.settings().raw("device.romFolder").is_some();
+                let mut sheet = add(&facts.folder, have_games, facts.device.picks, quit, first_add, another);
+                if facts.carry.older {
+                    sheet.lines.insert(sheet.lines.len().saturating_sub(2), Line::new(
+                        Does::Open(Form::Saves), "Saves", "Copy saves from the older app.",
+                    ));
+                }
+                Sheet { said: facts.list.line.clone(), ..sheet }
+            }
+            #[cfg(windows)]
+            Form::Saves if facts.carry.older => Sheet {
+                title: "Saves".into(),
+                lines: vec![
+                    Line::new(Does::Tell(Chosen::CopyOlder), "Copy saves from the older app",
+                        "Choose its folder or its Saves folder. Review the list before copying. The original stays unchanged."),
+                    back_line, quit,
+                ],
+                said: facts.carry.said.clone(),
+                back: Some("Back"),
+                ..Sheet::default()
+            },
             Form::Saves => {
                 let carry = &facts.carry;
                 let mut lines = vec![
-                    Line::new(Does::Tell(Chosen::ExportSaves), "Export saves", "Choose where the file goes."),
-                    Line::new(Does::Tell(Chosen::ImportSaves), "Import saves", "Choose a saves file. Saves it doesn't hold are kept."),
+                    Line::new(Does::Tell(Chosen::ExportSaves), "Export saves", "Back up before uninstalling. Game files aren't included."),
+                    Line::new(
+                        Does::Tell(Chosen::ImportSaves),
+                        "Import saves",
+                        "Choosing a file starts importing saves and settings right away. \
+                         Older local saves may be replaced without asking. Saves missing from the backup stay.",
+                    ),
                 ];
                 if carry.undo {
-                    let detail = "Puts back the saves it replaced. What you have saved since stays.";
-                    lines.push(Line::new(Does::Tell(Chosen::UndoImport), "Undo the last import", detail));
+                    let detail = "Restores replaced saves. Keeps later progress and current settings.";
+                    lines.push(Line::new(Does::Tell(Chosen::UndoImport), "Undo last import", detail));
                 }
                 if let Some(folder) = &carry.folder {
                     let (does, detail) = if folder.is_empty() {
-                        let detail = "Off. Choose a folder to sync with the PC program's Saves folder (with Syncthing, say).";
-                        (Does::Tell(Chosen::SavesFolder(true)), detail.to_string())
+                        (Does::Tell(Chosen::SavesFolder(true)), "Off".into())
                     } else {
-                        let detail = format!("On: {folder}. A sync app can keep it matched with the PC program's Saves folder.");
-                        (Does::Open(Form::StopSavesFolder), detail)
+                        (Does::Open(Form::StopSavesFolder), folder.clone())
                     };
-                    lines.push(Line::new(does, "Keep saves in a folder too", detail));
+                    lines.push(Line::new(does, "Sync folder", detail));
                 }
                 lines.extend([back_line, quit]);
                 Sheet {
-                    title: "Saves: export and import".into(),
-                    text: vec![Block::Words("One file holds every game's saves, save states, autosaves, panel records and settings (no ROMs). Export it before removing the app, or to move to another device.".into())],
+                    title: "Saves".into(),
                     lines,
                     said: carry.said.clone(),
                     back: Some("Back"),
@@ -308,9 +332,9 @@ impl Form {
                 }
             }
             Form::About => {
-                let licences = Line::new(Does::Open(Form::Licences), "Licences", "The app's own, and those of what it is built with.");
+                let licences = Line::new(Does::Open(Form::Licences), "Licences", "");
                 let lines = vec![licences, back_line, quit];
-                Sheet { title: "About".into(), text: about(&facts.device.version), lines, back: Some("Back"), ..Sheet::default() }
+                Sheet { title: "About".into(), text: about(facts), lines, back: Some("Back"), ..Sheet::default() }
             }
             Form::Licences => {
                 let line = |(n, work): (usize, &crate::licences::Work)| Line::new(Does::Open(Form::Licence(n)), work.name, work.licence);
@@ -319,32 +343,34 @@ impl Form {
             }
             Form::Licence(n) => {
                 let Some(work) = WORKS.get(*n) else { return Sheet::default() };
-                let tools = vec![Line::new(Does::Back, "Back to the licences", "")];
+                let tools = vec![Line::new(Does::Back, "Back", "")];
                 Sheet { title: work.name.into(), text: work.words(), tools, back: Some("Back"), ..Sheet::default() }
             }
             Form::Menu => {
                 let words = |kept: &str| SORTS.iter().find(|(v, _)| *v == kept).map_or("", |(_, w)| w);
                 let other = if sort == "recent" { "title" } else { "recent" };
                 let way = if facts.device.own_pad {
-                    "Select with Start"
+                    "Select + Start"
                 } else if facts.device.touch {
-                    "the button with three lines"
+                    "the menu icon"
                 } else {
                     "Esc"
                 };
                 let mut lines = vec![
                     Line::new(Does::Open(Form::Add), "Add games", ""),
-                    Line::new(Does::Open(Form::Saves), "Export or import saves", ""),
+                    Line::new(Does::Open(Form::Saves), "Saves", ""),
                     Line::new(Does::Sort, format!("Sort: {}", words(sort)), format!("Change to {}", words(other))),
+                    Line::new(Does::Tell(Chosen::CheckUpdates), "Check for updates", format!("Installed {}", facts.device.version)),
                     Line::new(Does::Open(Form::About), "About", ""),
                     quit,
-                    cancel("Back to the games"),
+                    cancel("Back"),
                 ];
-                lines.retain(|line| facts.device.picks || line.does != Does::Open(Form::Saves));
+                lines.retain(|line| facts.device.picks || facts.carry.older || line.does != Does::Open(Form::Saves));
+                lines.retain(|line| facts.device.updates || line.does != Does::Tell(Chosen::CheckUpdates));
                 Sheet {
                     title: "Menu".into(),
                     lines,
-                    said: format!("In a game: {way}, then Change game, comes back here."),
+                    said: format!("Return from a game with {way}, then Change game."),
                     back: Some("Back"),
                     ..Sheet::default()
                 }
@@ -353,8 +379,8 @@ impl Form {
                 let copies = facts.list.copies.iter().find(|(id, _)| id == game).map_or(&[][..], |(_, c)| c);
                 let copies = copies.iter().enumerate().map(|(n, words)| Line::new(Does::TellAndClose(Chosen::Play(game.clone(), n)), words, ""));
                 Sheet {
-                    title: format!("{}: which copy?", title(game)),
-                    lines: copies.chain([cancel("Back to the games")]).collect(),
+                    title: format!("Which copy of {}?", title(game)),
+                    lines: copies.chain([cancel("Back")]).collect(),
                     back: Some("Back"),
                     ..Sheet::default()
                 }
@@ -370,13 +396,18 @@ impl Form {
             },
             Form::RemoveSure { game, saves_too } => {
                 let folder = facts.carry.folder.as_deref().is_some_and(|folder| !folder.is_empty());
-                let shared = if folder { "Those in your saves folder stay, and come back when you add the game again." } else { "" };
-                let words = "Your ROM file stays in its folder. Saves and save states are kept unless you tick the box, so adding it again carries on.";
+                let shared = if folder { " Synced saves return when you add the game again." } else { "" };
+                let effect = if *saves_too {
+                    "Removing this game deletes local saves, states and companion records."
+                } else {
+                    "Leave the box unticked to keep saves, states and companion records."
+                };
+                let words = format!("Your ROM stays. {effect}{shared}");
                 Sheet {
                     title: format!("Remove {} from the list?", title(game)),
-                    text: vec![Block::Words(words.into())],
+                    text: vec![Block::Words(words)],
                     lines: vec![
-                        Line { tick: Some(*saves_too), ..Line::new(Does::TickSaves, "Also remove its saves and states", shared) },
+                        Line { tick: Some(*saves_too), ..Line::new(Does::TickSaves, "Delete local saves and states", "") },
                         Line::new(Does::TellAndClose(Chosen::Remove { game: game.clone(), saves_too: *saves_too }), "Remove", ""),
                         cancel("Cancel"),
                     ],
@@ -393,9 +424,9 @@ impl Form {
             Form::StopSavesFolder => {
                 let folder = facts.carry.folder.as_deref().unwrap_or("");
                 Sheet {
-                    title: "Stop keeping saves in the folder?".into(),
-                    text: vec![Block::Words(format!("The files already in {folder} stay where they are. Saves here are kept."))],
-                    lines: vec![Line::new(Does::TellAndClose(Chosen::SavesFolder(false)), "Stop", ""), cancel("Cancel")],
+                    title: "Stop syncing saves?".into(),
+                    text: vec![Block::Words(format!("Saves stay on this device and in {folder}."))],
+                    lines: vec![Line::new(Does::TellAndClose(Chosen::SavesFolder(false)), "Stop syncing", ""), cancel("Cancel")],
                     back: Some("Back"),
                     ..Sheet::default()
                 }
@@ -414,9 +445,13 @@ impl Form {
     pub fn start(&self, sheet: &Sheet) -> usize {
         let find = |does: &dyn Fn(&Does) -> bool| sheet.all().position(|l| does(&l.does));
         match self {
-            Form::Add => find(&|d| *d == Does::AddFiles).or_else(|| find(&|d| *d != Does::Nothing)),
+            Form::Add => {
+                find(&|d| *d == Does::AddFiles).or_else(|| find(&|d| ![Does::Nothing, Does::Tell(Chosen::BiosFolder)].contains(d)))
+            }
             Form::RemoveSure { .. } | Form::Quit | Form::StopSavesFolder => find(&|d| *d == Does::Back),
             Form::Asked { .. } => sheet.stops().last().copied(),
+            // Past the message that a short window puts first.
+            Form::Menu => find(&|d| *d != Does::Open(Form::Menu)),
             Form::Files => find(&|d| matches!(d, Does::Up | Does::Into(_) | Does::Tick(_))),
             _ => None,
         }
@@ -425,18 +460,27 @@ impl Form {
 }
 
 /// Add games: the ROM folder, its files, and the result of adding them.
-fn add(folder: &Folder, have_games: bool, picks: bool, quit: Line) -> Sheet {
+fn add(folder: &Folder, have_games: bool, picks: bool, quit: Line, first_add: Option<&str>, another: bool) -> Sheet {
     let mut sheet = Sheet { title: "Add games".into(), back: have_games.then_some("Back"), ..Sheet::default() };
     if let Some((done, all, name)) = &folder.adding {
         sheet.text = vec![Block::Words(format!("Adding {} of {}: {name}", thousands((done + 1).min(*all)), thousands(*all)))];
-        sheet.lines = vec![Line::new(Does::Tell(Chosen::StopAdding), "Stop adding", "Games added so far are kept.")];
+        sheet.lines = vec![Line::new(Does::Tell(Chosen::StopAdding), "Stop adding", "Games added so far stay.")];
         sheet.back = None;
         return sheet;
     }
-    sheet.text = vec![Block::Words(if picks {
-        "Choose your ROM folder, then tick the games to add. Your files are never changed.".into()
+    sheet.text = vec![Block::Words(if another {
+        "Your ROM files stay unchanged. To restore access, choose the same folder again.".into()
+    } else if picks {
+        "Your ROM files stay unchanged.".into()
+    } else if !cfg!(target_os = "windows") {
+        format!("Put game files in {} on the memory card. The list includes all games there.", folder.name)
+    } else if folder.files.is_empty() {
+        format!(
+            "Put ROMs like .md or .bin in {}. For Sega CD, keep the .cue and all tracks together, loose or in one ZIP. No CHD or standalone ISO.",
+            folder.name
+        )
     } else {
-        format!("Put your game files into {} on the memory card. All games there are in the list. Your files are never changed.", folder.name)
+        format!("Put game files in {}.", folder.name)
     })];
     let chosen = !folder.name.is_empty();
     let fresh: Vec<&File> = folder.files.iter().filter(|f| f.fresh).collect();
@@ -445,38 +489,66 @@ fn add(folder: &Folder, have_games: bool, picks: bool, quit: Line) -> Sheet {
     let mut lines = Vec::new();
     if fresh.len() > 1 {
         let what = Chosen::Add(paths(&mut fresh.iter()));
-        lines.push(Line::new(Does::Tell(what), format!("Add all {}", thousands(fresh.len())), "Every file in your ROM folder that has not been looked at yet."));
+        lines.push(Line::new(Does::Tell(what), format!("Add all {}", thousands(fresh.len())), "New files, including those in subfolders."));
     }
     if likely.len() > 1 && likely.len() < fresh.len() {
         let what = Chosen::Add(paths(&mut likely.iter().copied()));
-        let detail = "Their names look like games with widescreen, panels or Tweaks here.";
-        lines.push(Line::new(Does::Tell(what), format!("Add the {} with extras", thousands(likely.len())), detail));
+        let detail = "Filenames match known titles. Files are checked when added.";
+        lines.push(Line::new(Does::Tell(what), format!("Add {} name matches", thousands(likely.len())), detail));
     }
-    let own = if !chosen {
-        "Choose a ROM folder, then tick the games to add.".into()
-    } else if folder.files.is_empty() {
-        "Your ROM folder holds no game files yet.".into()
-    } else {
-        format!("Tick the games you want from your ROM folder ({}).", many(folder.files.len(), "game file"))
-    };
     if picks || !folder.files.is_empty() {
-        lines.push(Line::new(Does::AddFiles, "Add games", own));
+        let (label, detail) = if !chosen {
+            ("Choose a ROM folder", "Includes subfolders. You choose which files to add.".into())
+        } else if folder.reading {
+            let reading = "Reading your ROM folder...";
+            if folder.files.is_empty() { (reading, String::new()) } else { ("Add games", reading.into()) }
+        } else if folder.files.is_empty() {
+            let detail = if cfg!(target_os = "android") {
+                "Try ROMs like .md or .bin. For Sega CD, use a .cue and all tracks, loose or in one ZIP. \
+                 No CHD or standalone ISO. Choose another folder below."
+            } else {
+                "Choose another folder below."
+            };
+            ("No game files listed", detail.into())
+        } else {
+            ("Add games", format!("Select from {}.", many(folder.files.len(), "game file")))
+        };
+        lines.push(Line::new(Does::AddFiles, label, detail));
     }
-    let (words, now) = if chosen { ("Change ROM folder", format!("Now: {}", folder.name)) } else { ("Choose a ROM folder", "None chosen yet".into()) };
     if picks {
+        let (words, now) = if another {
+            ("Add another ROM folder", folder.name.clone())
+        } else if chosen {
+            ("Change ROM folder", folder.name.clone())
+        } else {
+            ("Current folder", "None selected".into())
+        };
         lines.push(Line::new(Does::Tell(Chosen::ChooseFolder), words, now));
     }
+    if let Some(chosen) = &folder.bios {
+        lines.push(Line::new(Does::Tell(Chosen::BiosFolder), "BIOS folder", chosen));
+    }
+    if let Some((words, good)) = &folder.bios_notice {
+        lines.push(Line::words(words, *good));
+    }
     if folder.opens_files {
-        lines.push(Line::new(Does::Tell(Chosen::PlayOnce), "Play a file once", "Play a game file without adding it to the list."));
+        lines.push(Line::new(Does::Tell(Chosen::PlayOnce), "Play a file once", "Leave it off the list."));
     }
-    if have_games {
-        lines.push(Line::new(Does::ToGames, "Back to the games", ""));
+    let mut report = folder.report.as_slice();
+    if let Some(count) = first_add.filter(|_| have_games) {
+        sheet.tools.push(Line { primary: true, ..Line::new(Does::ToGames, "Go to game list", "") });
+        sheet.tools.push(Line::words(count, true));
+        if report.first().is_some_and(|(words, good)| *good && words == count) {
+            report = &report[1..];
+        }
+    } else if have_games {
+        lines.push(Line::new(Does::ToGames, "Back", ""));
     }
-    lines.extend(folder.report.iter().map(|(words, good)| Line::words(words, *good)));
+    lines.extend(report.iter().map(|(words, good)| Line::words(words, *good)));
     if picks {
-        lines.push(Line::new(Does::Open(Form::Saves), "Import saves", "From a saves file this app exported."));
+        lines.push(Line::new(Does::Open(Form::Saves), "Import saves", "From an MD Companion backup."));
     }
-    lines.push(Line::new(Does::Open(Form::About), "About", "App name, version and licence."));
+    lines.push(Line::new(Does::Open(Form::About), "About", "Version and licences."));
     lines.push(quit);
     sheet.lines = lines;
     sheet
@@ -485,6 +557,22 @@ fn add(folder: &Folder, have_games: bool, picks: bool, quit: Line) -> Sheet {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_bios_folder_follows_the_rom_folder_and_never_has_the_focus_first() {
+        let quit = || Line::new(Does::Open(Form::Quit), "Quit app", "");
+        let mut folder = Folder { name: "ROMs".into(), opens_files: true, bios: Some("a · Choose again".into()), ..Folder::default() };
+        let sheet = add(&folder, false, true, quit(), None, false);
+        let at = |label: &str| sheet.lines.iter().position(|line| line.label == label).unwrap();
+        assert_eq!([at("Change ROM folder"), at("Play a file once")], [at("BIOS folder") - 1, at("BIOS folder") + 1]);
+        assert_eq!(sheet.lines[Form::Add.start(&sheet)].does, Does::AddFiles);
+        // Where only this folder can be chosen.
+        folder.opens_files = false;
+        let sheet = add(&folder, false, false, quit(), None, false);
+        assert_eq!([0, Form::Add.start(&sheet)].map(|at| sheet.lines[at].label.as_str()), ["BIOS folder", "About"]);
+        folder.bios = None;
+        assert!(add(&folder, false, true, quit(), None, false).lines.iter().all(|line| line.label != "BIOS folder"));
+    }
 
     #[test]
     fn folders_open_one_by_one_and_a_search_looks_below_the_open_one() {

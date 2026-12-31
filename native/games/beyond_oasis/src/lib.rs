@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Beyond Oasis, The Story of Thor outside North America (Ancient, 1994).
 
+pub mod added;
 pub mod atlas;
 pub mod bench;
 pub mod builds;
@@ -37,7 +38,8 @@ static PAGES: Pages = Pages {
     rows: &[THEME],
     squares: Squares { left: false, top: false },
     open: |with| {
-        let game = pages::Pages::new(&with.kept);
+        let mut game = pages::Pages::new(&with.kept);
+        game.read_look(with.rom);
         with.show(game)
     },
     earlier: Some(pages::earlier),

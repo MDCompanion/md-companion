@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! The words and signs beside the map, and the frame round what flying still reaches.
 
-use crate::view::{Place, Spot};
+use crate::view::{Flight, Place, Spot};
 use mdpages::map::At;
-use mdpages::sheet::{letters, width};
+use mdpages::sheet::{letters, Sheet};
 use mdpages::ui::{Colour, Pen, SMALL_HIGH};
 use mdpages::Room;
 
@@ -26,6 +26,17 @@ pub const STYLE: &str = "
 .hk-mark.bell { background: #7cc8ff; }
 .hk-mark.power { background: #ff9a7a; }
 .hk-mark.plain { background: #fff; }
+";
+/// With the game's look: its letters and colours, and room for their width.
+pub const LOOK: &str = "
+.look .hk { font-size: var(--gs-body); color: var(--gs-text); }
+.look .hk-title { color: var(--gs-name); }
+.look .hk-row { flex-wrap: wrap; }
+.look .hk-fly { min-width: calc(var(--mm) * 40); }
+.look .hk-bar { border-color: var(--gs-text); border-radius: 0; }
+.look .hk-button { color: var(--gs-text); background: var(--gs-back); border-color: var(--gs-text); border-radius: 0; }
+.look .hk-button.on { color: var(--gs-light); border-color: var(--gs-light); }
+.look .hk-key { grid-template-columns: auto 1fr auto 1fr auto 1fr; white-space: normal; }
 ";
 /// How far a sign stands over its place, in its own halves.
 const PIN: f32 = 1.7;
@@ -82,12 +93,37 @@ pub fn title(at: &Place) -> String {
 
 /// The flying time left: the game counts 60 frames a second.
 pub fn seconds(at: &Place) -> String {
-    if at.frames == 0 { "empty".into() } else { format!("{:.1} s", f64::from(at.frames) / 60.0) }
+    match at.frames {
+        0 => "empty".into(),
+        1..=5 => "<0.1 s".into(),
+        frames => format!("{:.1} s", f64::from(frames) / 60.0),
+    }
 }
 
-/// One line in either case, so that the map keeps its size.
-pub fn flying(at: &Place) -> &'static str {
-    if at.frames == 0 { "Stand by Tinker Bell to fill FLY" } else { "Blue frame: as far as it carries, run held" }
+/// Keep the map the same size through take-off and landing.
+pub fn flying(at: &Place, show: bool) -> &'static str {
+    if let Some([x, y]) = at.refill_mark().filter(|_| show) {
+        // Describe the game world, even when the nearest T is on another row of the map.
+        let dx = x - at.x;
+        let dy = y - at.y;
+        return match (dx, dy) {
+            (..=-16, ..=-16) => "Tinker Bell is above and to your left",
+            (16.., ..=-16) => "Tinker Bell is above and to your right",
+            (..=-16, 16..) => "Tinker Bell is below and to your left",
+            (16.., 16..) => "Tinker Bell is below and to your right",
+            (..=-16, _) => "Tinker Bell is to your left",
+            (16.., _) => "Tinker Bell is to your right",
+            (_, ..=-16) => "Tinker Bell is above you",
+            (_, 16..) => "Tinker Bell is below you",
+            _ => "Tinker Bell is beside you",
+        };
+    }
+    match at.flight {
+        Flight::Empty => "Stand by Tinker Bell to fill FLY",
+        Flight::Stored => "Flight time in reserve",
+        Flight::Ready => "Ready · Blue shows max range with Run",
+        Flight::Flying => "Flying · Blue shows max range with Run",
+    }
 }
 
 pub fn marks(pen: &mut Pen, on: &At, room: Room, at: &Place, show: bool, player: [f32; 2]) {
@@ -95,7 +131,7 @@ pub fn marks(pen: &mut Pen, on: &At, room: Room, at: &Place, show: bool, player:
     let letter_high = room.unit * 5.2;
     let r = letter_high * 0.72;
     let ratio = room.ratio;
-    if at.frames > 0 {
+    if matches!(at.flight, Flight::Ready | Flight::Flying) {
         let reach = [at.x - at.across, at.y - at.down, at.across * 2, at.down * 2];
         for [x, y, w, h] in on.parts(reach.map(|v| v as f32)) {
             pen.fill(x, y, w, h, WITHIN);
@@ -103,6 +139,7 @@ pub fn marks(pen: &mut Pen, on: &At, room: Room, at: &Place, show: bool, player:
         }
     }
     let height = pen.height;
+    let refill = at.refill_mark();
     for s in at.spots.iter().filter(|_| show) {
         let (letter, look) = sign(s);
         let fill = colour(look);
@@ -112,10 +149,15 @@ pub fn marks(pen: &mut Pen, on: &At, room: Room, at: &Place, show: bool, player:
         let over = y > r * (PIN + 1.0) && y <= height;
         pen.fill(x - 2.5 * ratio, if over { y - post } else { y }, 5.0 * ratio, post, fill);
         let y = if over { y - post } else { y + post };
+        if s.kind == "bell" && refill == Some([s.x, s.y]) {
+            pen.circle(x, y, r + 4.0 * ratio, 7.0 * ratio, BLACK);
+            pen.circle(x, y, r + 4.0 * ratio, 4.0 * ratio, [255; 4]);
+        }
         pen.circle(x, y, r + 0.75 * ratio, 0.0, BLACK);
         pen.circle(x, y, r - 0.75 * ratio, 0.0, fill);
-        let wide = width(letter, k) as f32;
-        pen.small(letter, (x - wide / 2.0).round(), (y - (SMALL_HIGH * k) as f32 / 2.0).round(), k as f32, BLACK);
+        let mut sheet = Sheet::dressed_over(pen, room.look);
+        let wide = sheet.width(letter, k) as f32;
+        sheet.text(letter, (x - wide / 2.0).round() as i32, (y - (SMALL_HIGH * k) as f32 / 2.0).round() as i32, k, 0x000000);
     }
     // The player: a ring, so that nothing under it is lost.
     let [x, y] = on.to(player);

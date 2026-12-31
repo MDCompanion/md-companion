@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! What the pages show: the figures of an act, and its ground.
 
+use crate::act::{self, ActMap, Boss, Hunt, Stage};
 use crate::level::{chunk, is_act, CAMERA, LAYOUT, RINGS, ZONE};
 use shared::{Bytes, View};
 use std::collections::BTreeMap;
@@ -47,11 +48,17 @@ pub struct ActView {
 }
 say::fields!(ActView { name, lives, rings, score, time, air, x, y, camera_x, camera_y, terrain });
 
+#[derive(Default)]
 pub struct Views {
     /// None outside an act.
     pub act: Option<ActView>,
+    /// What lies in the act and what its rings are for; none either for a cartridge whose tables are not known.
+    pub map: Option<ActMap>,
+    pub hunt: Option<Hunt>,
+    pub stage: Option<Stage>,
+    pub boss: Option<Boss>,
 }
-say::fields!(Views { act });
+say::fields!(Views { act, map, hunt, stage, boss });
 
 fn act_name(zone: i32, act: i32) -> Option<String> {
     match (zone, act) {
@@ -84,7 +91,7 @@ pub struct Reader;
 impl View for Reader {
     type Seen = Views;
 
-    fn read(&mut self, _rom: &[u8], ram: &[u8], _frame: u64) -> Views {
+    fn read(&mut self, rom: &[u8], ram: &[u8], _frame: u64) -> Views {
         let playing = is_act(ram) && ram.u8(SONIC) == 1 && ram.u8(DISPLAY) == DISPLAY_ID;
         let act = act_name(ram.u8(ZONE), ram.u8(ZONE + 1)).filter(|_| playing).map(|name| ActView {
             name,
@@ -100,7 +107,8 @@ impl View for Reader {
             camera_y: ram.u16(CAMERA[1]) & 2047,
             terrain: ground(ram),
         });
-        Views { act }
+        let (map, hunt) = act.is_some().then_some(rom).filter(|rom| act::has_tables(rom)).map(|rom| act::read(rom, ram)).unzip();
+        Views { map, hunt, stage: act::special_stage(ram), boss: act::boss(ram).filter(|_| act.is_some()), act }
     }
 }
 

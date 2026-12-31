@@ -271,8 +271,44 @@ const MOST: i32 = 0x0a00;
 /// The fish of the lava keeps its strength in the body while its mouth is shut.
 pub const FISH: i32 = 0x105;
 const MOUTH: i32 = 0x108;
+// Axel Gear has a known object type. For the reactor we know only the room.
+const AXEL: i32 = 0x118;
+const REACTOR: i32 = 32;
 /// Frames that one blow may touch for.
 const ONE_BLOW: u64 = 14;
+
+/// Encounters without a conventional strength bar. The duel counts only this phase of the fight.
+#[derive(Clone, Copy)]
+pub struct Encounter {
+    pub name: &'static str,
+    pub duel_points: Option<i32>,
+}
+say::fields!(Encounter { name, duel_points });
+
+fn axel_duel(rom: &[u8], ram: &[u8]) -> Option<i32> {
+    // The European object dispatcher at $23BA selects $3953C for Axel in slot $FFC600.
+    // His introduction, the sequence after the duel and the next object all use the same slot.
+    const AT: i32 = 0xc600;
+    if !release_of(rom).is_some_and(|release| std::ptr::eq(release, &RELEASES[0]))
+        || rom.u32(0x23dc + AXEL * 4) != 0x3953c
+        || ram.u16(AT) != AXEL
+        || ram.u8(AT + 0x1c) != 0
+    {
+        return None;
+    }
+    // +$40 signals a hit when negative. It is set high during recovery, then cleared again.
+    let hit = ram.s16(AT + 0x40);
+    match ram.u16(AT + 2) {
+        0x0e..=0x18 if hit <= 0 => {}
+        0x22 | 0x23 if hit > 0 => {}
+        _ => return None,
+    }
+    // $39832 starts at 16. $39B6C and $39B9C take one point on the ground or two above it.
+    // The jump clears pending damage as he starts falling ($3A12A, $3A138).
+    // Only a negative result ends the duel, so a zero still needs one hit.
+    let count = ram.s16(AT + 0x54);
+    (0..=16).contains(&count).then_some(count + 1)
+}
 
 #[derive(Clone)]
 pub struct Guardian {
@@ -288,14 +324,20 @@ pub struct Guardian {
 }
 say::fields!(Guardian { id, kind, left, full, open, blow });
 
-/// Everything with a guardian's strength that is awake.
-fn foes(ram: &[u8]) -> Vec<Guardian> {
+/// Things with a strength count, and whether Axel Gear is present.
+fn foes(ram: &[u8]) -> (Vec<Guardian>, bool) {
     let foe = |id, kind, left, open| Guardian { id, kind, left, full: left, open, blow: 0 };
     let mut out = Vec::new();
+    let mut axel = false;
     let (mut body, mut mouth) = (0, 0);
     for at in (THINGS..THINGS_END).step_by(RECORD) {
         let kind = ram.u16(at);
         if kind == 0 {
+            continue;
+        }
+        if kind == AXEL {
+            // His hit signal is not a strength count.
+            axel = true;
             continue;
         }
         let open = ram.u8(at + 0x27) & 0x40 != 0;
@@ -310,7 +352,7 @@ fn foes(ram: &[u8]) -> Vec<Guardian> {
     if body > 0 && body <= MOST {
         out.insert(0, foe(THINGS, FISH, if mouth > 0 { mouth } else { body }, mouth > 0));
     }
-    out
+    (out, axel)
 }
 
 struct Followed {
@@ -329,16 +371,24 @@ pub struct Watcher {
 }
 
 impl Watcher {
-    pub fn look(&mut self, ram: &[u8], frame: u64) -> Vec<Guardian> {
+    pub fn look(&mut self, rom: &[u8], ram: &[u8], frame: u64) -> (Vec<Guardian>, Option<Encounter>) {
         let area = ram.u16(AREA);
         if area != self.area || frame < self.last || frame > self.last + 120 || !in_game(ram) {
             self.seen.clear();
         }
         (self.area, self.last) = (area, frame);
         if !in_game(ram) {
-            return Vec::new();
+            return (Vec::new(), None);
         }
-        let now = foes(ram);
+        let (now, axel) = foes(ram);
+        let encounter = match () {
+            _ if axel => Some(Encounter {
+                name: "Axel Gear",
+                duel_points: if area == REACTOR { None } else { axel_duel(rom, ram) },
+            }),
+            _ if area == REACTOR => Some(Encounter { name: "The reactor core", duel_points: None }),
+            _ => None,
+        };
         self.seen.retain(|s| now.iter().any(|f| f.id == s.now.id));
         for f in now {
             let known = self.seen.iter().position(|s| s.now.id == f.id);
@@ -366,9 +416,13 @@ impl Watcher {
             s.opened |= f.open;
         }
         let mut all: Vec<Guardian> = self.seen.iter().filter(|s| s.opened || s.now.kind == FISH).map(|s| s.now.clone()).collect();
+        if encounter.is_some() {
+            // An anonymous bar could be mistaken for this target. Keep separately identified targets.
+            all.retain(|g| known(g.kind).is_some());
+        }
         all.sort_by_key(|g| -g.full);
         all.truncate(3);
-        all
+        (all, encounter)
     }
 }
 

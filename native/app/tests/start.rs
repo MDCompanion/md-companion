@@ -152,7 +152,13 @@ fn a_game_goes_on_where_it_was_saved() {
 #[test]
 fn games_start_with_a_tweak() {
     let Some(roms) = std::env::var_os("MDC_ROMS") else { return eprintln!("no cartridges: left out") };
-    let facts = |m: &'static shared::Module| Facts { game: m.game, cartridges: m.cartridges, tweaks: m.tweaks, listed: games::listed(m.game.id) };
+    let facts = |m: &'static shared::Module| Facts {
+        game: m.game,
+        cartridges: m.cartridges,
+        tweaks: m.tweaks,
+        listed: games::listed(m.game.id),
+        not_wide: shared::list::not_wide(m.game.id),
+    };
     let all: Vec<_> = games::all().map(facts).collect();
     for (n, rom) in std::env::split_paths(&roms).enumerate() {
         let folder = std::env::temp_dir().join(format!("mdcompanion-{}-{n}", std::process::id()));
@@ -160,7 +166,7 @@ fn games_start_with_a_tweak() {
         std::fs::copy(&rom, folder.join("roms/game.gen")).unwrap();
         let copy = classify(&all, &std::fs::read(&rom).unwrap()).unwrap();
         let game = all[copy.game.expect("a game known here")];
-        let traits = GameTraits::of(&game, copy.extras);
+        let traits = GameTraits::of(&game, copy.extras, &copy.version);
         let tweak = game.tweaks.first();
         let disk = |name: &str| Box::new(Folder::new(folder.join("data").join(name)));
         let mut store = Store::new(disk("saves"), disk("own"));

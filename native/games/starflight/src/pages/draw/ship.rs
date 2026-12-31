@@ -416,10 +416,12 @@ pub fn fight<'a>(p: &mut P<'a>, s: Sight<'a>) {
                 if is_big(&s) {
                     p.el("div", &["card"], |p| systems(p, &c.systems, true));
                 }
-                let lines: Vec<&str> = s.log().iter().flat_map(|l| &l.messages).flat_map(|m| m.lines.iter().map(|l| &l[..])).collect();
+                let newest = s.log().into_iter().flat_map(|l| l.messages.iter().rev());
+                let mut lines: Vec<&str> = newest.flat_map(|m| m.lines.iter().rev().map(|l| &l[..])).take(2).collect();
+                lines.reverse();
                 if !c.enemy_weapons_armed && !lines.is_empty() {
                     p.say("div", &["label"], "Last said");
-                    p.say("div", &["card"], &s.say(&lines[lines.len().saturating_sub(2)..].join(" ")));
+                    p.say("div", &["card"], &s.say(&lines.join(" ")));
                 }
             });
         });

@@ -2,6 +2,7 @@
 //! Tiny Toon Adventures: Buster's Hidden Treasure (Konami, 1993). Addresses are those of the European cartridge, measured on
 //! the running game or read in its code.
 
+pub mod added;
 pub mod game;
 pub mod pages;
 mod pieces;
@@ -28,7 +29,7 @@ static PAGES: Pages = Pages {
     rows: &[THEME],
     squares: Squares { left: false, top: true },
     open: |with| {
-        let game = pages::Pages::new(with.screen.ratio, with.run);
+        let game = pages::Pages::new(with.screen.ratio, with.run).with_letters(with.rom);
         with.show(game)
     },
     earlier: None,

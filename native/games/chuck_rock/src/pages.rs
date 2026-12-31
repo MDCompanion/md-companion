@@ -2,9 +2,12 @@
 //! The second screen of Chuck Rock: the ground of the whole stage in the game's own tiles, and Chuck's place on it. All
 //! of it is read from work RAM and video memory.
 
-use crate::map::{ground, ground_shown, same_code, word, Layers, CAMERA_X, CAMERA_Y, STAGE_HEIGHT};
-use mdpages::artmap::Facts;
-use mdpages::ui::{Gesture, Page};
+use crate::look;
+use crate::map::{ground, ground_rows, ground_shown, same_code, word, Layers, CAMERA_X, CAMERA_Y, STAGE_HEIGHT};
+use mdpages::artmap::{Facts, Picture};
+use mdpages::gamestyle::Source;
+use mdpages::map::{Follow, Folding, Map, Open};
+use mdpages::ui::{Gesture, Look, Page};
 use mdpages::{Act, Console, Entry, Game, Kept, Room, Style};
 use shared::stagemap::{self, Place, StageMap};
 use shared::watched::Watched;
@@ -80,17 +83,73 @@ impl Facts for Land {
 
 type P<'a> = Page<'a, Act<()>>;
 
+#[derive(Default)]
+struct Terrain {
+    serial: String,
+    repaint: Option<Picture>,
+    blocks: Vec<u8>,
+    changed: Option<u64>,
+    pending: bool,
+}
+
+impl Terrain {
+    fn refresh(&mut self, c: &Console, map: &mut StageMap<Land>, at: &Place, sampled: bool) {
+        let Some(picture) = map.picture(&at.key) else { return };
+        let width = picture.land.width() as usize;
+        if self.serial != picture.key {
+            self.serial.clone_from(&picture.key);
+            self.changed = None;
+            let pending = std::mem::take(&mut self.pending);
+            let previous = self.repaint.as_mut().filter(|p| {
+                pending && p.land.width() == picture.land.width()
+                    && p.key.rsplit_once('#').is_some_and(|(stage, _)| stage == at.key.as_str())
+            });
+            if let Some(view) = previous {
+                // Keep the view key through a repaint, even if a pinch arrived while it was drawing.
+                view.land.clone_from(&picture.land);
+            } else {
+                // A different stage or width needs the new picture's view key and row lengths.
+                self.repaint = None;
+                self.blocks.clear();
+                for row in ground_rows(c.ram, width) {
+                    self.blocks.extend_from_slice(row);
+                }
+                return;
+            }
+        }
+        if !sampled || self.pending || self.blocks.is_empty() || !map.view().following() {
+            return;
+        }
+        for (row, old) in ground_rows(c.ram, width).zip(self.blocks.chunks_exact_mut(width / 16 * 2)) {
+            if row != &*old {
+                old.copy_from_slice(row);
+                self.changed = Some(c.frame);
+            }
+        }
+        if self.changed.is_some_and(|frame| c.frame.saturating_sub(frame) >= 60) {
+            self.repaint.get_or_insert_with(|| picture.clone());
+            self.pending = true;
+            self.changed = None;
+            map.reset();
+        }
+    }
+}
+
 pub struct Pages {
     pub watched: Watched<Reader>,
+    pub(crate) code_matches: bool,
     map: StageMap<Land>,
+    terrain: Terrain,
+    /// The menu's capitals, once read.
+    look: Option<Look>,
 }
 
 impl Pages {
     /// `ratio` is that of the screen; `run` any number, another one each time the program runs.
     pub fn new(ratio: f32, run: u32) -> Pages {
         let mut map = StageMap::new(Land::default(), ratio, run);
-        map.words[0] = "The map shows here in a stage.";
-        Pages { watched: Watched::new(Reader), map }
+        map.words[0] = "Enter a stage.";
+        Pages { watched: Watched::new(Reader), code_matches: false, map, terrain: Terrain::default(), look: None }
     }
 }
 
@@ -99,19 +158,51 @@ impl Game for Pages {
 
     const STYLE: Style = Style { sheets: &[stagemap::STYLE], letters: [5.2, 6.4], look: &[] };
 
+    fn look(&self) -> Option<&Look> {
+        self.look.as_ref()
+    }
+
     fn after_frame(&mut self, c: &Console, _kept: &mut Kept) {
+        if self.look.is_none() && c.frame % 8 == 0 {
+            self.look = look::live(&Source { vram: &c.vdp.vram[..], cram: &c.vdp.cram, reg: &c.vdp.reg[..] });
+        }
         self.map.after_frame(c);
-        self.watched.after_frame(c);
+        let sampled = self.watched.after_frame(c);
+        if let Some(at) = self.watched.seen().and_then(|v| v.at.as_ref()) {
+            self.terrain.refresh(c, &mut self.map, at, sampled);
+        }
     }
 
     fn entries(&self) -> Vec<Entry> {
         vec![Entry::new("map", "Map")]
     }
 
+    fn added_now(&self, _key: &str) -> mdpages::Now {
+        if self.code_matches { mdpages::Now::Unknown } else { mdpages::Now::Absent }
+    }
+
     fn page<'a>(&'a self, _id: &str, room: Room<'a>, p: &mut P<'a>) {
         let Some(seen) = self.watched.seen() else { return };
         let at = seen.at.as_ref().filter(|at| self.map.picture(&at.key).is_some());
-        self.map.page(p, room, at, ());
+        let (Some(at), Some(picture)) = (at, self.terrain.repaint.as_ref()) else {
+            return self.map.page(p, room, at, ());
+        };
+        // Use the stage map's existing view with the first picture's key and the refreshed tiles.
+        p.el("div", &["stagemap"], |p| {
+            p.grip(&["room"], Act::Do(()), move |pen| {
+                let open = Open::At(pen.width / 1024.0);
+                let target = Some([at.x as f32, at.y as f32]);
+                let map = Map { follow: Follow::After(4.0), fold: Folding::Far, ..Map::new(&picture.key, &picture.land, target, open) };
+                self.map.view().draw(pen, room.now, &map, |pen, to| {
+                    to.frame(pen, [at.screen_x as f32, at.screen_y as f32, 320.0, 224.0], 1.5 * room.ratio, [255; 4]);
+                    let Some(player) = to.target else { return };
+                    let radius = 2.1 * room.unit;
+                    let [x, y] = to.mark(player, radius);
+                    pen.circle(x, y, radius + room.ratio / 2.0, 0.0, [0, 0, 0, 255]);
+                    pen.circle(x, y, radius - room.ratio / 2.0, 0.0, [0xff, 0x4a, 0x3d, 255]);
+                });
+            });
+        });
     }
 
     fn ask(&mut self, _ask: (), _kept: &mut Kept) -> Option<&'static str> {
@@ -123,6 +214,7 @@ impl Game for Pages {
     }
 
     fn set_state(&mut self, _state: &str, _frame: u64) {
+        self.terrain = Terrain::default();
         self.map.reset();
     }
 

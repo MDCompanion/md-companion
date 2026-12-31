@@ -38,7 +38,7 @@ static class Launcher {
     string here = AppDomain.CurrentDomain.BaseDirectory;
     string program = Path.Combine(here, "App", "MDCompanion.exe");
     if (!File.Exists(program)) {
-      MessageBox.Show("The App folder beside MDCompanion.exe is missing: copy the whole MD Companion folder.", "MD Companion");
+      MessageBox.Show("The App folder is missing. Extract the whole ZIP and keep App beside MDCompanion.exe.", "MD Companion");
       return 1;
     }
     var start = new ProcessStartInfo(program) { UseShellExecute = false };

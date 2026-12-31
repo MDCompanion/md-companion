@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Ecco: The Tides of Time (Novotrade and Sega, 1994). Addresses are for the US release.
 
+pub mod added;
 pub mod game;
 pub mod glyphs;
 pub mod guide;
@@ -9,6 +10,7 @@ pub mod level;
 pub mod messages;
 pub mod pages;
 pub mod status;
+pub mod way;
 
 use shared::ecco::wideview;
 use shared::follow::Follow;
@@ -31,7 +33,7 @@ static PAGES: Pages = Pages {
     rows: &[THEME, MARKS],
     squares: Squares { left: false, top: false },
     open: |with| {
-        let game = pages::Pages::new(&with.kept, with.screen.ratio);
+        let game = pages::Pages::new(&with.kept, with.screen.ratio).with_rom(with.rom);
         with.show(game)
     },
     earlier: None,
@@ -42,7 +44,7 @@ const MARKS: Row = Row {
     label: "Map marks",
     choices: &[("off", "Off"), ("met", "What Ecco has met"), ("all", "Every glyph")],
     normal: "met",
-    hint: "What Ecco has met: the map keeps the glyphs that have been on the picture, shows a barrier once it has pushed Ecco back and when it has opened, the glyph that gave a key song, his last breath when air runs low and your own mark. Every glyph: all key and barrier glyphs of the level at once, a hint. Off: the map alone.",
+    hint: "What Ecco has met keeps glyphs you've seen, barriers hit or opened, key song sources and your mark. It shows Ecco's last breath when air runs low. Every glyph reveals all key and barrier glyphs. Off hides marks.",
 };
 
 impl Follows for pages::Pages {

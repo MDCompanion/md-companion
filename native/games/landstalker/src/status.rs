@@ -6,7 +6,7 @@
 use crate::look::char_of;
 use crate::tables::*;
 use crate::wideview::ROOM;
-use crate::world::{area_of, chest_open, flag, World, BAG, CHEST, ITEM, ROOMS};
+use crate::world::{area_of, chest_open, flag, floor_height, World, BAG, CHEST, ITEM, ROOMS};
 use shared::Bytes;
 
 /// The room's floor, a word for each cell, and the cells along each side.
@@ -34,6 +34,11 @@ const GOLD: i32 = 0x120e;
 /// The records beside Nigel's.
 fn records(ram: &[u8]) -> impl Iterator<Item = i32> + '_ {
     (1..RECORDS).map(|n| PLAYER + n * RECORD).take_while(|&e| ram.u8(e) & 0x80 == 0)
+}
+
+/// Keep the map and the ground calculation in the same order, skipping hidden or carried objects.
+fn visible_things(ram: &[u8]) -> impl Iterator<Item = i32> + '_ {
+    records(ram).filter(move |e| ram.u8(e + 8) == 0)
 }
 
 struct InRoom {
@@ -79,8 +84,10 @@ pub struct WayOn {
     pub target: Diamond,
     pub hint: String,
     pub item: Option<Item>,
+    /// The pink object's top, or the floor at the ring in rooms without a marked object.
+    pub height: Option<i32>,
 }
-say::fields!(WayOn { target, hint, item });
+say::fields!(WayOn { target, hint, item, height });
 
 /// A thing's box on the floor in cells, to a quarter, and the height of its top.
 #[derive(Clone, Copy, Debug)]
@@ -92,6 +99,16 @@ pub struct Boxed {
     pub top: i32,
 }
 say::fields!(Boxed { x0, x1, y0, y1, top });
+
+/// What supports Nigel now. A shadow below him doesn't mean he's standing there.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Footing {
+    Floor,
+    Object,
+    Air,
+    Ladder,
+    Unknown,
+}
 
 #[derive(Clone)]
 pub struct RoomView {
@@ -107,16 +124,57 @@ pub struct RoomView {
     /// The height of the ground straight under Nigel.
     pub ground: i32,
     pub things: Vec<Boxed>,
+    /// Index in things when one object alone supports Nigel above the floor.
+    pub support: Option<usize>,
+    pub(crate) footing: Footing,
+    us: bool,
 }
-say::fields!(RoomView { guide, room, x, y, health, max, gold, rows, ground, things });
+say::fields!(RoomView { guide, room, x, y, health, max, gold, rows, ground, things, support });
 
 impl RoomView {
-    pub fn read(ram: &[u8]) -> Option<RoomView> {
+    fn footing(ram: &[u8]) -> (i32, Footing, Option<usize>) {
+        let (z, ground, contact) = ground_under(ram);
+        // Neither the outline nor the comparison belongs in a scene, fade, climb, jump or fall.
+        let active = ram.u16(STRIP) == STRIP_IN_PLAY && ram.u16(0x12de) == 0 && ram.u16(0x0f50) == 0xfe00 && ram.u16(PLAYER + 0x0e) != 0;
+        let action = ram.u16(0x542c);
+        let moving = action & 0x30 != 0 || (ram.u8(PLAYER + 0x20) | ram.u8(PLAYER + 0x21)) & 0x1f != 0;
+        let (footing, support) = match contact {
+            _ if !active => (Footing::Unknown, None),
+            _ if action & 0x1000 != 0 => (Footing::Ladder, None),
+            _ if moving && z > ground => (Footing::Air, None),
+            _ if moving => (Footing::Unknown, None),
+            Some(Contact::Object(i)) => (Footing::Object, Some(i)),
+            Some(Contact::Floor) => (Footing::Floor, None),
+            None => (Footing::Unknown, None),
+        };
+        (ground, footing, support)
+    }
+
+    /// Compare only the floor at the dot with a single object covering that cell's centre.
+    /// The plan can be several frames old, so require the same footing in live memory.
+    pub(crate) fn levels_above_floor(&self, ram: &[u8]) -> Option<i32> {
+        let index = self.support?;
+        if !self.us || !(1..ROOMS).contains(&self.room) || self.guide.as_ref().is_some_and(|way| way.height.is_some()) {
+            return None;
+        }
+        let InRoom { x, y, room, .. } = in_room(ram, false)?;
+        if (room, x, y) != (self.room, self.x, self.y) || Self::footing(ram) != (self.ground, Footing::Object, Some(index)) {
+            return None;
+        }
+        let floor = floor_height(ram.u16(FLOOR + 2 * (y * SIDE + x)))?;
+        let top = surface_height(ram, x, y, Some(index))?;
+        let rise = top - floor;
+        (top == self.ground && rise % 16 == 0).then_some(rise / 16)
+    }
+
+    pub fn read(ram: &[u8], us: bool) -> Option<RoomView> {
         let InRoom { x, y, room, health, max } = in_room(ram, true)?;
+        let (ground, footing, support) = Self::footing(ram);
         let cell = |cell: i32| if cell & 0x40 != 0 { ' ' } else { char::from_digit(cell as u32 & 15, 16).unwrap_or(' ') };
         let row = |row: i32| (0..SIDE).map(|column| cell(ram.u8(FLOOR + 2 * (row * SIDE + column)))).collect();
         Some(RoomView {
-            guide: way_on(ram, room),
+            us,
+            guide: way_on(ram, room, us && matches!(footing, Footing::Floor | Footing::Object)),
             room,
             x,
             y,
@@ -124,8 +182,10 @@ impl RoomView {
             max,
             gold: ram.u16(GOLD),
             rows: (0..SIDE).map(row).collect(),
-            ground: ground_under(ram).1,
+            ground,
             things: things(ram),
+            support,
+            footing,
         })
     }
 
@@ -137,7 +197,7 @@ impl RoomView {
 }
 
 /// The way on through the first cave.
-fn way_on(ram: &[u8], room: i32) -> Option<WayOn> {
+fn way_on(ram: &[u8], room: i32, compare: bool) -> Option<WayOn> {
     let &(x, y, hint) = WAYPOINTS.get(room)?;
     let (column, row, kind) = (ram.u8(0x5480), ram.u8(0x5481), ram.u8(0x54bb));
     let name = match (room, kind) {
@@ -145,40 +205,82 @@ fn way_on(ram: &[u8], room: i32) -> Option<WayOn> {
         (157, 22) => Some("Box"),
         _ => None,
     };
-    let there = column < SIDE && row < SIDE && ram.u16(0x54a8) == FLOOR + 2 * (row * SIDE + column);
+    let there = column < SIDE && row < SIDE && ram.u16(0x54a8) == FLOOR + 2 * (row * SIDE + column)
+        && visible_things(ram).next() == Some(PLAYER + RECORD);
     let Diamond { u, v } = diamond([column, row]);
     let item = name.filter(|_| there).map(|name| Item { name, u, v });
-    Some(WayOn { target: diamond([x, y]), hint: hint.into(), item })
+    let height = match (compare, name, &item) {
+        (true, Some(_), Some(_)) => surface_height(ram, column, row, Some(0)),
+        (true, None, _) => surface_height(ram, x, y, None),
+        _ => None,
+    };
+    Some(WayOn { target: diamond([x, y]), hint: hint.into(), item, height })
+}
+
+/// Use unrounded footprints. A ring on an occupied cell doesn't tell us which surface is meant.
+/// The pink mark names the first record, never another object in the same place.
+fn surface_height(ram: &[u8], column: i32, row: i32, object: Option<usize>) -> Option<i32> {
+    let floor = floor_height(ram.u16(FLOOR + 2 * (row * SIDE + column)))?;
+    let (x, y) = (column * 16, row * 16);
+    let mut over = visible_things(ram).enumerate().filter(|&(_, e)| {
+        let at = |n: i32| ram.u16(e + BOX + n);
+        at(0) < x + 16 && x <= at(2) && at(4) < y + 16 && y <= at(6)
+    });
+    let Some(index) = object else {
+        return over.next().is_none().then_some(floor);
+    };
+    let (i, e) = over.next()?;
+    if i != index || over.next().is_some() {
+        return None;
+    }
+    let at = |n: i32| ram.u16(e + BOX + n);
+    let centred = (at(0)..=at(2)).contains(&(x + 8)) && (at(4)..=at(6)).contains(&(y + 8));
+    let top = ram.u16(e + TOP) + 1;
+    (centred && top > floor).then_some(top)
+}
+
+#[derive(Clone, Copy)]
+enum Contact {
+    Floor,
+    Object(usize),
 }
 
 /// Nigel's height, and that of the ground straight under him, worked out the way the game does when he falls (the public
 /// disassembly, code/gamelogic/gravity.asm, GetDropDistance): the higher of the tallest floor under his box that is not
 /// above him, and the top of anything under his box that he is above. The game's own copy of the floor's part still holds
 /// the floor he left while he rises, so the floor is read here.
-fn ground_under(ram: &[u8]) -> (i32, i32) {
+fn ground_under(ram: &[u8]) -> (i32, i32, Option<Contact>) {
     let z = ram.u16(PLAYER + HEIGHT);
     let [x0, x1, y0, y1] = [0, 2, 4, 6].map(|n| ram.u16(PLAYER + BOX + n));
     let mut under = 0;
+    let mut contact = None;
     for row in y0 >> 4..=(y1 >> 4).min(SIDE - 1) {
         for column in x0 >> 4..=(x1 >> 4).min(SIDE - 1) {
-            let height = (ram.u8(FLOOR + 2 * (row * SIDE + column)) & 15) * 16;
+            let cell = ram.u16(FLOOR + 2 * (row * SIDE + column));
+            let height = (cell >> 8 & 15) * 16;
             if height <= z {
                 under = under.max(height);
             }
+            if height == z && floor_height(cell).is_some() {
+                contact = Some(Contact::Floor);
+            }
         }
     }
-    // Those that are hidden or held by Nigel do not count.
-    for e in records(ram).filter(|e| ram.u8(e + 8) == 0) {
+    for (i, e) in visible_things(ram).enumerate() {
         let at = |n: i32| ram.u16(e + BOX + n);
         if x0 > at(2) || x1 < at(0) || y0 > at(6) || y1 < at(4) {
             continue;
         }
         let top = ram.u16(e + TOP);
         if z > top {
+            // Only exact contact counts. A tie with the floor or a second object is ambiguous.
+            if top + 1 == z {
+                contact = (under < z).then_some(Contact::Object(i));
+            }
             under = under.max(top + 1);
         }
     }
-    (z, under)
+    (z, under, contact)
 }
 
 /// What stands in the room: boxes, chests, platforms, people, monsters. Hidden ones and the one Nigel carries are left
@@ -189,7 +291,7 @@ fn things(ram: &[u8]) -> Vec<Boxed> {
         let at = |n: i32| ram.u16(e + BOX + n);
         Boxed { x0: cell(at(0)), x1: cell(at(2) + 1), y0: cell(at(4)), y1: cell(at(6) + 1), top: ram.u16(e + TOP) + 1 }
     };
-    records(ram).filter(|e| ram.u8(e + 8) == 0).map(read).collect()
+    visible_things(ram).map(read).collect()
 }
 
 /// Where the ground straight under Nigel is on the console's picture while he is in the air. None on the ground, on a
@@ -208,7 +310,7 @@ pub fn jump_shadow(ram: &[u8]) -> Option<(i32, i32)> {
         return None;
     }
     let (x, y) = (ram.u16(PLAYER + 0x0e), ram.u16(PLAYER + 0x10));
-    let (z, under) = ground_under(ram);
+    let (z, under, _) = ground_under(ram);
     (x != 0 && z > under).then_some((x - 128, y - 128 + z - under))
 }
 

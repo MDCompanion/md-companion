@@ -10,11 +10,11 @@ mod style;
 
 use crate::marks::Kind;
 use crate::player::{Asked, Reader};
-use art::{Land, LookWatch};
+use art::Land;
 use mdpages::artmap::{Builder, Pace};
 use mdpages::map::MapView;
 use mdpages::ui::{when, Gesture, Look, Page};
-use mdpages::{Act, Console, Entry, Game, Kept, Room, Style};
+use mdpages::{Act, Console, Entry, Game, Kept, Now, Room, Style};
 use shared::pages::button_names;
 use shared::watched::Watched;
 
@@ -38,7 +38,7 @@ const WHOLE: &str = "whole";
 
 pub struct Pages {
     pub watched: Watched<Reader>,
-    look: LookWatch,
+    look: Option<Look>,
     land: Builder<Land>,
     view: MapView,
     /// The goal whose hint is shown, by its number in the views.
@@ -62,12 +62,18 @@ impl Pages {
         let asked = Asked { signs: kept.is_on(SIGNS, false), ways: kept.is_on(WAYS, false), whole: kept.is_on(WHOLE, true) };
         Pages {
             watched: Watched::new(Reader::new(asked)),
-            look: LookWatch::new(kept),
+            look: None,
             land: Builder::new(Land::default(), Pace { rows: 12, ..Pace::default() }, run),
             view: MapView::new(ratio),
             hint: None,
             buttons: button_names(kept),
         }
+    }
+
+    /// The game's look from its cartridge, so that already the first words wear it.
+    pub fn with_rom(mut self, rom: &[u8]) -> Pages {
+        self.look = art::look(rom);
+        self
     }
 }
 
@@ -87,7 +93,6 @@ impl Game for Pages {
     const FIRST: &'static str = "map";
 
     fn after_frame(&mut self, c: &Console, kept: &mut Kept) {
-        self.look.after_frame(c);
         self.land.after_frame(c);
         if self.watched.after_frame(c) {
             self.buttons = button_names(kept);
@@ -95,7 +100,22 @@ impl Game for Pages {
     }
 
     fn look(&self) -> Option<&Look> {
-        self.look.look()
+        self.look.as_ref()
+    }
+
+    fn added_now(&self, key: &str) -> Now {
+        let on = |on: bool| Now::Chosen(if on { "On" } else { "Off" }.into());
+        let asked = self.watched.view.asked;
+        match key {
+            "map-signs" => on(asked.signs),
+            "ways" => on(asked.ways),
+            "map-whole" => Now::Chosen(if asked.whole { "Level" } else { "Kid" }.into()),
+            // Shown only where the place has a goal.
+            "hint" => on(self.watched.seen().is_some_and(|v| {
+                self.hint == Some(v.hint_revision) && v.player.as_ref().is_some_and(|p| !p.goal.is_empty())
+            })),
+            _ => Now::Unknown,
+        }
     }
 
     fn entries(&self) -> Vec<Entry> {

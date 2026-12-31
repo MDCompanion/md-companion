@@ -6,7 +6,25 @@ description = "Every game with code of its own"
 license = "GPL-3.0-only"
 publish = false
 
-# Every game listed here is in the program. The name is its folder's, and its crate has a `MODULE`.
+[features]
+default = ["mars"]
+# The games for the 32X. Each is optional below. Only together with the features of the same name in `app` and `program`.
+mars = [
+    "dep:blackthorne",
+    "dep:knuckles_chaotix",
+    "dep:virtua_fighter",
+    "dep:virtua_racing_deluxe",
+    "dep:space_harrier_32x",
+    "dep:kolibri",
+    "dep:primal_rage_32x",
+    "dep:toughman_contest_32x",
+    "dep:wwf_wrestlemania_32x",
+    "dep:cosmic_carnage_32x",
+    "dep:great_holes_32x",
+]
+
+# Every game listed here is in the program, an optional one only with its feature. The name is its folder's, and its crate
+# has a `MODULE`.
 [dependencies]
 aerobiz = { path = "../aerobiz" }
 aerobiz_supersonic = { path = "../aerobiz_supersonic" }
@@ -50,6 +68,7 @@ kid_chameleon = { path = "../kid_chameleon" }
 landstalker = { path = "../landstalker" }
 light_crusader = { path = "../light_crusader" }
 might_and_magic_2 = { path = "../might_and_magic_2" }
+might_and_magic_3 = { path = "../might_and_magic_3" }
 monster_world_4 = { path = "../monster_world_4" }
 wonder_boy_in_monster_world = { path = "../wonder_boy_in_monster_world" }
 phantasy_star_2 = { path = "../phantasy_star_2" }
@@ -115,3 +134,26 @@ rock_n_roll_racing = { path = "../rock_n_roll_racing" }
 cannon_fodder = { path = "../cannon_fodder" }
 lemmings = { path = "../lemmings" }
 lemmings_2 = { path = "../lemmings_2" }
+blackthorne = { path = "../blackthorne", optional = true }
+silpheed = { path = "../silpheed" }
+knuckles_chaotix = { path = "../knuckles_chaotix", optional = true }
+virtua_fighter = { path = "../virtua_fighter", optional = true }
+shining_force_cd = { path = "../shining_force_cd" }
+sonic_cd = { path = "../sonic_cd" }
+eye_of_the_beholder = { path = "../eye_of_the_beholder" }
+ecco_cd = { path = "../ecco_cd" }
+chuck_rock_2_cd = { path = "../chuck_rock_2_cd" }
+virtua_racing_deluxe = { path = "../virtua_racing_deluxe", optional = true }
+final_fight_cd = { path = "../final_fight_cd" }
+space_harrier_32x = { path = "../space_harrier_32x", optional = true }
+lunar_the_silver_star_cd = { path = "../lunar_the_silver_star_cd" }
+rise_of_the_dragon_cd = { path = "../rise_of_the_dragon_cd" }
+eternal_champions_cd = { path = "../eternal_champions_cd" }
+batman_returns_cd = { path = "../batman_returns_cd" }
+kolibri = { path = "../kolibri", optional = true }
+primal_rage_32x = { path = "../primal_rage_32x", optional = true }
+toughman_contest_32x = { path = "../toughman_contest_32x", optional = true }
+wwf_wrestlemania_32x = { path = "../wwf_wrestlemania_32x", optional = true }
+cosmic_carnage_32x = { path = "../cosmic_carnage_32x", optional = true }
+great_holes_32x = { path = "../great_holes_32x", optional = true }
+ecco_tides_cd = { path = "../ecco_tides_cd" }

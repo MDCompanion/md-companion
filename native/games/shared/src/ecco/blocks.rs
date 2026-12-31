@@ -9,7 +9,7 @@
 //! overlay map is then the only one (bit 14 clear) or an offset into the lists. An overlay's high byte is its row and column
 //! in the block, its low byte the number of its picture: the width and height as bytes, then the entries.
 
-use super::{is_set_for_a_level, memory, BLOCK};
+use super::{is_set_for_a_level, memory_from, BLOCK};
 use crate::Bytes;
 use widescreen::Machine;
 
@@ -23,8 +23,10 @@ const LISTS: i32 = 0x26;
 const END: i32 = 0xffff;
 const MOST: u32 = 64;
 
-/// Where a game keeps its level, as offsets from $FF0000.
+/// Where a game keeps its level, as offsets from `base`.
 pub struct Level {
+    /// `super::WORK` or, on a CD, `super::WORD`.
+    pub base: i32,
     pub planes: [i32; 2],
     /// A long, the address of the addresses of the blocks.
     pub table: i32,
@@ -32,12 +34,12 @@ pub struct Level {
     pub pictures: i32,
 }
 
-fn word(rom: &[u8], ram: &[u8], address: u32) -> i32 {
-    memory(rom, ram, address, 2).map_or(END, |(bytes, at)| bytes.u16(at))
+fn word(base: i32, rom: &[u8], ram: &[u8], address: u32) -> i32 {
+    memory_from(base, rom, ram, address, 2).map_or(END, |(bytes, at)| bytes.u16(at))
 }
 
-fn long(rom: &[u8], ram: &[u8], address: u32) -> u32 {
-    memory(rom, ram, address, 4).map_or(0, |(bytes, at)| bytes.u32(at))
+fn long(base: i32, rom: &[u8], ram: &[u8], address: u32) -> u32 {
+    memory_from(base, rom, ram, address, 4).map_or(0, |(bytes, at)| bytes.u32(at))
 }
 
 impl Level {
@@ -53,7 +55,8 @@ impl Level {
 
     pub fn is_loaded(&self, m: &Machine) -> bool {
         let table = m.ram.u32(self.table);
-        let has_table = table & 0xff_0000 == 0xff_0000 || (0x200..m.rom.len() as u32).contains(&table);
+        let inside = (table & 0xff_ffff) as i32 - self.base;
+        let has_table = (0..m.ram.len() as i32).contains(&inside) || (0x200..m.rom.len() as u32).contains(&table);
         is_set_for_a_level(m) && self.blocks(m.ram, 0).is_some() && has_table
     }
 
@@ -66,11 +69,11 @@ impl Level {
         let own = self.planes[plane];
         let at = ((row / BLOCK * ram.u16(own + WIDTH) + column) * 2) as u32;
         let row = row % BLOCK;
-        let map = word(rom, ram, ram.u32(own + MAP).wrapping_add(at));
+        let map = word(self.base, rom, ram, ram.u32(own + MAP).wrapping_add(at));
         let mut cells = [(map & 0x0800) << 4; BLOCK as usize];
         if map & 0x0400 != 0 {
-            let block = long(rom, ram, ram.u32(self.table).wrapping_add((map as u32 & 0xff) * 4));
-            let Some((block, from)) = memory(rom, ram, block, 0x200) else { return [0; BLOCK as usize] };
+            let block = long(self.base, rom, ram, ram.u32(self.table).wrapping_add((map as u32 & 0xff) * 4));
+            let Some((block, from)) = memory_from(self.base, rom, ram, block, 0x200) else { return [0; BLOCK as usize] };
             let (mirrored, upside_down) = (map & 0x0200 != 0, map & 0x0100 != 0);
             let flips = (mirrored as i32) << 11 | (upside_down as i32) << 12;
             let row = if upside_down { 15 - row } else { row };
@@ -80,9 +83,9 @@ impl Level {
             }
         }
         if map & 0x8000 != 0 {
-            let first = word(rom, ram, ram.u32(own + OVERLAYS).wrapping_add(at));
+            let first = word(self.base, rom, ram, ram.u32(own + OVERLAYS).wrapping_add(at));
             let list = ram.u32(own + LISTS).wrapping_add(first as u32);
-            let listed = (0..MOST).map(|n| word(rom, ram, list.wrapping_add(n * 2))).take_while(|&n| n != END);
+            let listed = (0..MOST).map(|n| word(self.base, rom, ram, list.wrapping_add(n * 2))).take_while(|&n| n != END);
             if map & 0x4000 != 0 {
                 listed.for_each(|one| self.overlay(rom, ram, one, row, &mut cells));
             } else if first != END {
@@ -93,8 +96,8 @@ impl Level {
     }
 
     fn overlay(&self, rom: &[u8], ram: &[u8], one: i32, row: i32, cells: &mut [i32]) {
-        let picture = long(rom, ram, ram.u32(self.pictures).wrapping_add((one as u32 & 0xff) * 4));
-        let Some((bytes, at)) = memory(rom, ram, picture, 2) else { return };
+        let picture = long(self.base, rom, ram, ram.u32(self.pictures).wrapping_add((one as u32 & 0xff) * 4));
+        let Some((bytes, at)) = memory_from(self.base, rom, ram, picture, 2) else { return };
         let (width, height) = (bytes.u8(at), bytes.u8(at + 1));
         let row = row - (one >> 12);
         if (0..height).contains(&row) {

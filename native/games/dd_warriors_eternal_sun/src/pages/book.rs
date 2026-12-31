@@ -19,10 +19,10 @@ pub fn head(p: &mut P, title: &str) {
 /// What the player should know about gaps in the record.
 pub fn missing(p: &mut P, book: &Book) {
     if book.partial {
-        p.say("div", &["small"], "Some of this game is not on record. Squares may be missing, or be another walk's.");
+        p.say("div", &["small"], "Some steps are not on record. Squares may be missing or from another walk.");
     }
     if book.unread {
-        let words = "Some of what was kept of the map could not be read. It is left as it is, and a new record is kept beside it.";
+        let words = "Part of the map could not be read. It is left as it is. New visits go in a separate record.";
         p.say("div", &["small"], words);
     }
 }
@@ -40,7 +40,7 @@ fn land_key(sheet: &SheetView, art: bool) -> String {
         (false, ..) => "",
         (_, true, _) => " Full layout shown.",
         (_, _, true) => " The full layout shows while you are here.",
-        _ => " This place is not checked yet, so there is no full layout.",
+        _ => " Full layout unavailable. This area is not checked yet.",
     };
     let marks: Vec<&str> = all.iter().filter(|m| m.0).map(|m| m.1).collect();
     format!("{}. {count} walked above ground.{layout}", marks.join(", "))

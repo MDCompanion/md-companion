@@ -88,7 +88,7 @@ const weapons: PagePanel<View> = {
   draw(root, v, size, tools) {
     const { weapons: w, place } = v;
     if (!w || !place) {
-      wait(root, place?.raptor ? "The raptor has no weapons." : "Your weapons show here in a level.");
+      wait(root, place?.raptor ? "The raptor has no weapons." : "Enter a level.");
       return;
     }
     const p = pictures(v.pictures, tools);
@@ -109,7 +109,7 @@ const raptor: PagePanel<View> = {
   draw(root, v, size, tools) {
     const { raptor: r, place } = v;
     if (!r || !place) {
-      wait(root, "This page is for the raptor's game.");
+      wait(root, "Play as the raptor.");
       return;
     }
     const p = pictures(v.pictures, tools);
@@ -174,7 +174,7 @@ const map: PagePanel<View> = {
   draw(root, v, size, tools) {
     const { place: at, art: key } = v;
     if (!at) {
-      wait(root, "The map shows here in a level.");
+      wait(root, "Enter a level.");
       return;
     }
     const s: Shown = maps.get(root) ?? { key: "", loading: "", picture: null, map: null, width: 0 };

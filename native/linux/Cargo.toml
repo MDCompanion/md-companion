@@ -1,11 +1,18 @@
 [package]
 name = "mdlinux"
-version = "0.71.0"
+version = "0.72.0"
 edition = "2021"
 description = "MD Companion on Linux handhelds that have no window system"
 license = "GPL-3.0-only"
 publish = false
 
+[features]
+default = ["mars"]
+# The 32X, as in `../app`.
+mars = ["mdcompanion/mars"]
+
 [dependencies]
-mdcompanion = { path = "../app" }
+mdcompanion = { path = "../app", default-features = false }
 mdhost = { path = "../host" }
+mdprogram = { path = "../program" }
+mdui = { path = "../ui" }

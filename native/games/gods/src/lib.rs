@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Gods (the Bitmap Brothers, 1992), the US release.
 
+pub mod added;
 mod area;
 pub mod game;
 pub mod pages;
@@ -29,7 +30,7 @@ static PAGES: Pages = Pages {
     rows: &[THEME],
     squares: Squares { left: false, top: true },
     open: |with| {
-        let game = pages::Pages::new(&with.kept, with.screen.ratio, with.run);
+        let game = pages::Pages::new(&with.kept, with.screen.ratio, with.run).with_rom(with.rom);
         with.show(game)
     },
     earlier: Some(pages::earlier),

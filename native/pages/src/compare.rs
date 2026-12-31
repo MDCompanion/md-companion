@@ -2,7 +2,7 @@
 //! What an item would change, before it is bought or equipped: a table of the values now and after, better ones green,
 //! worse ones red, drawn as large as the room allows.
 
-use mdui::{Colour, Pen};
+use mdui::{readable, Colour, Pen};
 
 /// One figure now and after. `now` is empty where only the figure after is known.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -83,6 +83,8 @@ enum Tone {
     Dim,
     Good,
     Bad,
+    /// As `Bad`, on the band of the head.
+    Owing,
     Line,
     Band,
 }
@@ -180,7 +182,7 @@ fn place(v: &Table, width: f32, s: Scales, notes: usize, narrow: bool, stretch: 
     out.ops.push(Op::Rect { x: 0.0, y: 0.0, w: width, h: 0.0, tone: Tone::Band });
     let mut y = body * 0.3;
     y += ends(&mut out, (&v.title, head, Tone::Text), (&v.price, head, Tone::Text), y, measure);
-    let purse = (&*v.purse, if v.short { body } else { small }, if v.short { Tone::Bad } else { Tone::Dim });
+    let purse = (&*v.purse, if v.short { body } else { small }, if v.short { Tone::Owing } else { Tone::Dim });
     y += ends(&mut out, (&v.sub, small, Tone::Dim), purse, y, measure);
     y += body * 0.2;
     if let Op::Rect { h, .. } = &mut out.ops[0] {
@@ -380,6 +382,12 @@ fn layout(v: &Table, [width, height]: [f32; 2], scales: Scales, measure: Measure
     Vec::new()
 }
 
+/// Better, worse, and worse on the band of the head, as each reads on what is behind it. Worked out once for a table
+/// drawn, not for each word.
+fn tones(back: Colour, band: Colour, words: Colour) -> [Colour; 3] {
+    [readable(GAIN, back, words), readable(LOSS, back, words), readable(LOSS, band, words)]
+}
+
 /// Draws the table as large as it fits the pen's box, in the font of that box. `band` is the background of its head;
 /// `small` is the share of the text's colour in small print, usually 0.8.
 pub fn draw(v: &Table, scales: Scales, pen: &mut Pen, back: Colour, band: Option<Colour>, small: f32) {
@@ -389,13 +397,16 @@ pub fn draw(v: &Table, scales: Scales, pen: &mut Pen, back: Colour, band: Option
         let part = |i: usize| (f32::from(text[i]) * share + f32::from(back[i]) * (1.0 - share)).round() as u8;
         [part(0), part(1), part(2), 255]
     };
+    let band = band.unwrap_or(mix(0.1));
+    let [gain, loss, owing] = tones(back, band, text);
     let shade = |tone| match tone {
         Tone::Text => text,
         Tone::Dim => mix(small),
-        Tone::Good => GAIN,
-        Tone::Bad => LOSS,
+        Tone::Good => gain,
+        Tone::Bad => loss,
+        Tone::Owing => owing,
         Tone::Line => mix(0.3),
-        Tone::Band => band.unwrap_or(mix(0.1)),
+        Tone::Band => band,
     };
     for op in ops {
         match op {
@@ -411,5 +422,22 @@ pub fn draw(v: &Table, scales: Scales, pen: &mut Pen, back: Colour, band: Option
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mdui::contrast;
+
+    #[test]
+    fn better_and_worse_read_on_a_light_ground_and_stay_on_a_dark_one() {
+        let (dark, white, black) = ([0x10, 0x10, 0x20, 255], [255, 255, 255, 255], [0, 0, 0, 255]);
+        assert_eq!(tones(dark, dark, white), [GAIN, LOSS, LOSS]);
+        let (light, band) = ([0xee, 0xee, 0xdd, 255], [0x55, 0x22, 0x22, 255]);
+        let [gain, loss, owing] = tones(light, band, black);
+        assert!(contrast(gain, light) >= 4.5 && gain[1] > gain[0] && gain[1] > gain[2]);
+        assert!(contrast(loss, light) >= 4.5 && loss[0] > loss[1] && loss[0] > loss[2]);
+        assert_eq!(owing, LOSS);
     }
 }

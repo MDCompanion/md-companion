@@ -7,6 +7,7 @@ use crate::colony::Colony;
 use crate::event::{Body, LeadState, Planet};
 use crate::goal::{Goal, KnownOre};
 use crate::leads::Lead;
+use crate::log::{Log, Message};
 use crate::numbers::{mu, round};
 use crate::objectives::ObjectiveView;
 use crate::pages::desk::Desk;
@@ -14,7 +15,7 @@ use crate::perils::Perils;
 use crate::pilot;
 use crate::planner::{self, FuelRule, Reach, Route, Verdict};
 use crate::point::Point;
-use crate::session::{journal, Open};
+use crate::session::Open;
 use crate::stars::Star;
 use crate::state::{Class, Object, State, FUEL};
 use crate::surface::Surface;
@@ -48,20 +49,8 @@ const NAMES_KNOWN: [&str; 21] = [
     "Gazurtoids", "Uhlek", "Mysterion", "Ancients", "Nomad", "Endurium", "Human", "Android",
 ];
 
-/// One message of the game: its run of lines.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Message {
-    pub number: i64,
-    pub stardate: Option<String>,
-    pub galaxy: Option<Point>,
-    pub lines: Vec<String>,
-    /// The numbers of its first and last event.
-    pub first: i32,
-    pub last: i32,
-}
-
 /// The log of the playthrough on show.
-#[derive(Debug, PartialEq)]
+#[derive(Debug)]
 pub struct Logged {
     pub key: String,
     pub serial: u32,
@@ -71,59 +60,60 @@ pub struct Logged {
     pub travel: Vec<System>,
     pub objectives: Vec<ObjectiveView>,
     /// Oldest first.
-    pub messages: Vec<Message>,
+    pub messages: Vec<Rc<Message>>,
+    /// Which of them name a place.
+    pub with_places: Vec<usize>,
     /// The systems entered, in the order of the first time.
     pub visits: Vec<Point>,
     pub last_place: Option<Point>,
     pub last_fuel: Option<f64>,
 }
 
+/// Every event raises the number, so there is no need to go through a long log to compare two.
+impl PartialEq for Logged {
+    fn eq(&self, other: &Logged) -> bool {
+        self.serial == other.serial && self.key == other.key
+    }
+}
+
+/// Which message has this line.
+fn holding(messages: &[Rc<Message>], seq: i32) -> Option<usize> {
+    let at = messages.partition_point(|m| m.last < seq);
+    messages.get(at).filter(|m| m.first <= seq).map(|_| at)
+}
+
 impl Logged {
-    fn of(o: &mut Open) -> Option<Logged> {
-        let stars = o.cartridge.stars.clone();
-        let log = o.log()?;
-        let mut messages: Vec<Message> = Vec::new();
-        for e in journal(&log.events) {
-            let Body::TextLine { message, text, .. } = &e.body else { continue };
-            match messages.last_mut().filter(|m| m.number == *message && m.stardate == e.at.stardate && *message != 0) {
-                Some(m) => {
-                    m.lines.push(text.clone());
-                    m.last = e.seq;
-                }
-                None => messages.push(Message {
-                    number: *message,
-                    stardate: e.at.stardate.clone(),
-                    galaxy: e.at.galaxy,
-                    lines: vec![text.clone()],
-                    first: e.seq,
-                    last: e.seq,
-                }),
-            }
-        }
+    pub fn of(log: &mut Log, stars: &[Star]) -> Logged {
+        let leads = log.leads().to_vec();
+        let named = leads.iter().filter(|l| l.system.is_some()).filter_map(|l| holding(&log.messages, l.seq));
+        let mut with_places: Vec<usize> = named.collect();
+        with_places.sort_unstable();
+        with_places.dedup();
         let mut visits = Vec::new();
         for e in &log.events {
             if let Body::EnteredSystem { system } = &e.body {
                 visits.extend(system.0.filter(|p| !visits.contains(p)));
             }
         }
-        Some(Logged {
+        Logged {
             key: log.meta.key.clone(),
             serial: log.serial,
             captain: log.meta.label.clone(),
-            leads: log.leads().to_vec(),
+            leads,
             route: log.route().clone(),
-            travel: log.travel(&stars).to_vec(),
+            travel: log.travel(stars).to_vec(),
             objectives: log.objectives(),
-            messages,
+            messages: log.messages.clone(),
+            with_places,
             visits,
             last_place: log.events.iter().rev().find_map(|e| e.at.galaxy),
             last_fuel: log.events.iter().rev().find_map(|e| e.at.fuel),
-        })
+        }
     }
 
     /// The message with this line.
     pub fn message(&self, seq: i32) -> Option<&Message> {
-        self.messages.iter().find(|m| (m.first..=m.last).contains(&seq))
+        Some(&self.messages[holding(&self.messages, seq)?])
     }
 
     pub fn lead(&self, id: &str) -> Option<&Lead> {
@@ -148,7 +138,10 @@ impl Seen {
     pub fn of(o: &mut Open, before: &Seen, ram: Option<&[u8]>) -> Seen {
         let now = o.log().map(|log| (log.meta.key.clone(), log.serial));
         let same = |l: &&Rc<Logged>| now.as_ref().is_some_and(|(key, serial)| l.key == *key && l.serial == *serial);
-        let log = before.log.as_ref().filter(same).cloned().or_else(|| Logged::of(o).map(Rc::new));
+        let log = before.log.as_ref().filter(same).cloned().or_else(|| {
+            let stars = o.cartridge.stars.clone();
+            Some(Rc::new(Logged::of(o.log()?, &stars)))
+        });
         let view = ram.map_or_else(|| before.pilot.clone(), |ram| o.pilot.view(ram, o.cartridge.a));
         Seen {
             goal: o.goal(),
@@ -180,7 +173,6 @@ pub struct Options {
     pub size: Size,
     pub warns: bool,
     pub walks_fast: bool,
-    pub goals: bool,
     pub hints: bool,
     pub recap: bool,
 }

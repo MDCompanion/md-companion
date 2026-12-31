@@ -1,24 +1,27 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Draws pages on a screen. Each `Ui` has a `Brush`, which holds its GPU resources. On systems other than Android and Linux
-//! nothing is drawn here; `App::shapes` gives the lists of shapes for drawing into memory.
+//! Draws pages on a screen. Each `Ui` has a `Brush`, which holds its GPU resources. On systems other than Android, Linux
+//! and Windows nothing is drawn here; `App::shapes` gives the lists of shapes for drawing into memory.
 
 use mdhost::{Area, Canvas, Size};
 use mdmenus::ScreenSize;
 use mdui::{Atlas, List};
 
-/// A `px` of the styles is 1/160 of an inch on the screen, whatever density the system reports.
+/// Use Windows logical pixels in the desktop window and the handheld scale elsewhere.
 pub fn screen_size(size: Size) -> ScreenSize {
-    ScreenSize { width: size.width as f32, height: size.height as f32, ratio: size.per_mm * 25.4 / 160.0 }
+    let dpi = 160.0;
+    #[cfg(windows)]
+    let dpi = if mdhost::windows::in_window() { 96.0 } else { dpi };
+    ScreenSize { width: size.width as f32, height: size.height as f32, ratio: size.per_mm * 25.4 / dpi }
 }
 
 #[derive(Default)]
 pub struct Brush {
     /// The renderer, with the number of the graphics context it was made in.
-    #[cfg(any(target_os = "android", target_os = "linux"))]
+    #[cfg(any(target_os = "android", target_os = "linux", target_os = "windows"))]
     painter: Option<(u32, mdui::gles::Painter)>,
 }
 
-#[cfg(any(target_os = "android", target_os = "linux"))]
+#[cfg(any(target_os = "android", target_os = "linux", target_os = "windows"))]
 impl Brush {
     /// Made on first use, and again when the graphics context is a new one.
     fn painter(&mut self, atlas: &mut Atlas, canvas: &dyn Canvas) -> Option<&mut mdui::gles::Painter> {
@@ -90,7 +93,7 @@ impl Brush {
     }
 }
 
-#[cfg(not(any(target_os = "android", target_os = "linux")))]
+#[cfg(not(any(target_os = "android", target_os = "linux", target_os = "windows")))]
 impl Brush {
     pub fn ready(&mut self, _: &mut Atlas, _: &dyn Canvas) {}
 

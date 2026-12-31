@@ -8,8 +8,10 @@ use mdui::Colour;
 #[derive(Clone, Copy)]
 pub struct Console<'a> {
     pub rom: &'a [u8],
-    /// The 64 KB of work RAM.
+    /// Work RAM or the bank selected for this game's pages.
     pub ram: &'a [u8],
+    /// The second bank of a CD game whose pages ask for two, otherwise empty.
+    pub more: &'a [u8],
     pub vdp: &'a Vdp,
     /// The cartridge's battery RAM, empty where it has none.
     pub battery: &'a [u8],

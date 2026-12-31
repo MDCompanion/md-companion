@@ -25,7 +25,7 @@ const statusPanel: PagePanel<YsViews> = {
     }
     if (drewAlready(box, [view, toNext], size)) return;
     if (!view) {
-      box.replaceChildren(el("div", "", "Start a game to see Adol’s status."));
+      box.replaceChildren(el("div", "", "Start a game."));
       return;
     }
     box.replaceChildren(el("b", "", "Adol, level " + view.level));

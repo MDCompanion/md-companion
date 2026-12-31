@@ -1,0 +1,11 @@
+[package]
+name = "space_harrier_32x"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+
+[dependencies]
+md32x = { path = "../../addon32x" }
+mdpages = { path = "../../pages" }
+shared = { path = "../shared" }

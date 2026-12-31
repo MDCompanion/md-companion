@@ -64,6 +64,11 @@ const STYLE: &str = "
 .cards .none { border-color: #555; justify-content: center; text-align: center; }
 .cards b { font-weight: bold; }
 .cards .use { font-weight: bold; color: #ffd54a; }
+.look .status, .look .arms { line-height: 1.2; }
+.look .radar { line-height: 1.15; }
+.look .arms, .look .cards { gap: var(--mm); }
+.look .cards .card { gap: 0; padding: 0.1em 0.2em; }
+.look .arms.narrow .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 ";
 
 type P<'a> = Page<'a, Act<()>>;
@@ -83,7 +88,7 @@ impl<V: View> crate::pages::Follows for ShipPages<V> {}
 impl<V: View<Seen = Option<Seen>>> Game for ShipPages<V> {
     type Ask = ();
 
-    const STYLE: Style = Style { sheets: &[STYLE], letters: [4.5, 5.0], look: &[] };
+    const STYLE: Style = Style { sheets: &[STYLE], letters: [5.2, 5.2], look: &[] };
     const FIRST: &'static str = "status";
 
     fn after_frame(&mut self, c: &Console, _kept: &mut Kept) {
@@ -94,12 +99,14 @@ impl<V: View<Seen = Option<Seen>>> Game for ShipPages<V> {
         vec![Entry::new("status", "Status"), Entry::new("weapons", "Weapons")]
     }
 
-    fn page<'a>(&'a self, id: &str, _room: Room<'a>, p: &mut P<'a>) {
+    fn page<'a>(&'a self, id: &str, room: Room<'a>, p: &mut P<'a>) {
         let Some(seen) = self.watched.seen() else { return };
         if id == "status" {
             p.el("div", &["status"], |p| status(p, seen.as_ref()));
         } else {
-            p.el("div", &["arms"], |p| arms(p, seen.as_ref().map(|s| &s.arms)));
+            // Three cards side by side break their words in a narrow column.
+            let narrow = when(room.width < 100.0 * room.unit, "narrow");
+            p.el("div", &["arms", narrow], |p| arms(p, seen.as_ref().map(|s| &s.arms)));
         }
     }
 
@@ -123,7 +130,7 @@ fn grouped(number: u32) -> String {
 
 fn status(p: &mut P, seen: Option<&Seen>) {
     let Some(s) = seen else {
-        return p.say("div", &[], "Enter a stage to see your status.");
+        return p.say("div", &[], "Enter a stage.");
     };
     p.say("b", &[], &s.place);
     let rows = [
@@ -148,7 +155,7 @@ fn status(p: &mut P, seen: Option<&Seen>) {
 
 fn arms(p: &mut P, arms: Option<&Arms>) {
     let Some(arms) = arms else {
-        return p.say("div", &[], "Enter a stage to see your weapons.");
+        return p.say("div", &[], "Enter a stage.");
     };
     p.el("div", &["cards"], |p| {
         for card in &arms.cards {

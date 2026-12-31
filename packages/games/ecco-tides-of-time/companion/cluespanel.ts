@@ -11,7 +11,7 @@ import { rememberedLine } from "./guide.ts";
 import type { TidesViews } from "./guide.ts";
 
 export const NO_CLUES = "Nothing heard in this level yet. What the game tells Ecco here is kept to read again.";
-export const NO_CLUES_HERE = "No clues here: they show while Ecco swims in a level.";
+export const NO_CLUES_HERE = "Clues appear as Ecco swims through a level.";
 export const FORGET_LABEL = "Forget this level";
 export const CONFIRM_FORGET_LABEL = "Press again to forget";
 

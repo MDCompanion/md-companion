@@ -2,6 +2,7 @@
 //! Light Crusader (Treasure, 1995). All four releases run the same program with the same work RAM; the code sits a few
 //! bytes apart.
 
+pub mod added;
 pub mod compare;
 pub mod dungeon;
 pub mod floormap;
@@ -38,7 +39,7 @@ static PAGES: Pages = Pages {
     rows: &[THEME, HELPER],
     squares: Squares { left: false, top: false },
     open: |with| {
-        let game = pages::Pages::new(&with.kept);
+        let game = pages::Pages::new(&with.kept).with_rom(with.rom);
         with.show(game)
     },
     earlier: Some(pages::earlier),

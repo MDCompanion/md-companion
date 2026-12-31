@@ -2,6 +2,8 @@
 //! The letters of names. The US copy keeps them in ASCII, the Japanese in codes of its own, which are the font's tile
 //! numbers too: read from those tiles and checked on the cartridge's own names.
 
+use mdpages::ui::Look;
+use shared::pages::writable;
 use shared::Bytes;
 
 const HIRAGANA: &str = "あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほまみむめもやゆよらりるれろわをんぁぃぅぇぉゃゅょっ";
@@ -71,6 +73,17 @@ pub fn name(from: &[u8], at: i32, most: usize, japanese: bool) -> String {
     letters.collect::<String>().trim().to_string()
 }
 
+/// The name where there is one and the worn font writes it; else `ours`, or `empty` where the game has none.
+pub fn shown(own: String, look: Option<&Look>, ours: impl FnOnce() -> String, empty: impl FnOnce() -> String) -> String {
+    if own.is_empty() {
+        empty()
+    } else if writable(&own, look) {
+        own
+    } else {
+        ours()
+    }
+}
+
 /// The letter at a tile of the Japanese font. Its long mark and its dot serve as the pages' hyphen and full stop.
 pub fn letter(tile: usize) -> Option<char> {
     match tile {
@@ -87,6 +100,12 @@ pub fn letter(tile: usize) -> Option<char> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_name_the_font_cannot_write_gives_way_to_ours() {
+        let read = |name: &str| shown(name.into(), None, || "Member 2".into(), || "2".into());
+        assert_eq!([read("RHYS"), read("ミュー"), read("")], ["RHYS", "Member 2", "2"]);
+    }
 
     #[test]
     fn sound_marks_join_their_letters() {

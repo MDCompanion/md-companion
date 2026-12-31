@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! What the pages do by themselves. Only the checked file is proved, and the pages have no test of their own for
+//! another copy, so every entry is for a verified one.
+
+use shared::added::{Added, Needs, Reviewed};
+
+pub static ADDED: Reviewed = Reviewed {
+    all: true,
+    list: &[
+        Added {
+            key: "panel-party",
+            label: "Party",
+            what: "Each of your four with class, level, armour class, hit points, weapon with its to-hit and damage, and spells held.",
+            when: "Walking, fights",
+            needs: Needs::VerifiedPanel("party"),
+        },
+        Added {
+            key: "panel-map",
+            label: "Map",
+            what: "Your own map, filled in as you walk: the castle and valley in the game's art, floors below square by square.",
+            when: "Walking",
+            needs: Needs::VerifiedPanel("map"),
+        },
+        Added {
+            key: "panel-shop",
+            label: "Shop",
+            what: "What the shop sells, the prices and who gains, then for the thing you point at, each of your four before and after.",
+            when: "In shops",
+            needs: Needs::VerifiedPanel("shop"),
+        },
+        Added {
+            key: "track",
+            label: "Map follows you",
+            what: "Choose whether the map goes back to the party as you walk or stays where you left it.",
+            when: "Map",
+            needs: Needs::Verified,
+        },
+        Added {
+            key: "heading",
+            label: "Which way is up",
+            what: "Below ground the map can stand north up or turn to the way you face.",
+            when: "Below ground",
+            needs: Needs::Verified,
+        },
+        Added {
+            key: "places",
+            label: "Other places",
+            what: "Look back at the maps of other places you have been, then return to where you are.",
+            when: "Map",
+            needs: Needs::Verified,
+        },
+        Added {
+            key: "pins",
+            label: "Pins",
+            what: "Mark a square of the map with Danger, Treasure, another ready mark or a note of your own.",
+            when: "Map",
+            needs: Needs::Verified,
+        },
+        Added {
+            key: "journal",
+            label: "Journal and goals",
+            what: "A journal tells what has happened in your game, shows goals done and still to do, and says what the map's colours mean.",
+            when: "Map",
+            needs: Needs::Verified,
+        },
+        Added {
+            key: "way-back",
+            label: "Way back",
+            what: "The map dots the shortest way over walked squares to the stairs and says the steps, the first direction and the doors.",
+            when: "Below ground",
+            needs: Needs::Verified,
+        },
+        Added {
+            key: "found",
+            label: "Who it suits",
+            what: "After a find, a card under the map says who it suits best and how it compares for each of your four.",
+            when: "After a find",
+            needs: Needs::Verified,
+        },
+        Added {
+            key: "gold",
+            label: "Gold short",
+            what: "A price you cannot pay is red, and the thing you point at says how much gold you are short.",
+            when: "In shops",
+            needs: Needs::Verified,
+        },
+        Added {
+            key: "selling",
+            label: "Before you sell",
+            what: "Shows the price, what the owner of a worn or held thing would lose, and warns when a fallen member may mix up what is sold.",
+            when: "Selling",
+            needs: Needs::Verified,
+        },
+        Added {
+            key: "later-stock",
+            label: "Later stock",
+            what: "Where there is room, a shop's first page says what it adds at a higher level.",
+            when: "In shops",
+            needs: Needs::Verified,
+        },
+        Added {
+            key: "low-hp",
+            label: "Low hit points",
+            what: "A member with a third of their hit points or less has the figures and the bar in red.",
+            when: "Walking, fights",
+            needs: Needs::Verified,
+        },
+        Added {
+            key: "spare",
+            label: "Spare gear",
+            what: "Names, or counts when space is short, the suits, shields and protection rings in a bag that add nothing.",
+            when: "Party",
+            needs: Needs::Verified,
+        },
+        Added {
+            key: "next-spells",
+            label: "Next level's spells",
+            what: "Where there is room, the panel says how many more spells a caster may hold at the next level.",
+            when: "Party",
+            needs: Needs::Verified,
+        },
+        Added {
+            key: "ahead",
+            label: "What is ahead",
+            what: "Under the map, one line says whether a wall, a door, a way through or open floor is in front of you.",
+            when: "Below ground",
+            needs: Needs::Verified,
+        },
+        Added {
+            key: "hidden",
+            label: "Hidden ways",
+            what: "A wall you have walked through stays marked on the floor's map.",
+            when: "Below ground",
+            needs: Needs::Verified,
+        },
+        Added {
+            key: "near",
+            label: "Ground close by",
+            what: "A second view shows which ground round you is open to walk on.",
+            when: "Above ground",
+            needs: Needs::Verified,
+        },
+        Added {
+            key: "saves",
+            label: "Maps follow saves",
+            what: "Saved games, saved states and rewinds bring back their own map, journal and pins, and the map says when steps are missing.",
+            when: "Saves",
+            needs: Needs::Verified,
+        },
+        Added {
+            key: "forward",
+            label: "Panels come forward",
+            what: "Party can come forward in a fight, Shop in a shop, and the Map at other times.",
+            when: "Fights, shops",
+            needs: Needs::Verified,
+        },
+    ],
+};

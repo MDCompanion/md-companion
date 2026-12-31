@@ -63,7 +63,7 @@ function backupBridge(): BackupBridge | null {
 export function aboutPage(host: HTMLElement, haveGames: boolean): void {
   document.title = "About";
   const backHref = haveGames ? "/?choose=1" : "/?pick=1";
-  const backLabel = haveGames ? "Back to the games" : "Add games";
+  const backLabel = haveGames ? "Back" : "Add games";
   host.innerHTML = `<main class="psc-page"><h1>About</h1><div class="psc-about">${aboutHtml(aboutInfo())}${problemHtml()}</div>
 <ul><li><a class="psc-item" href="${backHref}"><span class="t">${backLabel}</span></a></li>${quitRow()}</ul></main>`;
   wireQuit(host);
@@ -92,15 +92,14 @@ export function savesPage(host: HTMLElement, store: KeyStore, haveGames: boolean
   // `store` is the app's own; an import sends its saves to the folder, when it is on, once it counts.
   let folder = folderAtStart;
   const folderRow = folders
-    ? `<li><button class="psc-item" data-id="folder"><span class="t">Keep saves in a folder too</span><span class="n" data-id="folder-note"></span></button></li>`
+    ? `<li><button class="psc-item" data-id="folder"><span class="t">Sync folder</span><span class="n" data-id="folder-note"></span></button></li>`
     : "";
-  host.innerHTML = `<main class="psc-page"><h1>Saves: export and import</h1>
-<p>One file holds every game's saves, save states, autosaves, panel records and settings (no ROMs). Export it before removing the app, or to move to another device.</p>
+  host.innerHTML = `<main class="psc-page"><h1>Saves</h1>
 <input type="file" accept=".json,application/json" hidden data-id="file">
-<ul><li><button class="psc-item" data-id="export"><span class="t">Export saves</span><span class="n">${bridge ? "Choose where the file goes." : "The file is downloaded."}</span></button></li>
-<li><button class="psc-item" data-id="import"><span class="t">Import saves</span><span class="n">Choose a saves file. Saves it doesn't hold are kept.</span></button></li>
+<ul><li><button class="psc-item" data-id="export"><span class="t">Export saves</span><span class="n">Back up saves, states, panel records and settings in one file. Keep your ROMs separately.</span></button></li>
+<li><button class="psc-item" data-id="import"><span class="t">Import saves</span></button></li>
 ${folderRow}
-<li><a class="psc-item" data-id="back" href="${haveGames ? "/?choose=1" : "/?pick=1"}"><span class="t">${haveGames ? "Back to the games" : "Add games"}</span></a></li>${quitRow()}</ul>
+<li><a class="psc-item" data-id="back" href="${haveGames ? "/?choose=1" : "/?pick=1"}"><span class="t">Back</span></a></li>${quitRow()}</ul>
 <p data-id="said" role="status"></p></main>`;
   const part = (id: string) => host.querySelector(`[data-id="${id}"]`) as HTMLElement;
   const said = part("said");
@@ -112,7 +111,7 @@ ${folderRow}
   let choosing = false;
   const busy = () => {
     if (!working && !choosing) return false;
-    say("Still working on your saves. Wait until this is done.");
+    say("Still working on your saves…");
     return true;
   };
   const work = async (job: () => Promise<unknown>) => {
@@ -147,11 +146,11 @@ ${folderRow}
     choosing = result === "writing";
     say(
       {
-        writing: "Writing the saves file…",
+        writing: "Exporting saves…",
         ok: "Saves exported.",
         cancel: "Nothing exported.",
-        lost: "Couldn't write the saves file, and any older file it was replacing is lost. Export again under a new name.",
-        unfinished: "The saves file could not be finished. Delete it: it cannot be imported, and any older file it was replacing is lost.",
+        lost: "Export failed. Any older file you replaced is lost. Export again under a new name.",
+        unfinished: "This backup cannot be imported. Delete it. Any older file you replaced is lost. Export again under a new name.",
       }[result] ?? "Couldn't write the saves file. Nothing was exported.",
     );
   };
@@ -159,10 +158,10 @@ ${folderRow}
   if (folders) folderChoice(folders, folderName, part, say, store, (f) => (folder = f), work, busy);
 
   const exportSaves = async () => {
-    say("Gathering the saves…");
+    say("Gathering saves…");
     const now = new Date();
     const name = backupFileName(now);
-    if (bridge && !bridge.backupBegin()) return say("The app could not start the saves file. Finish any open save first, then try again.");
+    if (bridge && !bridge.backupBegin()) return say("Could not start the backup. Finish any open save and try again.");
     // Outside the app the pieces wait as Blobs, which a browser keeps out of the page's own memory.
     const pieces: Blob[] = [];
     let refused = false;
@@ -185,14 +184,14 @@ ${folderRow}
       if (error instanceof UnreadableSave) return say(`${error.message}. No backup was made. Check that file in the Saves folder.`);
       return say(
         refused
-          ? "The saves file could not be written: the device may be full. No backup was made."
+          ? "No backup made. Check free space and try again."
           : "Could not read all saves and settings. No backup was made. Check storage and try again.",
       );
     }
     const count = many(done.files, "file");
     const games = many(done.games, "game");
     if (bridge) {
-      say(`${count} for ${games}: choose where the file goes.`);
+      say(`${count} for ${games}: choose where to save.`);
       choosing = true;
       bridge.backupEnd(name);
       return;
@@ -204,7 +203,7 @@ ${folderRow}
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 30000);
     // The PC program says how its save dialog ended (megadriveBackupSaved); a browser says nothing.
-    say(desktopApi() ? `${count} for ${games}: choose where the file goes.` : `Exported ${count} for ${games} as ${name}.`);
+    say(desktopApi() ? `Ready to export ${count} for ${games}.` : `Downloading ${count} for ${games} as ${name}.`);
   };
   part("export").addEventListener("click", () => work(exportSaves));
 
@@ -232,34 +231,34 @@ ${folderRow}
       return;
     }
     const made = backup.made ? new Date(backup.made).toLocaleString() : "an unknown time";
-    const replace = clashes ? `${clashes} of them replace saves of the same name on this device. ` : "";
+    const replace = clashes ? `Importing replaces ${many(clashes, "matching file")} on this device, including any newer saves. ` : "";
     // Settings are taken from the file whether or not a save clashes: said, so it is no surprise.
-    const settingsNote = Object.keys(backup.settings).length
-      ? "Settings here are replaced by the file's. Time played keeps the larger total. "
-      : "";
+    const settingsNote = Object.keys(backup.settings).length ? "The backup replaces matching settings. The higher play time is kept. " : "";
     const confirm = dialogOf(`<form method="dialog"><h2>Import these saves?</h2>
-<p>Made ${esc(made)}: ${count} for ${esc(names.join(", ") || "no game")}, and ${many(Object.keys(backup.settings).length, "setting")}. ${esc(replace)}${settingsNote}Everything else here is kept.</p>
-<ul><li><button class="psc-item" value="import"><span class="t">Import</span></button></li>
+<p>Backup from ${esc(made)} · ${count} · ${many(Object.keys(backup.settings).length, "setting")}</p>
+<p>${esc(replace)}${settingsNote}Other saves stay as they are.</p>
+<p>${esc(names.join(", ") || "No games listed")}</p>
+<ul><li><button class="psc-item" value="import"><span class="t">Import saves</span></button></li>
 <li><button class="psc-item" value=""><span class="t">Cancel</span></button></li></ul></form>`);
     // Always start on Cancel: an import replaces settings even with no save of the same name.
     if ((await ask(confirm, 1)) !== "import") {
       say("Nothing imported.");
       return;
     }
-    say("Importing…");
+    say("Importing saves…");
     let done: Awaited<ReturnType<typeof restoreBackup>>;
     try {
       done = await restoreBackup(store, backup, importSetting, folder);
     } catch (e) {
-      if (e instanceof ImportStopped) say(`A save could not be written: the device may be full. ${importStoppedText(e)}`);
+      if (e instanceof ImportStopped) say(`Could not write a save. Check free space. ${importStoppedText(e)}`);
       else say(e instanceof SaveUnreadable ? unreadableText(e, gameTitle) : (e as Error).message);
       return;
     }
-    const missing = haveGames ? "" : " Now add the games' ROM files: their saves are waiting.";
+    const missing = haveGames ? "" : " Add your game files to play.";
     say(
       done.failed.length
-        ? `Imported ${many(done.files, "file")} and ${many(done.settings, "setting")}; ${done.failed.length} could not be written (the device may be full).`
-        : `Imported ${many(done.files, "file")} and ${many(done.settings, "setting")} for ${names.join(", ") || "no game"}.${missing}`,
+        ? `Imported ${many(done.files, "file")} and ${many(done.settings, "setting")}. Could not import ${many(done.failed.length, "item")}. Check the backup and free space.`
+        : `Imported ${many(done.files, "file")} and ${many(done.settings, "setting")}.${missing} ${names.join(", ")}`.trim(),
     );
   };
   input.addEventListener("change", () => work(importSaves));
@@ -283,9 +282,7 @@ function folderChoice(
   const note = part("folder-note");
   const show = () => {
     const name = folderName();
-    note.textContent = name
-      ? `On: ${name}. A sync app can keep it matched with the PC program's Saves folder.`
-      : "Off. Choose a folder to sync with the PC program's Saves folder (with Syncthing, say).";
+    note.textContent = name ? `On · ${name}` : "Off · Sync starts as soon as you choose a folder.";
   };
   show();
   (window as unknown as Record<string, unknown>).megadriveSavesFolder = async (result: string) => {
@@ -321,18 +318,18 @@ function folderChoice(
   part("folder").addEventListener("click", async () => {
     if (busy()) return;
     if (!folderName()) {
-      say("Choose the folder.");
+      say("Waiting for a folder…");
       folders.pickSavesFolder();
       return;
     }
-    const confirm = dialogOf(`<form method="dialog"><h2>Stop keeping saves in the folder?</h2>
-<p>The files already in ${esc(folderName())} stay where they are. Saves here are kept.</p>
-<ul><li><button class="psc-item" value="stop"><span class="t">Stop</span></button></li>
+    const confirm = dialogOf(`<form method="dialog"><h2>Stop syncing saves?</h2>
+<p>Existing saves stay in the app and in ${esc(folderName())}.</p>
+<ul><li><button class="psc-item" value="stop"><span class="t">Stop syncing</span></button></li>
 <li><button class="psc-item" value=""><span class="t">Cancel</span></button></li></ul></form>`);
     if ((await ask(confirm, 1)) !== "stop") return;
     folders.forgetSavesFolder();
     setFolder(null);
     show();
-    say("Saves are no longer kept in the folder.");
+    say("Sync off. Existing files kept.");
   });
 }

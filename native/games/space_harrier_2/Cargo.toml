@@ -7,4 +7,5 @@ publish = false
 
 [dependencies]
 mdengine = { path = "../../engine" }
+mdpages = { path = "../../pages" }
 shared = { path = "../shared" }

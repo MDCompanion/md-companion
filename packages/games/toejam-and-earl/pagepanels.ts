@@ -270,8 +270,7 @@ const mapPanel: PagePanel<MapView> = {
   ownDrags: true,
   draw(root, v, size, tools) {
     if (v.level === null) {
-      const wait =
-        root.querySelector<HTMLElement>(".tje-map-wait") ?? el("div", "tje tje-wait tje-map-wait", "Start a game to see the level map.");
+      const wait = root.querySelector<HTMLElement>(".tje-map-wait") ?? el("div", "tje tje-wait tje-map-wait", "Start a game.");
       if (!wait.isConnected) root.replaceChildren(wait);
       return;
     }
@@ -354,7 +353,7 @@ function wordPage(page: Page): PagePanel<MapView> {
 const presentsPanel = wordPage({
   id: "presents",
   title: "Presents",
-  wait: "Start a game to see your presents.",
+  wait: "Start a game.",
   of: (v) => v.presents,
   draw: drawPresents,
   ask: { key: "inside", more: "What is inside?", less: "Hide what is inside" },
@@ -363,7 +362,7 @@ const presentsPanel = wordPage({
 const statusPanel = wordPage({
   id: "status",
   title: "Status",
-  wait: "Start a game to see player status.",
+  wait: "Start a game.",
   of: (v) => v.status,
   draw: drawStatus,
   ask: { key: "zero", more: "Where is Level 0?", less: "Hide Level 0" },
@@ -372,7 +371,7 @@ const statusPanel = wordPage({
 const earthlingsPanel = wordPage({
   id: "earthlings",
   title: "Earthlings",
-  wait: "Start a game to see who is about.",
+  wait: "Start a game.",
   of: (v) => v.folk,
   draw: drawFolk,
   ask: { key: "above", more: "Next level up?", less: "Hide next level" },
@@ -381,7 +380,7 @@ const earthlingsPanel = wordPage({
 const foodPanel = wordPage({
   id: "food",
   title: "Food",
-  wait: "Start a game to see what food does.",
+  wait: "Start a game to see food effects.",
   of: (v) => (v.status && v.food?.rows.length ? [v.food, v.status.players.map((p) => [p.level, p.health, p.maxHealth])] : null),
   draw: drawFood,
 });

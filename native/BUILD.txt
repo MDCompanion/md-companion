@@ -14,25 +14,39 @@ The Android app:
   rustup target add aarch64-linux-android
   set ANDROID_HOME to the folder of the SDK, and ANDROID_NDK_ROOT to that of the NDK
   in android/:  gradlew assembleNextDebug       a test build, installed beside the released app
-                gradlew assemblePlayerRelease   the released app, unsigned: sign it with your own key
+                gradlew assemblePlayerRelease   the released app, without the 32X, unsigned: sign it with your own key
 
 The APKs are then in android/app/build/outputs/apk. They are for 64-bit ARM devices with Android 11 or later and contain no
 games: use your own ROM files.
 
-The program for Linux handhelds without a window system, built on 64-bit ARM Linux or cross-compiled:
+The program for Linux handhelds without a window system, built on 64-bit ARM Linux or cross-compiled. The released program
+is built without the 32X (see below):
 
   rustup target add aarch64-unknown-linux-gnu
   set CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER to a C compiler for that system
   set CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS to --remap-path-prefix=<this folder>=native
     --remap-path-prefix=<the folder .cargo>=cargo, on one line, so that the binary does not contain your folder names
-  cargo build --release -p mdlinux --target aarch64-unknown-linux-gnu
+  cargo build --release -p mdlinux --no-default-features --target aarch64-unknown-linux-gnu
   python3 linux/package.py target/aarch64-unknown-linux-gnu/release/mdlinux MDCompanion.zip
+
+The 32X is the feature `mars`, on by default. Without it a build has none of its games and refuses its cartridges:
+
+  in android/:  gradlew assemblePlayerRelease   never has it
+                gradlew assembleNextDebug -Pwithout32x -Pbuilds=<a folder for these builds alone>
+  cargo build --release -p mdlinux --no-default-features --target aarch64-unknown-linux-gnu
+  cargo test --release -p mdcompanion --no-default-features
+  cargo build --release -p mddesktop                         on Windows, the program in a window
+  cargo build --release -p mddesktop --no-default-features   the same without it
+
+Name the package with -p: a build of the whole workspace always has the 32X, whatever the options.
 
 On Linux every build, including the tests, needs the development files of EGL, OpenGL ES, GBM, libdrm and ALSA.
 
 The folders:
 
   engine       the emulator core: 68000, Z80, VDP, YM2612, PSG, cartridges, saved states
+  addon32x     the 32X: two SH-2s, its picture and its sound
+  addoncd      the Sega CD: its 68000, graphics chip, sound, drive and disc images
   widescreen   draws a picture larger than the console's
   games        one crate per game: its widescreen picture, second-screen pages and Tweaks
   pages, ui    what the second-screen pages share, and the drawing of pages and menus

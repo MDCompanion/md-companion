@@ -8,6 +8,7 @@
 //! An element's style depends only on its own names and those of its ancestors, so it is computed once for each such path
 //! and cached.
 
+use crate::look::contrast;
 use crate::shape::Colour;
 use std::collections::HashMap;
 use std::fmt;
@@ -64,6 +65,11 @@ pub(crate) struct Computed {
     pub place: Style,
     pub flow: Flow,
     pub colour: Colour,
+    /// `colour` as the rules set it, and whether that was a fixed colour, which a look may shade.
+    asked: Colour,
+    fixed: bool,
+    /// The nearest background behind the words that is not see-through.
+    ground: Colour,
     pub back: Colour,
     pub border: Colour,
     pub round: f32,
@@ -80,6 +86,8 @@ pub(crate) struct Computed {
     pub line: LineHeight,
     pub side: Side,
     pub wrap: bool,
+    /// Width available to a single word in a game font, in screen pixels.
+    pub fit_word: Option<f32>,
     /// Text that does not fit ends in an ellipsis.
     pub ellipsis: bool,
     /// `line-clamp`: the most lines, 0 for any number.
@@ -96,6 +104,9 @@ impl Computed {
             place: Style { box_sizing: BoxSizing::ContentBox, display: Display::Block, ..Style::DEFAULT },
             flow: Flow::Block,
             colour: [255, 255, 255, 255],
+            asked: [255; 4],
+            fixed: false,
+            ground: [0; 4],
             back: [0; 4],
             border: [0; 4],
             round: 0.0,
@@ -110,6 +121,7 @@ impl Computed {
             line: LineHeight::Normal,
             side: Side::Start,
             wrap: true,
+            fit_word: None,
             ellipsis: false,
             lines: 0,
             dotted: false,
@@ -170,6 +182,8 @@ pub(crate) struct Sheet {
     known: HashMap<(u32, u64), u32, BuildHasherDefault<Mix>>,
     /// Screen pixels per `px` of the rules.
     ratio: f32,
+    /// The ground and the letters of the game's look, where the page wears one.
+    look: Option<(Colour, Colour)>,
     /// Values that could not be read when an element first used them.
     pub faults: Vec<SheetError>,
 }
@@ -217,8 +231,16 @@ impl Sheet {
             styles: vec![Computed::root(vars.to_vec(), size)],
             known: HashMap::default(),
             ratio,
+            look: None,
             faults: Vec::new(),
         })
+    }
+
+    /// For a page in a game's look: a fixed `color` is shaded where it does not read on what is behind the words, the
+    /// look's `ground` or a nearer background. Call before the first style is computed.
+    pub fn readable(&mut self, ground: Colour, words: Colour) {
+        self.look = Some((ground, words));
+        self.styles[0].ground = ground;
     }
 
     pub fn style(&self, id: u32) -> &Computed {
@@ -295,6 +317,22 @@ impl Sheet {
         }
         for (name, value) in all().filter(|(n, _)| n != "font-size" && !n.starts_with("--")) {
             set(&mut style, name, value);
+        }
+        if let Some((_, value)) = all().filter(|(n, _)| n == "color").last() {
+            (style.asked, style.fixed) = (style.colour, colour(value).is_some());
+        }
+        if style.back[3] == 255 {
+            style.ground = style.back;
+        }
+        if let (Some((window, words)), true) = (self.look, style.fixed) {
+            // On a plate of its own the shade goes to white or black, whichever stands out more there.
+            let (ground, black, white) = (style.ground, [0, 0, 0, 255], [255; 4]);
+            let words = match ground {
+                g if g == window => words,
+                g if contrast(g, black) > contrast(g, white) => black,
+                _ => white,
+            };
+            style.colour = crate::look::readable(style.asked, ground, words);
         }
         self.faults.extend(faults);
         style
@@ -769,6 +807,7 @@ fn apply(style: &mut Computed, outer: &Computed, ratio: f32, name: &str, value: 
                 _ => return Err("not known".into()),
             }
         }
+        "fit-word" => style.fit_word = Some(pixels(value)?),
         "white-space" => {
             style.wrap = match value {
                 "normal" => true,
@@ -872,6 +911,40 @@ mod tests {
         assert_eq!(s.style(a).size, 20.0);
         assert_eq!(s.style(a).place.padding.top, length(18.0));
         assert_eq!(s.style(a).place.padding.left, length(10.0));
+    }
+
+    #[test]
+    fn a_colour_with_a_meaning_is_shaded_only_where_a_look_needs_it() {
+        let (black, white, green) = ([0, 0, 0, 255], [255; 4], [0x5d, 0xff, 0x8a, 255]);
+        let rules = ".ready { color: #5dff8a; } .plate { color: #5dff8a; background: #000; }
+            .dark { background: #000; } .glass { background: rgba(0, 0, 0, 0.5); }";
+        let found = |look: Option<(Colour, Colour)>, name: &str| {
+            let mut s = sheet(rules);
+            if let Some((ground, words)) = look {
+                s.readable(ground, words);
+            }
+            let id = s.find(0, "div", &[name]);
+            s.style(id).colour
+        };
+        assert_eq!(found(None, "ready"), green);
+        assert_eq!(found(Some((black, white)), "ready"), green);
+        assert_eq!(found(Some((white, black)), "plate"), green);
+        let [r, g, b, _] = found(Some((white, black)), "ready");
+        assert!(g < green[1] && g > r && g > b);
+        assert!(crate::look::contrast([r, g, b, 255], white) >= 4.5);
+        // Words in an element inside a plate stand on it, also when their colour comes from outside it; a see-through
+        // background is no plate.
+        let inside = |outer: &str, plate: &str, inner: &str| {
+            let mut s = sheet(rules);
+            s.readable(white, black);
+            let outer = s.find(0, "div", &[outer]);
+            let plate = s.find(outer, "div", &[plate]);
+            let id = s.find(plate, "span", &[inner]);
+            s.style(id).colour
+        };
+        assert_eq!(inside("", "dark", "ready"), green);
+        assert_eq!(inside("ready", "dark", ""), green);
+        assert_eq!(inside("", "glass", "ready"), [r, g, b, 255]);
     }
 
     #[test]

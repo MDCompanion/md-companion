@@ -1,16 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Widescreen: the area goes on past the console's picture from the game's own blocks and loaded map, and health and money
-//! go to the corners. The field's addresses were first pointed out by the public Crusader of Centy Recomp
+//! Widescreen: the area goes on past the console's picture from the game's own blocks and loaded map. Health, money and
+//! speech are given out to be drawn at a size of their own; without that, health and money go to the corners. The field's
+//! addresses were first pointed out by the public Crusader of Centy Recomp
 //! (github.com/OriginalSwayze/crusader-of-centy-recomp) and checked against both planes.
 
 use shared::Bytes;
-use widescreen::{h_scroll, is_dark, plane_cell, Layer, Machine, Margins, Place, Round, Scene, Sprite, BLACK};
+use widescreen::{h_scroll, is_dark, plane_cell, Layer, Machine, Margins, OwnPiece, OwnSizes, Place, Round, Scene, Sprite, BLACK};
 
 /// The loaded map: a word an entry, `stride` bytes a row of blocks. The camera's words stand behind it.
 const MAP: i32 = 0x2c04;
 const MAP_END: i32 = 0xa4d0;
 /// Frames a lit screen must want the other size before it changes.
 const HOLD: i32 = 45;
+/// The attribute of the piece, 8 by 32, at the speech box's top left corner. The other corners are the same, mirrored.
+const CORNER: i32 = 0x80e0;
+const ACROSS: i32 = 0x800;
+const DOWN: i32 = 0x1000;
 
 /// The part of the map under the console's picture.
 #[derive(Clone, Copy)]
@@ -150,15 +155,59 @@ fn status(list: &[Shown]) -> &[Shown] {
     }
 }
 
+/// Whether a sprite is of the first palette and in front, as the speech box, its words and the status are. The town's own
+/// are behind.
+fn in_front(s: &Sprite) -> bool {
+    s.attr & 0xe000 == 0x8000
+}
+
+/// The speech box, its frame and all that is written in it. Empty unless all four corners stand.
+fn speech(list: &[Shown], status: &[Shown]) -> Vec<Shown> {
+    let corner = |turned: i32| {
+        let mut all = list.iter().map(|s| s.sprite);
+        all.find(|s| (s.attr, s.width(), s.height()) == (CORNER | turned, 8, 32))
+    };
+    let corners = (corner(0), corner(ACROSS), corner(DOWN), corner(DOWN | ACROSS));
+    let (Some(first), Some(right), Some(below), Some(last)) = corners else { return Vec::new() };
+    let level = right.y == first.y && last.y == below.y && below.x == first.x && last.x == right.x;
+    if !level || right.x <= first.x || below.y <= first.y {
+        return Vec::new();
+    }
+    let (across, down) = (first.x..right.x + 8, first.y..below.y + 40);
+    let written = |s: &&Shown| in_front(&s.sprite) && across.contains(&s.sprite.x) && down.contains(&s.sprite.y);
+    list.iter().filter(written).filter(|s| status.iter().all(|other| other.number != s.number)).copied().collect()
+}
+
+/// Takes the status and the speech box out of the picture.
+fn take_out(m: &Machine, list: &[Shown], places: &mut [Place; 80]) -> OwnSizes {
+    let status = status(list);
+    let speech = speech(list, status);
+    let mut own = OwnSizes::default();
+    for (all, bottom) in [(status, false), (&speech[..], true)] {
+        let sprites: Vec<Sprite> = all.iter().map(|s| s.sprite).collect();
+        own.pieces.extend(OwnPiece::new(m.vdp, &sprites, bottom));
+        all.iter().for_each(|s| places[s.number] = Place::OwnSize);
+    }
+    // A box that is not whole yet, or a second one, stays in the picture. In plain play there is none.
+    if list.iter().any(|s| s.sprite.attr & !(ACROSS | DOWN) == CORNER && s.sprite.height() == 32) {
+        let seen = |s: &Sprite| s.x < 320 && s.x + s.width() > 0 && s.y < 224 && s.y + s.height() > 0;
+        let left = list.iter().filter(|s| places[s.number] != Place::OwnSize).map(|s| s.sprite);
+        own.words = Sprite::around(&left.filter(|s| in_front(s) && seen(s)).collect::<Vec<_>>());
+    }
+    own
+}
+
 #[derive(Default)]
 pub struct Area {
     wide: bool,
     waited: i32,
     field: Option<Field>,
+    own_sizes: OwnSizes,
 }
 
 impl Scene for Area {
     fn before_frame(&mut self, m: &Machine, round: &mut Round) -> Option<Margins> {
+        self.own_sizes = OwnSizes::default();
         let requested = round.asked.beyond(320, 224);
         let want = requested && field(m).is_some();
         // On a dark screen nothing can be seen to jump.
@@ -187,7 +236,12 @@ impl Scene for Area {
 
         let Margins { left, top, .. } = round.margins;
         if round.asked.displays_at_edges && (left > 0 || top > 0) {
-            for &Shown { number, mut sprite } in status(&sprites(m)) {
+            let list = sprites(m);
+            if round.asked.own_sizes {
+                self.own_sizes = take_out(m, &list, &mut round.sprites);
+                return true;
+            }
+            for &Shown { number, mut sprite } in status(&list) {
                 // The coin and the money go to the right edge, the rest to the left.
                 sprite.x += if sprite.x >= 120 && sprite.y < 28 { left + 128 } else { -left };
                 sprite.y -= top;
@@ -195,6 +249,10 @@ impl Scene for Area {
             }
         }
         true
+    }
+
+    fn own_sizes(&self) -> Option<&OwnSizes> {
+        Some(&self.own_sizes)
     }
 
     fn cells(&mut self, m: &Machine, _round: &Round, plane: usize, x: i32, y: i32, row: &mut [i32]) {
@@ -225,4 +283,74 @@ impl Scene for Area {
 /// The cells of a layer that the console's picture shows, for one that begins at minus its scroll.
 fn console_cells(hs: i32) -> std::ops::RangeInclusive<i32> {
     -hs >> 3..=(319 - hs) >> 3
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mdengine::vdp::Vdp;
+
+    /// The status as in play with two pieces of health, by sprite number from 1: left, top, size and attribute.
+    const STATUS: [[i32; 4]; 6] = [
+        [16, 8, 5, 0x80f0], [32, 16, 4, 0x8082], [16, 28, 12, 0x8090], [48, 28, 12, 0x8094], [120, 8, 5, 0x80ec], [144, 16, 12, 0x8088],
+    ];
+    /// A speech box with a word in it, and somebody of the town who stands behind it.
+    const SPEECH: [[i32; 4]; 6] = [
+        [40, 140, 3, 0x80e0], [272, 140, 3, 0x88e0], [40, 172, 3, 0x90e0], [272, 172, 3, 0x98e0], [64, 156, 12, 0x8100], [100, 150, 5, 0x2200],
+    ];
+
+    /// A chip whose list has these sprites, `(number, sprite)` in drawing order.
+    fn chip(list: &[(usize, [i32; 4])]) -> Box<Vdp> {
+        let mut vdp = Box::new(Vdp::new(false));
+        vdp.reg[5] = 0x78;
+        // The list begins at sprite 0, which the game keeps out of sight.
+        let mut from = 0;
+        for &(number, [x, y, size, attr]) in list {
+            vdp.vram[0xf000 + from * 8 + 3] = number as u8;
+            let words = [y + 128, size << 8, attr, x + 128];
+            for (n, word) in words.into_iter().enumerate() {
+                vdp.vram[0xf000 + number * 8 + n * 2..][..2].copy_from_slice(&(word as u16).to_be_bytes());
+            }
+            from = number;
+        }
+        vdp
+    }
+
+    fn status_run() -> Vec<(usize, [i32; 4])> {
+        [1, 6, 5, 4, 3, 2].map(|number| (number, STATUS[number - 1])).to_vec()
+    }
+
+    fn taken_out(list: &[(usize, [i32; 4])]) -> (OwnSizes, Vec<usize>) {
+        let (vdp, ram) = (chip(list), vec![0; 0x10000]);
+        let m = Machine { rom: &[], ram: &ram, vdp: &vdp };
+        let mut places = [Place::Game; 80];
+        let own = take_out(&m, &sprites(&m), &mut places);
+        (own, (0..80).filter(|&n| places[n] == Place::OwnSize).collect())
+    }
+
+    #[test]
+    fn status_and_speech_are_taken_out_whole() {
+        let boxes = |own: &OwnSizes| own.pieces.iter().map(|p| (p.at, p.bottom)).collect::<Vec<_>>();
+        let status = ([16, 8, 160, 28], false);
+        let (own, gone) = taken_out(&status_run());
+        assert_eq!((boxes(&own), own.words, gone), (vec![status], None, (1..7).collect()));
+
+        let speech: Vec<_> = (20..).zip(SPEECH).collect();
+        let (own, gone) = taken_out(&[speech.clone(), status_run()].concat());
+        assert_eq!((boxes(&own), own.words), (vec![status, ([40, 140, 240, 64], true)], None));
+        // Whoever stands behind the box stays in the picture.
+        assert_eq!(gone, (1..7).chain(20..25).collect::<Vec<_>>());
+
+        // A box without its last corner stays, and is not to be covered.
+        let part = [&speech[..3], &speech[4..], &status_run()[..]].concat();
+        let (own, gone) = taken_out(&part);
+        assert_eq!((boxes(&own), own.words, gone), (vec![status], Some([40, 140, 240, 64]), (1..7).collect()));
+    }
+
+    #[test]
+    fn another_list_leaves_everything_in_the_picture() {
+        let mut other = status_run();
+        other[1].1[0] += 1;
+        assert_eq!(taken_out(&other), (OwnSizes::default(), vec![]));
+    }
 }

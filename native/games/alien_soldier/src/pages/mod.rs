@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! The second screen of Alien Soldier: the four weapons with their ammunition, health and the guardian's.
 
+mod options;
+
 use crate::status::{Reader, Status};
 use mdpages::ui::{Own, Page};
 use mdpages::{Act, Console, Entry, Game, Kept, Room, Style, Wanted};
@@ -25,10 +27,26 @@ const STYLE: &str = "
 .as .burns { color: #ffd23c; }
 ";
 
+const LOOK: &str = "
+.look { frame: none; }
+.look .as { color: var(--gs-text); line-height: 1.2; font-size: var(--gs-body); }
+.look .as b { color: var(--gs-text); }
+.look .as .weapon { background: var(--gs-back); border-color: var(--gs-shadow); border-radius: 0; font-size: var(--gs-body); }
+.look .as .weapon .name { width: 2.6em; }
+.look .as .weapon b { width: 2.4em; }
+.look .as .weapon.chosen { border-color: var(--gs-text); background: var(--gs-shadow); }
+.look .as .bar { background: var(--gs-back); border: 1px solid var(--gs-text); border-radius: 0; }
+.look .as .bar span { background: var(--gs-text); }
+.look .as .low .bar span, .look .as .boss .bar span { background: var(--gs-orange); }
+.look .as .weapon.low b, .look .as .burns { color: var(--gs-orange); }
+";
+
 type P<'a> = Page<'a, Act<()>>;
 
 pub struct Pages {
     pub watched: Watched<Reader>,
+    pub(super) known_code: bool,
+    pub(super) look: Option<mdpages::ui::Look>,
 }
 
 fn bar(p: &mut P, left: i32) {
@@ -75,15 +93,37 @@ fn weapons(p: &mut P, game: &Status) {
 #[allow(clippy::new_without_default)]
 impl Pages {
     pub fn new() -> Pages {
-        Pages { watched: Watched::new(Reader::default()) }
+        Pages { watched: Watched::new(Reader::default()), known_code: false, look: None }
+    }
+
+    pub fn with_rom(mut self, rom: &[u8]) -> Self {
+        self.look = options::from_rom(rom);
+        self
     }
 }
 
 impl Game for Pages {
     type Ask = ();
 
-    const STYLE: Style = Style { sheets: &[STYLE], letters: [5.2, 6.4], look: &[] };
+    const STYLE: Style = Style { sheets: &[STYLE], letters: [5.2, 6.4], look: &[LOOK] };
     const FIRST: &'static str = "weapons";
+
+    fn added_now(&self, key: &str) -> mdpages::Now {
+        // The reader, shortcuts and wider picture all require the same cartridge code.
+        if !self.known_code {
+            return mdpages::Now::Absent;
+        }
+        if key == "mode" {
+            if let Some(game) = self.watched.seen().and_then(|seen| seen.game.as_ref()) {
+                return mdpages::Now::Chosen(if game.moving { "Moving" } else { "Standing still" }.into());
+            }
+        }
+        mdpages::Now::Unknown
+    }
+
+    fn look(&self) -> Option<&mdpages::ui::Look> {
+        self.look.as_ref()
+    }
 
     fn after_frame(&mut self, c: &Console, _kept: &mut Kept) {
         self.watched.after_frame(c);
@@ -101,7 +141,7 @@ impl Game for Pages {
         let Some(seen) = self.watched.seen() else { return };
         match &seen.game {
             Some(game) => weapons(p, game),
-            None => p.say("div", &["as"], "Start a stage to see your weapons."),
+            None => p.say("div", &["as"], "Start a stage."),
         }
     }
 

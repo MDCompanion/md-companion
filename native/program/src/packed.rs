@@ -3,6 +3,7 @@
 //! Nothing is unpacked to disk.
 
 use sevenz_rust2::EntryDecision;
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::io::{Cursor, Read};
 
@@ -95,7 +96,7 @@ fn seven_error(error: sevenz_rust2::Error) -> String {
     use sevenz_rust2::Error::*;
     match error {
         PasswordRequired | MaybeBadPassword(_) => "This 7z file is locked with a password.".into(),
-        UnsupportedCompressionMethod(_) | Unsupported(_) | ExternalUnsupported => "This 7z file is packed in a way the app cannot read. Pack it again as LZMA or ZIP.".into(),
+        UnsupportedCompressionMethod(_) | Unsupported(_) | ExternalUnsupported => "Unsupported 7z format. Repack as LZMA or ZIP.".into(),
         MaxMemLimited { .. } => "This 7z file is too large to unpack.".into(),
         _ => "This 7z file is damaged.".into(),
     }
@@ -134,49 +135,64 @@ fn seven_read(bytes: &[u8], wanted: &[Entry], found: &mut dyn FnMut(&Entry, Resu
     left.into_iter().for_each(|entry| found(entry, Err(why.clone())));
 }
 
-struct ZipEntry {
-    entry: Entry,
-    method: u16,
-    locked: bool,
-    packed: u64,
-    at: u64,
+pub(crate) struct ZipEntry {
+    pub entry: Entry,
+    pub method: u16,
+    pub locked: bool,
+    pub packed: u64,
+    pub at: u64,
 }
 
-fn number(bytes: &[u8], at: usize, size: usize) -> Option<u64> {
+pub(crate) fn number(bytes: &[u8], at: usize, size: usize) -> Option<u64> {
     let bytes = bytes.get(at..at.checked_add(size)?)?;
     Some(bytes.iter().rev().fold(0, |n, &b| n << 8 | b as u64))
 }
 
-const DAMAGED: &str = "This ZIP file is damaged or was not copied completely.";
+/// Files in the ZIP of a disc.
+const MOST_IN_DISC: u64 = 50_000;
+
+pub(crate) const DAMAGED: &str = "This ZIP file is damaged or was not copied completely.";
 
 fn zip_entries(bytes: &[u8]) -> Result<Vec<ZipEntry>, String> {
-    central_directory(bytes).ok_or_else(|| DAMAGED.to_string())
+    let part = |at: u64, size: u64| bytes.get(at as usize..at.checked_add(size)? as usize).map(Cow::Borrowed);
+    directory(bytes.len() as u64, part, u64::MAX).ok_or_else(|| DAMAGED.to_string())
 }
 
-fn central_directory(bytes: &[u8]) -> Option<Vec<ZipEntry>> {
-    // The end of central directory record. A comment of at most 65,535 bytes can follow it.
-    let from = bytes.len().saturating_sub(22 + 0xffff);
-    let end = (from..=bytes.len().checked_sub(22)?).rev().find(|&at| bytes[at..].starts_with(b"PK\x05\x06"))?;
-    let (mut count, mut size, mut at) = (number(bytes, end + 10, 2)?, number(bytes, end + 12, 4)?, number(bytes, end + 16, 4)?);
+/// The files of a disc's ZIP, which may be larger than what is read whole.
+pub(crate) fn central_directory<'a>(length: u64, part: impl Fn(u64, u64) -> Option<Cow<'a, [u8]>>) -> Option<Vec<ZipEntry>> {
+    directory(length, part, MOST_IN_DISC)
+}
+
+/// The files of a ZIP of this length, `most` at most. `part` gives so many of its bytes from a place on.
+fn directory<'a>(length: u64, part: impl Fn(u64, u64) -> Option<Cow<'a, [u8]>>, most: u64) -> Option<Vec<ZipEntry>> {
+    // The end of central directory record. A comment of at most 65,535 bytes can follow it, and 20 bytes for ZIP64 can be
+    // ahead of it.
+    let from = length.saturating_sub(20 + 22 + 0xffff);
+    let tail = part(from, length - from)?;
+    let end = (0..=tail.len().checked_sub(22)?).rev().find(|&at| tail[at..].starts_with(b"PK\x05\x06"))?;
+    let (mut count, mut size, mut at) = (number(&tail, end + 10, 2)?, number(&tail, end + 12, 4)?, number(&tail, end + 16, 4)?);
     if count == 0xffff || size == 0xffff_ffff || at == 0xffff_ffff {
         // ZIP64 has its own end record. The 20-byte locator before this one points to it.
         let locator = end.checked_sub(20)?;
-        if bytes[locator..].starts_with(b"PK\x06\x07") {
-            let record = number(bytes, locator + 8, 8)? as usize;
-            if !bytes.get(record..)?.starts_with(b"PK\x06\x06") {
+        if tail[locator..].starts_with(b"PK\x06\x07") {
+            let record = part(number(&tail, locator + 8, 8)?, 56)?;
+            if !record.starts_with(b"PK\x06\x06") {
                 return None;
             }
-            (count, size, at) = (number(bytes, record + 32, 8)?, number(bytes, record + 40, 8)?, number(bytes, record + 48, 8)?);
+            (count, size, at) = (number(&record, 32, 8)?, number(&record, 40, 8)?, number(&record, 48, 8)?);
         }
     }
-    let table = bytes.get(at as usize..at.checked_add(size)? as usize)?;
+    if count > most {
+        return None;
+    }
+    let table = part(at, size)?;
     let mut out = Vec::new();
     let mut at = 0;
     for _ in 0..count {
         if !table.get(at..)?.starts_with(b"PK\x01\x02") {
             return None;
         }
-        let field = |offset: usize, size: usize| number(table, at + offset, size);
+        let field = |offset: usize, size: usize| number(&table, at + offset, size);
         let (flags, method, crc) = (field(8, 2)?, field(10, 2)?, field(16, 4)?);
         let (mut packed, mut size, mut place) = (field(20, 4)?, field(24, 4)?, field(42, 4)?);
         let (name, extra, comment) = (field(28, 2)? as usize, field(30, 2)? as usize, field(32, 2)? as usize);
@@ -239,6 +255,6 @@ fn zip_read(bytes: &[u8], file: &ZipEntry) -> Result<Vec<u8>, String> {
     match file.method {
         0 => Ok(data.to_vec()),
         8 => miniz_oxide::inflate::decompress_to_vec_with_limit(data, file.entry.size as usize).map_err(|_| format!("{name} is damaged in the archive.")),
-        _ => Err("This ZIP file is packed in a way the app cannot read. Pack it again as an ordinary ZIP.".into()),
+        _ => Err("Unsupported compression. Repack as a standard ZIP.".into()),
     }
 }

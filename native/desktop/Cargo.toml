@@ -1,0 +1,16 @@
+[package]
+name = "mddesktop"
+version = "0.72.0"
+edition = "2021"
+description = "MD Companion in a window on Windows"
+license = "GPL-3.0-only"
+publish = false
+
+[features]
+default = ["mars"]
+# The 32X, as in `../app`.
+mars = ["mdcompanion/mars"]
+
+[dependencies]
+mdcompanion = { path = "../app", default-features = false }
+mdhost = { path = "../host" }

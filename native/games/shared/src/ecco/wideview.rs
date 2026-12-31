@@ -4,6 +4,7 @@
 
 use super::objects::Watch;
 use super::{in_play, layout_row, shown, Ecco, SCREEN_HEIGHT, SCREEN_WIDTH};
+use crate::Bytes;
 use mdengine::game::Watches;
 use mdengine::genesis::{Board, Mem};
 use mdengine::m68k::M68k;
@@ -11,8 +12,20 @@ use mdengine::state::Stream;
 use std::marker::PhantomData;
 use widescreen::{is_dark, Grow, Layer, Machine, Margins, Place, Round, Scene};
 
+struct Dialogue {
+    key: (i32, i32, i32),
+    draw: Draw,
+}
+
+enum Draw {
+    Waiting,
+    Started,
+    Finished,
+}
+
 pub struct Level<E> {
     grow: Grow<60>,
+    dialogue: Option<Dialogue>,
     objects: Watch,
     /// For each plane `shown` before the frame.
     seen: [[i32; 2]; 2],
@@ -21,14 +34,36 @@ pub struct Level<E> {
 
 impl<E> Default for Level<E> {
     fn default() -> Self {
-        Level { grow: Grow::default(), objects: Watch::default(), seen: Default::default(), game: PhantomData }
+        Level {
+            grow: Grow::default(),
+            dialogue: None,
+            objects: Watch::default(),
+            seen: Default::default(),
+            game: PhantomData,
+        }
     }
 }
 
 impl<E: Ecco> Scene for Level<E> {
     fn before_frame(&mut self, m: &Machine, round: &mut Round) -> Option<Margins> {
-        let good = round.asked.beyond(SCREEN_WIDTH, SCREEN_HEIGHT) && in_play::<E>(m);
-        let on = self.grow.step(good, is_dark(m.vdp), || true);
+        let wanted = round.asked.beyond(SCREEN_WIDTH, SCREEN_HEIGHT);
+        let good = wanted && in_play::<E>(m);
+        // Only skip the usual settling time after a full new object loop in the same swim.
+        // Both planes must still agree with the map, as on any other frame.
+        let mut resumed = false;
+        if let Some(d) = &mut self.dialogue {
+            if !wanted || E::speech_key(m.ram) != Some(d.key) {
+                self.dialogue = None;
+            } else if matches!(d.draw, Draw::Finished) {
+                resumed = good;
+                d.draw = Draw::Waiting;
+            }
+        }
+        let was_wide = self.grow.on;
+        let on = self.grow.step(good, is_dark(m.vdp) || resumed, || true);
+        if on && !was_wide {
+            self.dialogue = None;
+        }
         self.objects.before_frame::<E>(m.ram);
         if !on {
             return None;
@@ -38,7 +73,7 @@ impl<E: Ecco> Scene for Level<E> {
             let [x, y] = E::position(m.ram, plane);
             round.layers[plane] = Layer::at(x, y);
         }
-        self.objects.place(m.rom, m.ram, round);
+        self.objects.place::<E>(m.rom, m.ram, round);
         Some(round.asked.centred(SCREEN_WIDTH, SCREEN_HEIGHT))
     }
 
@@ -56,14 +91,35 @@ impl<E: Ecco> Scene for Level<E> {
 
     fn power_on(&mut self, mem: &Mem, watches: &mut Watches) {
         self.objects.power_on::<E>(mem, watches);
+        if let Some(pc) = E::DIALOGUE {
+            if E::FACTS.expect.iter().all(|&(at, word)| mem.rom().u16(at as i32) == word) {
+                watches.code(pc);
+            }
+        }
     }
 
     fn reached(&mut self, cpu: &M68k, board: &Board) {
         self.objects.reached::<E>(cpu, board);
+        if E::DIALOGUE == Some(cpu.pc) && self.grow.on {
+            self.dialogue = E::speech_key(&board.mem.ram[..]).map(|key| Dialogue { key, draw: Draw::Waiting });
+        } else if let Some(d) = &mut self.dialogue {
+            if cpu.pc == E::FACTS.loop_start {
+                // The text may not have reached the planes on the very next blank.
+                // If play carries on without shrinking, do not keep a pass for a later scene.
+                if self.grow.on {
+                    self.dialogue = None;
+                } else {
+                    d.draw = Draw::Started;
+                }
+            } else if cpu.pc == E::FACTS.loop_end && matches!(d.draw, Draw::Started) {
+                d.draw = Draw::Finished;
+            }
+        }
     }
 
     fn keep(&mut self, s: &mut Stream) {
         if s.reading() {
+            self.dialogue = None;
             self.objects.forget();
         }
     }

@@ -7,7 +7,7 @@
 
 use super::read::compare::at_counter;
 use crate::japanese::{letter, sounded};
-use mdpages::gamestyle::{StyleFacts, StyleWatch};
+use mdpages::gamestyle::{self, StyleFacts, StyleWatch};
 use mdpages::ui::Look;
 use mdpages::Console;
 
@@ -74,6 +74,26 @@ impl Looks {
         self.worn.as_ref()
     }
 
+    /// Before the game draws a window, take the field menu directly from the cartridge.
+    /// Its tiles are uncompressed. The US corner lies beyond the last letter.
+    pub fn start(&mut self, rom: &[u8], japanese: bool) {
+        let (font, line, corner, field) = if japanese {
+            (0x40000, 0x39a58, 0x2b, JAPAN_FIELD)
+        } else {
+            (0x66000, 0x39a30, 0x9b, FIELD)
+        };
+        let menu = StyleFacts {
+            last_code: field.last_code.max(usize::from(corner)),
+            frame: Some([corner, 0x1f, corner | 0x800, 0x1f, 0x1f, 0x1f, corner | 0x1000, 0x1f, corner | 0x1800]),
+            frame_line: Some(0),
+            ..field
+        };
+        if let Some(look) = gamestyle::from_rom(&menu, rom, font, line) {
+            self.usual.start_with(look);
+            self.wear(false, japanese);
+        }
+    }
+
     pub fn after_frame(&mut self, c: &Console, japanese: bool) {
         let window_plane = c.vdp.reg[17] & 0x1f != 0 || c.vdp.reg[18] & 0x1f != 0;
         let counter = at_counter(c.ram);
@@ -87,6 +107,10 @@ impl Looks {
         };
         let watch = if counter { &mut self.counter } else { &mut self.usual };
         watch.after_frame(facts, c);
+        self.wear(counter, japanese);
+    }
+
+    fn wear(&mut self, counter: bool, japanese: bool) {
         let now = self.counter.look().filter(|_| counter).or(self.usual.look());
         let same = self.worn.as_ref().zip(now).is_some_and(|(worn, now)| (worn.text, worn.back, &worn.frame) == (now.text, now.back, &now.frame) && worn.palette == now.palette);
         if same || now.is_none() {

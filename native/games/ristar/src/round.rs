@@ -41,7 +41,7 @@ const OBJECT_BYTES: i32 = 80;
 const OBJECT_COUNT: i32 = 83;
 /// Round 6-2 is made of rooms with numbers of their own, from here to the first of the twelve bonus stages.
 const ROOMS_6_2: i32 = 21;
-const ROUND_6_2: i32 = 16;
+pub(crate) const ROUND_6_2: i32 = 16;
 const BONUS: i32 = 0x28;
 const SLIDE_ROUND: i32 = 12;
 const SLIDE: i32 = 0xff2e;
@@ -57,6 +57,10 @@ const PLANETS: [&str; 7] = ["Flora", "Undertow", "Scorch", "Sonata", "Freon", "A
 /// 0 to 11: a bonus stage or the round it belongs to, two to a planet.
 fn round_of_bonus(n: i32) -> i32 {
     (n >> 1) * 3 + (n & 1)
+}
+
+pub(crate) fn bonus_for(round: i32) -> Option<i32> {
+    (0..12).find(|&n| round_of_bonus(n) == round)
 }
 
 pub fn bonus_name(n: i32) -> String {
@@ -292,8 +296,8 @@ const GUARDIANS: [(i32, &str, i32, &str); 8] = [
     (0x550, "Awaueck", 8, "Grab him while he sits and sings. Keep clear of his notes, his dives and what falls from the ceiling."),
     (0x408, "Itamor", 5, "The small one brings a hot dish. Take it and throw it into Itamor’s open mouth. His breath freezes you. Weakened, he can be knocked back."),
     (0x590, "Uranim", 40, "Stay close and grab him again and again: close by, his shots miss you. Later a claw comes: make it strike him."),
-    (0x5d8, "Inonis", 5, "Most of the time his shield holds. Grab him when he rises out of his seat or comes down to mend the eye."),
-    (0x570, "Greedy", 10, "Grab him as he appears. When his black hole pulls, grab a small foe and hold on until it closes."),
+    (0x5d8, "Inonis", 5, ""),
+    (0x570, "Greedy", 10, ""),
 ];
 
 /// The guardian under way: the game sets a mark of its own when the fight begins.
@@ -364,4 +368,10 @@ impl View for Reader {
             place: at,
         }
     }
+}
+
+#[test]
+fn a_round_leads_to_its_own_bonus_stage() {
+    assert_eq!(bonus_for(ROUND_6_2), Some(11));
+    assert_eq!(bonus_for(17), None);
 }

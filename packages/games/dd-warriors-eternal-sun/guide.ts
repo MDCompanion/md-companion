@@ -23,8 +23,7 @@ export const mapSettings: readonly PanelDisplaySetting[] = [
       { value: "explored", label: "Explored" },
       { value: "full", label: "Full" },
     ],
-    hint: () =>
-      "Explored fills in as the party walks. Full shows the whole castle or cellar you are in, where it has been checked. It never counts as walked.",
+    hint: () => "Explored tracks your steps. Full reveals the current castle or cellar where available, without marking it visited.",
     changed: (v) => {
       choices.map = v === "full" ? "full" : "explored";
     },
@@ -39,7 +38,7 @@ export const mapSettings: readonly PanelDisplaySetting[] = [
       { value: "hints", label: "Hints" },
       { value: "full", label: "Full" },
     ],
-    hint: () => "Seen: places you have walked to. Hints adds a nudge. Full tells what is where, hidden ways too (spoilers).",
+    hint: () => "Seen covers places you visited. Choose Hints for clues or Full for locations and hidden paths (spoilers).",
     changed: (v) => {
       choices.notes = v === "seen" || v === "hints" || v === "full" ? v : "off";
     },

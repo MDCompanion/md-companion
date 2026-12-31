@@ -18,7 +18,7 @@ pub const PIECES: usize = 80;
 /// in all.
 pub struct Places {
     /// The list is begun; sent to the chip, between frames.
-    begin: u32,
+    pub(crate) begin: u32,
     sent: u32,
     /// In the two builders, with a piece's place across in d1, before it is cut to nine bits, and its entry in a1.
     piece: [u32; 2],

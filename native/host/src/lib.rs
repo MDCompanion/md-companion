@@ -10,7 +10,7 @@ use std::time::Duration;
 
 #[cfg(target_os = "android")]
 pub mod android;
-#[cfg(any(target_os = "android", target_os = "linux"))]
+#[cfg(any(target_os = "android", target_os = "linux", target_os = "windows"))]
 mod gl;
 pub mod keys;
 #[cfg(target_os = "linux")]
@@ -18,13 +18,19 @@ pub mod linux;
 pub mod look;
 pub mod pace;
 pub mod pad;
-#[cfg(any(target_os = "android", target_os = "linux"))]
+#[cfg(any(target_os = "android", target_os = "linux", target_os = "windows"))]
+// With its one window Windows does not ask which screens there are.
+#[cfg_attr(target_os = "windows", allow(dead_code))]
 mod picture;
 pub mod screens;
 pub mod sleep;
 pub mod sound;
-#[cfg(any(target_os = "android", target_os = "linux"))]
+#[cfg(any(target_os = "android", target_os = "linux", target_os = "windows"))]
 mod speaker;
+pub mod stopped;
+pub mod update;
+#[cfg(target_os = "windows")]
+pub mod windows;
 pub mod words;
 
 pub use look::Look;
@@ -40,6 +46,15 @@ pub fn note(text: &str) {
         // `eprintln!` would end the program when the log's disk is full.
         let _ = writeln!(std::io::stderr(), "{text}");
     }
+}
+
+/// Whether the device's detailed log is on. Only Android has one.
+pub fn measured() -> bool {
+    #[cfg(target_os = "android")]
+    let on = android::measured();
+    #[cfg(not(target_os = "android"))]
+    let on = false;
+    on
 }
 
 /// Sample rate of the program's sound. A *pair* is one sample for the left and one for the right channel.
@@ -76,6 +91,11 @@ pub enum Next {
 pub enum Event {
     /// A button of `pad` went down or up. While playing use `Step::pads`, which is read later and has less latency.
     Button { pad: i32, button: u32, down: bool },
+    /// What is held on this controller, or without one on all of them and on the keyboard, is not the player's doing any more.
+    /// Sent twice. When the focus or the controller goes: this, then the releases, which nobody made. When it comes back: the
+    /// host first takes over what is really held, without sending events for it, and then sends this again, without a
+    /// controller. The program waits until all of that is released.
+    LetGo(Option<i32>),
     /// A controller was connected or, without a name, disconnected.
     Controller { pad: i32, name: Option<String> },
     /// A key of a keyboard, by its name in `keys`, and the character it types. `alone` is false while Ctrl, Alt or Meta is
@@ -95,6 +115,8 @@ pub enum Event {
     Time,
     /// `Shell::wake` was called.
     Woken,
+    /// The player came back to the program's window from another program. It was never asleep. Only on Windows.
+    Front,
     /// The answer to `Ask::PickFolder`, `PickFile` and `SaveAs`; `None` if the player cancelled.
     Picked { tag: u16, place: Option<String> },
     /// The app was started with this name of a file in `About::files`.
@@ -261,6 +283,10 @@ pub trait Shell: Send + Sync {
     /// Lowers the priority of the calling thread, for work in the background. A new thread starts with the high priority of
     /// the one that draws.
     fn give_way(&self);
+    /// The player can choose the folder with the BIOS here, even where `About::pickers` is false.
+    fn can_pick_bios(&self) -> bool {
+        false
+    }
     fn list(&self, _folder: &str) -> io::Result<Vec<Entry>> {
         Err(io::ErrorKind::Unsupported.into())
     }
@@ -277,6 +303,15 @@ pub trait Shell: Send + Sync {
     }
     fn remove(&self, _place: &str) -> io::Result<()> {
         Err(io::ErrorKind::Unsupported.into())
+    }
+    /// None where the system does not let an app offer its own update.
+    fn updates(&self) -> Option<&dyn update::Updates> {
+        None
+    }
+    /// A line for the player if a fault ended this version of the app last time. Asked once, at the start. None where the
+    /// system keeps no record of it.
+    fn stopped(&self, _version: &str) -> Option<String> {
+        None
     }
 }
 

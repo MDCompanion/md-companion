@@ -115,8 +115,11 @@ fn presents(p: &mut P, room: &Room, s: &Seen, action: &str) {
     beside(p, &s.bags, |p, one| bag(p, room, one, together, action));
     let u = &s.unknown;
     if u.names.iter().any(|(_, names)| !names.is_empty()) {
-        pair(p, "What it can be", &format!("{} of 26 kinds known", s.known), "orange", "orange");
-        text(p, &[], &format!("Of 100, about {} are good and {} bad", u.good, u.bad));
+        pair(p, "Unknown kinds", &format!("{} of 26 kinds known", s.known), "orange", "orange");
+        text(p, &[], &format!(
+            "About {}% good and {}% bad overall. These odds don't apply to Level 1's first four presents.",
+            u.good, u.bad
+        ));
         for (luck, names) in u.names.iter().filter(|(_, names)| !names.is_empty()) {
             let word = match luck {
                 Luck::Good => "good",
@@ -355,13 +358,13 @@ fn food(p: &mut P, s: &Seen, rows: &[(i32, Vec<&str>)]) {
 pub fn page<'a>(pages: &'a Pages, id: &str, room: Room<'a>, p: &mut P<'a>) {
     let guide = pages.reader.guide;
     let (wait, ask) = match id {
-        "presents" => ("Start a game to see your presents.", Some((Ask::Inside, guide.inside, "What is inside?", "Hide what is inside"))),
-        "status" => ("Start a game to see player status.", Some((Ask::Zero, guide.zero, "Where is Level 0?", "Hide Level 0"))),
-        "earthlings" => ("Start a game to see who is about.", Some((Ask::Above, guide.above, "Next level up?", "Hide next level"))),
-        _ => ("Start a game to see what food does.", None),
+        "presents" => ("Start a game.", Some((Ask::Inside, guide.inside, "What is inside?", "Hide what is inside"))),
+        "status" => ("Start a game.", Some((Ask::Zero, guide.zero, "Where is Level 0?", "Hide Level 0"))),
+        "earthlings" => ("Start a game.", Some((Ask::Above, guide.above, "Next level up?", "Hide next level"))),
+        _ => ("Start a game to see food effects.", None),
     };
     p.el("div", &["tje"], |p| {
-        let Some(s) = &pages.seen else { return text(p, &["wait"], wait) };
+        let Some(s) = &pages.seen else { return p.say("div", &["wait"], wait) };
         let action = &pages.buttons[if s.action == 'C' { 2 } else { 0 }];
         p.el("div", &["room"], |p| match id {
             "presents" => presents(p, &room, s, action),

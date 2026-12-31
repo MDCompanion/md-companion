@@ -2,6 +2,7 @@
 //! What Phantasy Star IV adds to the console: a picture bigger than the console's, and pages for a second screen.
 //! Addresses are those of the US release.
 
+pub mod added;
 pub mod game;
 mod module;
 pub mod pages;

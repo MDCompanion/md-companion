@@ -75,6 +75,7 @@ fn main() {
         },
         six_button: option("pads") == Some("6"),
         saves: option("saves").map(saves),
+        addon: None,
     };
     let speed: f64 = option("speed").map_or(1.0, |s| s.parse().expect("speed"));
     let frame = |name| option(name).map(|f| f.parse::<usize>().expect("frame"));

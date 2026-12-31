@@ -17,7 +17,7 @@ const STYLE = `
   .cannon-fodder .note { display: flex; align-items: center; justify-content: center; height: 100%; text-align: center; font-size: calc(var(--mm) * 5.2); line-height: 1.4; }
   .cannon-fodder [hidden] { display: none !important; }
 `;
-const NOTE = "The map shows here while you play a phase.";
+const NOTE = "Start a phase to see the map.";
 
 interface State {
   box: HTMLElement;

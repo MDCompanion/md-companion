@@ -41,7 +41,7 @@ export const LETTER_CHOICES: readonly MenuChoice[] = [
 
 /** The one line of help under the Layout page's rows; F9 only where there is a keyboard to speak of. */
 export const layoutHelp = (pad = controllerFirst()) =>
-  `L2 and R2 (Panel left and right) step through the panels not pinned anywhere. L2 + R2${pad ? "" : " or F9"} opens any panel over the game.`;
+  `Use L2 or R2 to cycle through unpinned panels. Press L2 + R2${pad ? "" : " or F9"} to open panels over the game.`;
 
 /** The layout on screen now, for a companion place `mode`: Game alone unless it is a docked layout this screen offers. */
 export function shownLayout(mode: string | undefined, offered: readonly LayoutId[]): LayoutId {
@@ -123,7 +123,7 @@ export function layoutPage(id: string, v: PageView): MenuPage {
       value,
       choices,
       figure: drawLayouts(layout, current),
-      hint: `Game alone: panels open over the game (L2 + R2${controllerFirst() ? "" : " or F9"}). A column: panels always on show beside the game. Only layouts that fit this screen are listed.`,
+      hint: `A column keeps panels visible. In Game alone, press L2 + R2${controllerFirst() ? "" : " or F9"} to open them. Only layouts that fit are listed.`,
     },
   ];
   if (current !== "alone") {
@@ -138,7 +138,7 @@ export function layoutPage(id: string, v: PageView): MenuPage {
         kind: "choice",
         value: placeChoice(fill),
         choices: tabChoices,
-        hint: "Pick a panel to pin it here, or Cycling to show the rest in turn (L2 and R2 step them). Only one place can cycle.",
+        hint: "Pin one panel or choose Cycling to switch between the rest. Only one place can cycle.",
         ...(i === fills.findIndex((f) => f) ? { group: "Places" } : {}),
       });
     });
@@ -150,7 +150,7 @@ export function layoutPage(id: string, v: PageView): MenuPage {
         kind: "choice",
         value: chosen.side satisfies Side,
         choices: [...SIDE_CHOICES],
-        hint: "Which side of the screen the panels are on.",
+        hint: "Move panels to the left or right of the game.",
       },
       {
         id: `${LAYOUT_PREFIX}letters`,
@@ -158,7 +158,7 @@ export function layoutPage(id: string, v: PageView): MenuPage {
         kind: "choice",
         value: chosen.letters,
         choices: [...LETTER_CHOICES],
-        hint: "Text size in the panels beside the game, for every game on this screen shape. Normal matches a handheld's second screen.",
+        hint: "Applies to every game on this screen shape. Normal matches a handheld's second screen.",
       },
     );
   }

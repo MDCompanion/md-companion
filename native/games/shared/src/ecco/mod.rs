@@ -4,9 +4,12 @@
 
 pub mod blocks;
 pub mod chart;
+pub mod heard;
+pub mod hud;
 pub mod look;
 pub mod objects;
 pub mod pages;
+pub mod whole;
 pub mod wideview;
 
 use crate::Bytes;
@@ -21,6 +24,16 @@ pub const BLOCK: i32 = 16;
 /// One of the games. Addresses are offsets from $FF0000; plane 0 is A and plane 1 is B.
 pub trait Ecco: 'static {
     const FACTS: Facts;
+
+    /// The far objects alone own the tile bank and rebuild it for each new picture.
+    const FRAME_TILES: bool = false;
+
+    /// Optional entry to the routine that displays a message. Its level, message and speaker
+    /// identify a possible return to the same swim, not whether the words are still on screen.
+    const DIALOGUE: Option<u32> = None;
+    fn speech_key(_ram: &[u8]) -> Option<(i32, i32, i32)> {
+        None
+    }
 
     /// Columns and rows of a plane's map in blocks, when a level is in memory.
     fn blocks(ram: &[u8], plane: usize) -> Option<[i32; 2]>;
@@ -127,11 +140,20 @@ pub fn in_play<E: Ecco>(m: &Machine) -> bool {
         })
 }
 
+/// Where work RAM begins for the console's processor, and Word RAM for the one of the CD unit.
+pub const WORK: i32 = 0xff_0000;
+pub const WORD: i32 = 0x8_0000;
+
 /// The bytes at a 24-bit address and where in them it lies: in work RAM from $FF0000 on, otherwise in the cartridge. None when
 /// `length` bytes do not fit.
 pub fn memory<'a>(rom: &'a [u8], ram: &'a [u8], address: u32, length: i32) -> Option<(&'a [u8], i32)> {
+    memory_from(WORK, rom, ram, address, length)
+}
+
+/// The same where `ram` begins at `base`. On a CD `rom` is Program RAM.
+pub fn memory_from<'a>(base: i32, rom: &'a [u8], ram: &'a [u8], address: u32, length: i32) -> Option<(&'a [u8], i32)> {
     let address = (address & 0xff_ffff) as i32;
-    let (bytes, at) = if address >= 0xff_0000 { (ram, address & 0xffff) } else { (rom, address) };
+    let (bytes, at) = if address >= base { (ram, address - base) } else { (rom, address) };
     (at + length <= bytes.len() as i32).then_some((bytes, at))
 }
 

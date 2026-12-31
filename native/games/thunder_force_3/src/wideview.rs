@@ -96,7 +96,7 @@ fn cell_b(ram: &[u8], x: i32, y: i32) -> i32 {
     ram.u16(BLOCKS_B + (block << 5) + ((y & 3) * 4 + (x & 3)) * 2) & CELL_MASK | priority(ram, 1)
 }
 
-fn in_play(m: &Machine) -> bool {
+pub(crate) fn in_play(m: &Machine) -> bool {
     let reg = &m.vdp.reg;
     reg[1] & 0x40 != 0 && reg[16] == 1 && reg[11] & 4 == 0 && reg[17] == 0 && reg[18] == 4 && m.ram.u16(STAGE) <= 7
 }

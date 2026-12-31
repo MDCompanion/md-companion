@@ -2,9 +2,18 @@
 //! The 140 areas as the cartridge lists them: where each way on leads, which chests stand where, what each is called
 //! here, and the shortest way from one to another. It names places of the story.
 
+use crate::cart::ROOM;
+use crate::wideview::AREAS;
 use shared::Bytes;
 
 pub const AREA_COUNT: i32 = 140;
+
+/// During a room change the number alone does not identify the ground under Adol.
+pub fn loaded_area(rom: &[u8], ram: &[u8]) -> Option<i32> {
+    let id = ram.u16(ROOM);
+    (id < AREA_COUNT && ram.u32(0xe22e) == rom.u32(AREAS + 36 * id)).then_some(id)
+}
+
 /// Two bytes an area: where its ways on are listed, 12 bytes each, ended by a byte with bit 7.
 const WAYS: i32 = 0x4800;
 /// Four bytes an area: the routine that puts its people, foes and chests there.
@@ -326,7 +335,7 @@ const AREA_NAMES: &[(i32, &str)] = &[
     (11, "Brick room"),
     (12, "Guardian's hall"),
     (13, "Mayor's prison"),
-    (14, "Locked door"),
+    (14, "Gate room"),
     (15, "Old mine, entrance"),
     (16, "Old mine, shaft"),
     (17, "Crystal cave"),
@@ -460,7 +469,7 @@ pub struct Whereabouts {
 
 /// None outside play.
 pub fn whereabouts(ram: &[u8]) -> Option<Whereabouts> {
-    let area = ram.u16(0xe236);
+    let area = ram.u16(ROOM);
     if area >= AREA_COUNT || ram.u16(0xe298) == 0 {
         return None;
     }

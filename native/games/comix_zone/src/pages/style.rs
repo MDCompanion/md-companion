@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! A sheet of comic paper in our own drawing: black ink, yellow caption boxes for the headings, white boxes for what
-//! can be pressed. The game's own letters are not used: it draws them into strips of sprite tiles, each letter as wide
-//! as it needs, so there is no tile per letter in video memory to read.
+//! can be pressed. In the game's own look the words are in the lettering of its balloons.
 
 pub const STYLE: &str = "
 .cz { box-sizing: border-box; height: 100%; overflow: auto; display: flex; flex-direction: column; gap: calc(var(--mm) * 0.7); padding: calc(var(--mm) * 1.5) calc(var(--mm) * 2); background: #eee6d0; color: #100e14; font-size: calc(var(--mm) * 4.6); line-height: calc(var(--mm) * 5.8); }
@@ -19,4 +18,16 @@ pub const STYLE: &str = "
 .cz .bar i { display: block; height: 100%; background: #22a04a; }
 .cz .bar i.low { background: #d6281e; }
 .czpage { width: 100%; height: 100%; }
+";
+
+/// The lettering has no frame, so the pages keep the room of one.
+pub const LOOK: &str = "
+.look { frame: none; padding: 0; }
+.look .cz h3 { font-size: var(--gs-head); }
+.look .cz b, .look .cz kbd { font-weight: normal; }
+.look .cz { background: var(--gs-back); color: var(--gs-text); }
+.look .cz h3, .look .cz kbd, .look .cz .bar { border: 1px solid var(--gs-text); }
+.look .cz kbd, .look .cz .bar { background: var(--gs-back); }
+.look .cz kbd { border-radius: 0; }
+.look .cz .note { color: var(--gs-text); }
 ";

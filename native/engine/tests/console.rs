@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Tests of what tools/compare.ts cannot compare with the TypeScript console, on small programs written here.
 
+use mdengine::addon::AddOn;
 use mdengine::cartridge::{header_saves, Region, SaveMemory, Saves};
 use mdengine::eeprom::{Lines, SerialEeprom};
 use mdengine::game::{Game, Watches};
 use mdengine::genesis::{Board, Genesis, Mem, Settings};
-use mdengine::iochip::IoChip;
+use mdengine::iochip::{IoChip, Mouse};
 use mdengine::m68k::M68k;
 use mdengine::patch::{Edit, Patch, Refused};
 use mdengine::renderer::{Image, Renderer};
@@ -154,6 +155,88 @@ fn a_six_button_pad_shows_itself_and_its_buttons() {
     assert_eq!(read(1000), twice);
     assert_eq!(read(2000), twice, "from the start after the last");
     assert_eq!(read(1_000_000)[..2], twice[..2]);
+}
+
+/// Port 2 as Rise of the Dragon reads a mouse: TL has to answer each change of TR. The first nine of its 15 nibbles.
+fn packet(io: &mut IoChip) -> [u32; 9] {
+    io.write(5, 0x60, 0);
+    io.write(2, 0x60, 0);
+    assert_eq!(io.read(2, 0) & 0x1f, 0x10, "at rest");
+    let nibbles: Vec<u32> = (0..15)
+        .map(|n| {
+            let tr = if n % 2 == 0 { 0x20 } else { 0 };
+            io.write(2, tr, 0);
+            let read = io.read(2, 0);
+            assert_eq!(read & 0x10, tr >> 1, "nibble {n}");
+            read & 0xf
+        })
+        .collect();
+    assert_eq!(nibbles[9..], [0; 6]);
+    io.write(2, 0x60, 0);
+    nibbles[..9].try_into().unwrap()
+}
+
+#[test]
+fn a_mouse_shows_itself_and_tells_a_movement_once() {
+    let mut io = IoChip::new(0xa0, false);
+    io.mouse = Some(Mouse::new([-14, 83], 1));
+    // Is there a mouse? Only TH is driven.
+    io.write(5, 0x40, 0);
+    io.write(2, 0x40, 0);
+    assert_eq!(io.read(2, 0) & 0xf, 0);
+    io.write(2, 0, 0);
+    assert_eq!(io.read(2, 0) & 0xf, 0xb);
+    // Its start: TL follows TR while TH is high.
+    io.write(5, 0x60, 0);
+    io.write(2, 0x40, 0);
+    assert_eq!(io.read(2, 0) & 0x10, 0);
+    io.write(2, 0x60, 0);
+    assert_eq!(io.read(2, 0) & 0x10, 0x10);
+
+    io.mouse = Some(Mouse::new([-14, 83], 1));
+    // 14 to the left is $F2, 83 down is 83 less upwards, $AD; both signs are set.
+    assert_eq!(packet(&mut io), [0xb, 0xf, 0xf, 3, 1, 0xf, 0x2, 0xa, 0xd]);
+    assert_eq!(packet(&mut io), [0xb, 0xf, 0xf, 0, 0, 0, 0, 0, 0]);
+    io.mouse = Some(Mouse::new([304, -20], 2));
+    assert_eq!(packet(&mut io), [0xb, 0xf, 0xf, 0, 2, 0xf, 0xf, 0x1, 0x4]);
+}
+
+#[test]
+fn a_mouse_changes_no_state_and_no_other_port() {
+    fn kept(io: &mut IoChip) -> Vec<u8> {
+        let mut s = Stream::to_write(Vec::new());
+        io.keep(&mut s);
+        s.into_body()
+    }
+    let (mut without, mut with) = (IoChip::new(0xa0, true), IoChip::new(0xa0, true));
+    with.mouse = Some(Mouse::new([9, 9], 1));
+    for io in [&mut without, &mut with] {
+        io.pads[0].buttons = 1 << 5;
+        for (reg, value) in [(4, 0x40), (1, 0x40), (1, 0), (5, 0x60), (2, 0x60), (2, 0x20), (2, 0)] {
+            io.write(reg, value, 0);
+        }
+    }
+    assert_eq!(with.read(1, 0), without.read(1, 0));
+    let state = kept(&mut with);
+    assert_eq!(state, kept(&mut without), "a state is the same with a mouse and without one");
+    // Loading it leaves the port as it is, with nothing waiting to be told.
+    for mouse in [None, Some(Mouse::new([9, 9], 1))] {
+        let mut io = IoChip::new(0xa0, true);
+        let there = mouse.is_some();
+        io.mouse = mouse;
+        let mut s = Stream::to_read(state.clone());
+        io.keep(&mut s);
+        assert!(s.complete());
+        assert_eq!(io.mouse.is_some(), there);
+        if there {
+            assert_eq!(packet(&mut io)[3..], [0; 6]);
+        }
+    }
+    // Pulled out, the pad is back.
+    with.mouse = None;
+    with.write(2, 0x60, 0);
+    without.write(2, 0x60, 0);
+    assert_eq!(with.read(2, 0), without.read(2, 0));
 }
 
 #[test]
@@ -312,7 +395,7 @@ fn a_state_with_a_wrong_value_is_refused_or_played() {
     let small = mdstate::parts(&state).filter(|part| part.values.len() <= 512);
     let names: Mutex<Vec<String>> = Mutex::new(small.map(|part| String::from_utf8_lossy(part.name).into_owned()).collect());
     let shared = Arc::new((names, state, Mutex::new(Vec::new())));
-    // What each worker tries, and since when. One that does not come back cannot be ended: another takes its place.
+    // What each worker tries, and since when. One that does not come back cannot be ended, so the whole case ends there.
     type Trying = Arc<Mutex<Option<(String, Instant)>>>;
     let worker = |trying: Trying| {
         let shared = shared.clone();
@@ -340,23 +423,25 @@ fn a_state_with_a_wrong_value_is_refused_or_played() {
             *trying.lock().unwrap() = None;
         })
     };
-    let mut workers: Vec<_> = (0..std::thread::available_parallelism().map_or(4, |n| n.get())).map(|_| {
+    let workers: Vec<_> = (0..std::thread::available_parallelism().map_or(4, |n| n.get().min(4))).map(|_| {
         let trying = Trying::default();
         (worker(trying.clone()), trying)
     }).collect();
-    while workers.iter().any(|(thread, _)| !thread.is_finished()) {
+    let mut stuck = false;
+    while !stuck && workers.iter().any(|(thread, _)| !thread.is_finished()) {
         std::thread::sleep(std::time::Duration::from_millis(50));
-        for (thread, trying) in &mut workers {
+        for (thread, trying) in &workers {
             let held = trying.lock().unwrap().clone().filter(|(_, since)| !thread.is_finished() && since.elapsed().as_secs() >= 3);
             if let Some((what, _)) = held {
                 shared.2.lock().unwrap().push(format!("{what} does not end"));
-                *trying = Trying::default();
-                *thread = worker(trying.clone());
+                stuck = true;
             }
         }
     }
-    let bad = shared.2.lock().unwrap();
-    assert!(bad.is_empty(), "{} wrong values:\n{}", bad.len(), bad.iter().take(40).cloned().collect::<Vec<_>>().join("\n"));
+    // The other workers end after the part they are at.
+    shared.0.lock().unwrap().clear();
+    let bad = shared.2.lock().unwrap().clone();
+    assert!(bad.is_empty(), "{} wrong values:\n{}", bad.len(), bad.join("\n"));
 }
 
 /// Existing saved states hold these parts, so a part listed in state.txt must stay readable. A new one is read with
@@ -437,4 +522,77 @@ fn a_loop_that_waits_with_tas_changes_nothing() {
     let mut m = plain(cartridge(&[0x4af9, 0x00ff, 0x0000, 0x60f8]));
     m.run_frame();
     assert_eq!(m.board.mem.ram[0], 0, "the Genesis does not write the result back");
+}
+
+/// Colours that change on every line and not between two frames: each line keeps its own, frame after frame.
+#[test]
+fn colours_for_every_line() {
+    let (mut picture, mut m) = (Renderer::new(), plain(cartridge(&COUNT)));
+    let vdp = &mut m.board.vdp;
+    for _ in 0..3 {
+        picture.begin(vdp);
+        for y in 0..224 {
+            vdp.cram[0] = [0, 0x00e, 0x0e0, 0xe00][y as usize % 4];
+            vdp.cram_version += 1;
+            picture.colour_row(vdp, y);
+        }
+        let shown = picture.image();
+        let of = |y: usize| shown.palettes[shown.rows[y] as usize][0];
+        assert!(shown.palettes.len() <= 225 && (0..223).all(|y| of(y) != of(y + 1)));
+    }
+}
+
+/// The bits of a chip's word that it leaves open have those of the next instruction, also when the program is in work RAM.
+#[test]
+fn open_bits_for_a_program_in_work_ram() {
+    let mut m = plain(cartridge(&COUNT));
+    // move.w $C00004,d0; bra to itself
+    m.board.mem.ram[..8].copy_from_slice([0x3039, 0x00c0, 0x0004, 0x60fe].map(u16::to_be_bytes).as_flattened());
+    m.cpu.pc = 0xff0000;
+    m.run_frame();
+    assert_eq!(m.cpu.r[0] & 0xfc00, 0x6000);
+}
+
+/// An add-on that only looks at the times it is told.
+struct Watch(i64);
+
+impl AddOn for Watch {
+    fn set_pal(&mut self, _: bool) {}
+    fn begin_line(&mut self, now: i64, _: i32, _: bool) {
+        self.0 = now;
+    }
+    fn end_frame(&mut self, _: i64) {}
+    fn rom16(&self, _: u32) -> Option<u32> {
+        None
+    }
+    fn read16(&mut self, now: i64, a: u32) -> Option<u32> {
+        assert!((-1000..2 * 3420).contains(&(now - self.0)), "read at {now} on the line from {}", self.0);
+        (0x20_0000..0x40_0000).contains(&a).then_some(0)
+    }
+    fn write16(&mut self, _: i64, _: u32, _: u32) -> bool {
+        false
+    }
+    fn write8(&mut self, _: i64, _: u32, _: u32) -> bool {
+        false
+    }
+    fn mix(&mut self, _: &mut [f32], _: &mut [f32]) {}
+    fn keep(&mut self, _: &mut Stream) {}
+    fn fits(&self) -> bool {
+        true
+    }
+}
+
+/// Also when a copy by the video chip goes on from one frame into the next. An add-on that was told the time of the frame
+/// before ran a whole frame ahead.
+#[test]
+fn an_add_on_is_told_the_time_of_this_frame() {
+    // lea $C00004,a0; then for ever: with the picture off, copy $7000 words from $200000.
+    let copy = [0x8114, 0x8f02, 0x9300, 0x9470, 0x9500, 0x9600, 0x9710, 0x4000, 0x0080];
+    let mut program = vec![0x41f9, 0x00c0, 0x0004];
+    program.extend(copy.into_iter().flat_map(|word| [0x30bc, word]));
+    program.push(0x60da);
+    let rom = cartridge(&program);
+    let settings = Settings { addon: Some(|_| Box::new(Watch(0))), ..Settings::default() };
+    let mut m = Genesis::new(rom, settings, Renderer::new());
+    (0..60).for_each(|_| m.run_frame());
 }

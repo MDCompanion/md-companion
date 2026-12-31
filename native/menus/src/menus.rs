@@ -6,16 +6,16 @@ use crate::draw_list::{page, question, ShownList, Window};
 use crate::draw_menu::Shown;
 use crate::facts::{Chosen, Program};
 use crate::forms::{Answer, Does, Files, Form, Sheet, FAR};
-use crate::input::{list_controls, menu_controls, sheet_controls, tab_keys, InputMethod, Presses};
+use crate::input::{list_controls, menu_controls, printed, sheet_controls, tab_keys, InputMethod, Presses};
 use crate::menu::{key_nav, Menu, Part, Zone};
-use crate::pages::fills_of;
+use crate::pages::{fills_of, Feature};
 use crate::pictures::Pictures;
 use crate::rows::PageId;
 use crate::style::{ScreenSize, Sizes};
 use mdprogram::gamelist::{key_press, pad_press, Effect, GameList, Mode, Press, KEPT_CATEGORY, KEPT_SORT};
 use mdprogram::keys::{Nav, Navigator, Pad};
 use mdprogram::settings::LayoutKeys;
-use mdui::{Atlas, List, Screen, SheetError, Ui};
+use mdui::{Atlas, List, Screen, Scrolled, SheetError, Ui};
 
 /// The setting for what the player last used the list with, "keys" or "pad".
 const KEPT_INPUT: &str = "psc.list.input";
@@ -35,6 +35,53 @@ struct Open {
     form: Form,
     at: usize,
     fresh: bool,
+    first_add: FirstAdd,
+    /// Folder scans can insert or remove actions anywhere on Add games.
+    add_actions: Vec<(usize, AddAction)>,
+}
+
+enum FirstAdd {
+    None,
+    Waiting,
+    Added(String),
+}
+
+#[derive(PartialEq)]
+enum AddAction {
+    All,
+    NameMatches,
+    Other(Does),
+}
+
+impl Open {
+    fn keep_add_focus(&mut self, sheet: &Sheet) {
+        // In a short window the list's menu gains a first row when a message arrives.
+        if !matches!(self.form, Form::Add | Form::Menu) {
+            return;
+        }
+        let selected = self.add_actions.iter().position(|(n, _)| *n == self.at);
+        let previous = selected.map(|i| {
+            let action = self.add_actions.swap_remove(i).1;
+            // Two rows can lead to the same page. Keep the same occurrence.
+            let earlier = self.add_actions[..i].iter().filter(|(_, key)| *key == action).count();
+            (action, earlier)
+        });
+        self.add_actions.clear();
+        self.add_actions.extend(sheet.all().enumerate().filter_map(|(n, line)| {
+            // Add all always precedes name matches. Neither needs a second copy of its file paths.
+            let key = match &line.does {
+                Does::Nothing => return None,
+                Does::Tell(Chosen::Add(_)) if n == sheet.tools.len() => AddAction::All,
+                Does::Tell(Chosen::Add(_)) => AddAction::NameMatches,
+                action => AddAction::Other(action.clone()),
+            };
+            Some((n, key))
+        }));
+        if let Some((action, earlier)) = previous {
+            let same = self.add_actions.iter().filter(|(_, key)| *key == action).nth(earlier);
+            self.at = same.map_or_else(|| self.form.start(sheet), |(n, _)| *n);
+        }
+    }
 }
 
 /// An open page or dialog as shown, with its lines and the one that has the focus.
@@ -89,7 +136,7 @@ struct Finger {
 }
 
 pub struct Menus {
-    pub(crate) ui: Ui<Act>,
+    pub ui: Ui<Act>,
     size: ScreenSize,
     sizes: Sizes,
     pictures: Pictures,
@@ -107,9 +154,13 @@ pub struct Menus {
     files_scroll: Scroll,
     /// Height in pixels of the list of files, known once it was drawn.
     files_high: f32,
+    /// Extra height of wrapped category tabs and messages, known once the game list is drawn.
+    list_extra: f32,
     input: InputMethod,
     /// The focus was moved and must be scrolled into view.
     follow: bool,
+    /// Space below the menu list, kept through a pointer press so its targets stay put.
+    row_gap: f32,
     stale: bool,
     /// The page that alone needs more than the atlas holds, if it is the one shown.
     crowded: Option<(PageId, &'static str)>,
@@ -144,8 +195,10 @@ impl Menus {
             files: Files::default(),
             files_scroll: Scroll::default(),
             files_high: 0.0,
+            list_extra: 0.0,
             input: if program.facts().device.own_pad { InputMethod::Pad } else { InputMethod::Keys },
             follow: true,
+            row_gap: 0.0,
             stale: true,
             crowded: None,
             finger: None,
@@ -185,6 +238,11 @@ impl Menus {
         } else {
             Seen::Nothing
         }
+    }
+
+    /// The rows of Enhancements for the loaded game in their parts, in the order of the page.
+    pub fn enhancements(&self, program: &dyn Program) -> Vec<Feature> {
+        self.menu.enhancements(program)
     }
 
     /// Opens the menu over the game, with the focus on Resume.
@@ -262,11 +320,49 @@ impl Menus {
         self.opened();
     }
 
+    /// The number and the text of the question on the open list. Call `facts_changed` after a change of the text.
+    pub fn asking(&mut self) -> Option<(u32, &mut String)> {
+        match &mut self.forms.last_mut()?.form {
+            Form::Asked { body, answers, .. } => Some((answers.last()?.number, body)),
+            _ => None,
+        }
+    }
+
     /// Call when the facts have changed.
     pub fn facts_changed(&mut self, program: &dyn Program) {
+        let seen = self.game_in_view();
         if let Some(list) = &mut self.list {
+            let had_games = list.categories()[0].1 > 0;
             list.set_entries(program.facts().list.games.clone());
-            self.measure(program);
+            let has_games = list.categories()[0].1 > 0;
+            if let Some(page) = self.forms.first_mut().filter(|page| page.form == Form::Add) {
+                let folder = &program.facts().folder;
+                if had_games && !has_games {
+                    page.first_add = FirstAdd::None;
+                } else if matches!(page.first_add, FirstAdd::Waiting) && has_games && folder.adding.is_none() {
+                    // Reselecting a folder replaces the report, but the first import still owns its summary.
+                    page.first_add = match folder.report.first() {
+                        Some((count, true)) => {
+                            page.at = 0;
+                            page.add_actions.clear();
+                            page.fresh = true;
+                            self.follow = true;
+                            FirstAdd::Added(count.clone())
+                        }
+                        _ => FirstAdd::None,
+                    };
+                }
+            }
+            // There the games come and go in the program's own folder while Add games or the list is open.
+            if cfg!(target_os = "windows") && !program.facts().device.picks && had_games != has_games {
+                if has_games {
+                    self.forms.retain(|open| open.form != Form::Add);
+                } else if self.forms.is_empty() {
+                    self.go(Form::Add, program);
+                }
+                self.opened();
+            }
+            self.measure_keeping(program, seen);
         }
         self.change();
     }
@@ -288,12 +384,29 @@ impl Menus {
             self.files_scroll = Scroll::default();
         }
         let sheet = self.sheet(&form, program);
-        self.forms.push(Open { at: form.start(&sheet), form, fresh: true });
+        let mut open = Open { at: form.start(&sheet), form, fresh: true, first_add: FirstAdd::None, add_actions: Vec::new() };
+        open.keep_add_focus(&sheet);
+        self.forms.push(open);
         self.follow = true;
     }
 
     fn sheet(&self, form: &Form, program: &dyn Program) -> Sheet {
-        form.sheet(program, &self.files, self.list.as_ref().map_or("title", |l| l.sort()))
+        let first_add = self.forms.first().and_then(|page| match &page.first_add {
+            FirstAdd::Added(count) => Some(count.as_str()),
+            _ => None,
+        });
+        let mut sheet = form.sheet(program, &self.files, self.list.as_ref().map_or("title", |l| l.sort()), first_add);
+        let line = &program.facts().list.line;
+        if *form == Form::Menu && !line.is_empty() && self.cramped(program) {
+            // All of the message that the list cuts to one row. It can have the focus, so that a controller reaches it.
+            sheet.lines.insert(0, crate::forms::Line::new(Does::Open(Form::Menu), line.as_str(), ""));
+        }
+        sheet
+    }
+
+    /// Too short for the category tabs, two rows of games and a message of several lines.
+    fn cramped(&self, program: &dyn Program) -> bool {
+        self.separate_tabs(program) && self.size.height / self.size.ratio < 15.0 * self.sizes.list
     }
 
     /// The topmost page or dialog with its rows. Moves the focus to a row that can have it.
@@ -301,6 +414,7 @@ impl Menus {
         let form = self.forms.last()?.form.clone();
         let sheet = self.sheet(&form, program);
         let open = self.forms.last_mut()?;
+        open.keep_add_focus(&sheet);
         let stops = sheet.stops();
         if !stops.contains(&open.at) {
             open.at = stops.iter().copied().find(|&n| n > open.at).or(stops.last().copied()).unwrap_or(0);
@@ -312,18 +426,42 @@ impl Menus {
         self.sizes.list * self.size.ratio
     }
 
+    fn separate_tabs(&self, program: &dyn Program) -> bool {
+        // The permanent desktop search box also needs room beside the tools.
+        let limit = if self.desk(program) { 36.0 } else { 26.0 };
+        self.size.width / self.size.ratio < limit * self.sizes.list
+    }
+
     /// The game list's rows, their height adjusted so that a whole number of them fills the room.
     fn window(&self, program: &dyn Program) -> Window {
-        let line = if program.facts().list.line.is_empty() { 0.0 } else { 1.6 };
-        let high = (self.size.height - (2.45 + 2.05 + line) * self.em()).max(1.0);
+        let line = if program.facts().list.line.is_empty() { 0.0 } else { 1.6 * self.em() };
+        let extra = if line > 0.0 || self.separate_tabs(program) { self.list_extra } else { 0.0 };
+        let high = (self.size.height - (2.45 + 2.05) * self.em() - line - extra).max(1.0);
         let rows = (high / (2.15 * self.em())).round().max(1.0);
         Window { row: high / rows, top: self.scroll.top, high }
     }
 
+    /// Whether the selected game is wholly in view, or will be when the glide ends.
+    fn game_in_view(&self) -> bool {
+        let Some(list) = &self.list else { return false };
+        let (top, y) = (self.scroll.glide.unwrap_or(self.scroll.top), list.at as f32 * self.row.row);
+        self.row.row > 0.0 && y >= top - 1.0 && y + self.row.row <= top + self.row.high + 1.0
+    }
+
     fn measure(&mut self, program: &dyn Program) {
+        self.measure_keeping(program, self.game_in_view());
+    }
+
+    /// Measures the rows. A game that was `seen` stays in view when the room for them changes.
+    fn measure_keeping(&mut self, program: &dyn Program, seen: bool) {
         let window = self.window(program);
         if let Some(list) = &mut self.list {
             list.page = (window.high / window.row).round() as usize;
+            if seen && window.high != self.row.high {
+                let y = list.at as f32 * window.row;
+                let top = self.scroll.glide.as_mut().unwrap_or(&mut self.scroll.top);
+                *top = top.max(y + window.row - window.high).min(y);
+            }
             self.scroll.top = self.scroll.top.clamp(0.0, (list.rows().len() as f32 * window.row - window.high).max(0.0));
         }
         self.row = window;
@@ -841,6 +979,11 @@ impl Menus {
     fn does(&mut self, does: Does, program: &mut dyn Program) {
         self.moved();
         let have_games = !program.facts().list.games.is_empty();
+        if matches!(does, Does::Tell(Chosen::Add(_))) || (does == Does::AddTicked && !self.files.ticked.is_empty()) {
+            if let Some(page) = self.forms.first_mut().filter(|page| page.form == Form::Add) {
+                page.first_add = if have_games { FirstAdd::None } else { FirstAdd::Waiting };
+            }
+        }
         match does {
             Does::Nothing => {}
             Does::Open(form) => self.go(form, program),
@@ -975,6 +1118,12 @@ impl Menus {
     fn show_menu(&mut self, program: &dyn Program) {
         let facts = program.facts();
         let arriving = self.menu.arriving();
+        let id = self.menu.id();
+        let following = self.follow && self.menu.zone() == Zone::Rows && matches!(id, PageId::Game | PageId::Enhancements | PageId::Display);
+        if !following || arriving || self.finger.is_none() {
+            self.row_gap = 0.0;
+        }
+        let fit = following && self.input == InputMethod::Pad && self.finger.is_none();
         // Drawn again after the page was scrolled, or when its text proves to need scrolling.
         for turn in 0..3 {
             let page = self.menu.page(program);
@@ -982,9 +1131,8 @@ impl Menus {
                 self.pictures.ready(place, facts, &mut self.ui);
             }
             let slots = page.rows.iter().filter(|row| row.picture.is_some()).count();
-            let gallery = self.sizes.roomy && self.menu.id() == PageId::States && slots <= 6;
+            let gallery = self.sizes.roomy && id == PageId::States && slots <= 6;
             let grow = if gallery { 2.0 } else { 1.0 };
-            let id = self.menu.id();
             let layout = (id == PageId::Layout).then(|| {
                 let keys = LayoutKeys::of(&facts.game.traits.id, facts.device.shape);
                 let left = program.settings().raw(&keys.side) == Some("left");
@@ -994,8 +1142,10 @@ impl Menus {
             let shown = Shown {
                 menu,
                 page: &page,
+                // Keep the same layout tree when only the spacer height changes.
+                row_gap: (fit || self.row_gap > 0.0).then_some(self.row_gap),
                 tab_keys: tab_keys(*input),
-                controls: menu_controls(menu, &page, *input),
+                controls: printed(menu_controls(menu, &page, *input), facts.device.duo_letters),
                 pictures: &|place| pictures.of(place),
                 shot: (shot.0 * grow, shot.1 * if gallery { 2.24 } else { 1.0 }),
                 ratio: size.ratio,
@@ -1005,8 +1155,12 @@ impl Menus {
             ui.show(|p| shown.draw(p));
             let inside = |act: &Act| matches!(act, Act::Text | Act::Row(_));
             let mut again = false;
+            let mut before = None;
             if turn == 0 {
                 let room = ui.scrolled(inside).filter(|s| s.hidden > 0.0);
+                if fit {
+                    before = room;
+                }
                 let text = ui.rect(&Act::Text).map_or(0.0, |[.., high]| high);
                 menu.long_text = id.reads() && room.is_some_and(|s| text > (s.bottom - s.top) / 2.0);
                 if arriving {
@@ -1021,11 +1175,17 @@ impl Menus {
                     again = true;
                 }
             }
-            if self.follow && menu.zone() == Zone::Rows && !again {
+            if self.follow && menu.zone() == Zone::Rows {
                 if let Some(n) = menu.focused(&page) {
-                    let last = !page.rows[n + 1..].iter().any(|row| !row.greyed);
-                    // For the last row, scroll to the very end: there may be more below it.
-                    again |= if last && n > 0 { ui.scroll(inside, 1e9) } else { ui.reveal(&Act::Row(n)) };
+                    if !again {
+                        let last = !page.rows[n + 1..].iter().any(|row| !row.greyed);
+                        // For the last row, scroll to the very end: there may be more below it.
+                        again = if last && n > 0 { ui.scroll(inside, 1e9) } else { ui.reveal(&Act::Row(n)) };
+                    }
+                    if let Some(gap) = before.and_then(|room| row_gap(ui, room, n, page.rows.len())) {
+                        self.row_gap = gap;
+                        again = true;
+                    }
                 }
             }
             if !again {
@@ -1038,6 +1198,8 @@ impl Menus {
         self.measure(program);
         let facts = program.facts();
         let desk = self.desk(program);
+        let separate_tabs = self.separate_tabs(program);
+        let cramped = self.cramped(program);
         let over = self.forms.last().is_some_and(|open| !open.form.is_page());
         let lined = self.lined.take().unwrap_or_else(|| {
             let behind = self.forms.first().filter(|open| over && open.form.is_page()).map(|open| (open.form.clone(), open.at));
@@ -1055,17 +1217,21 @@ impl Menus {
             let widest = list.rows().map(|game| game.tag.chars().count()).max().unwrap_or(0);
             let em = sizes.list * size.ratio;
             let foot = |on_top: bool| match top {
-                Some((form, sheet, at)) if on_top => sheet_controls(form, sheet, *at, ticks.letters.as_ref().filter(|_| *form == Form::Files), input),
-                _ => list_controls(list, input),
+                Some((form, sheet, at)) if on_top => {
+                    printed(sheet_controls(form, sheet, *at, ticks.letters.as_ref().filter(|_| *form == Form::Files), input), facts.device.duo_letters)
+                }
+                _ => printed(list_controls(list, input), facts.device.duo_letters),
             };
             let shown = ShownList {
                 list,
                 window: Window { top: scroll.top, ..*row },
                 desk,
                 wide: size.width / size.ratio >= 1180.0,
+                separate_tabs,
                 adds: (widest as f32 * 0.5 + 0.4).max(if desk { 14.4 } else { 0.0 }) * em,
                 tab_keys: tab_keys(input).filter(|_| input == InputMethod::Pad && list.categories().len() > 1),
                 line: &facts.list.line,
+                cramped,
                 controls: foot(top.is_some()),
             };
             ui.show(|p: &mut Out| {
@@ -1081,7 +1247,17 @@ impl Menus {
                 });
             });
             let mut again = false;
-            let list_top = scroll.top;
+            // Tabs and long messages can wrap. Give the rows the room the layout leaves them.
+            let games = self.ui.scrolled(|act| matches!(act, Act::Game(_))).filter(|_| page_shown.is_none());
+            if let Some(shown) = games.filter(|_| separate_tabs || !facts.list.line.is_empty()) {
+                let more = (self.list_extra + self.row.high - (shown.bottom - shown.top)).max(0.0);
+                if (more - self.list_extra).abs() > self.em() / 2.0 {
+                    self.list_extra = more;
+                    self.measure(program);
+                    again = true;
+                }
+            }
+            let list_top = self.scroll.top;
             if top.as_ref().is_some_and(|(form, ..)| *form == Form::Files) {
                 let room = self.ui.scrolled(|act| matches!(act, Act::Line(n) if *n > 2)).map_or(0.0, |s| s.bottom - s.top);
                 if room > 0.0 && (room - files.high).abs() >= 0.5 {
@@ -1116,6 +1292,40 @@ impl Menus {
         }
         self.lined = Some(lined);
     }
+}
+
+/// Trim a partial row from the first layout. The row bounds still precede the scroll to the focus.
+fn row_gap(ui: &Ui<Act>, room: Scrolled, focus: usize, rows: usize) -> Option<f32> {
+    let moved = ui.scrolled(|act| matches!(act, Act::Row(_)))?.at.round() - room.at.round();
+    let (top, bottom) = (room.top + moved, room.bottom + moved);
+    let [_, at, _, high] = ui.rect(&Act::Row(focus))?;
+    if at < top || at + high > bottom {
+        return None;
+    }
+    let mut shortest = f32::INFINITY;
+    let mut cut = None;
+    for n in 0..rows {
+        let [_, y, _, h] = ui.rect(&Act::Row(n))?;
+        shortest = shortest.min(h);
+        let gap = if y < top && y + h > top {
+            // Only a focus against the bottom will move up by exactly the space we reserve.
+            if at + high != bottom {
+                return None;
+            }
+            y + h - top
+        } else if y < bottom && y + h > bottom {
+            bottom - y
+        } else {
+            continue;
+        };
+        if cut.is_some() {
+            return None;
+        }
+        cut = Some((gap, h));
+    }
+    let (gap, height) = cut?;
+    // Allow a pixel for rounding, but leave tall pictures and wrapped rows alone.
+    (height <= shortest + 1.0).then_some(gap)
 }
 
 /// A class for each page and dialog, so that each has its own scroll offset.

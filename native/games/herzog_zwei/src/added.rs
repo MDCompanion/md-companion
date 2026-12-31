@@ -1,0 +1,151 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! What the pages do by themselves. They read the battle and the unit tables from fixed places and have no test of their
+//! own for the copy, so every entry is for a checked one.
+
+use shared::added::{Added, Needs, Reviewed};
+
+pub static ADDED: Reviewed = Reviewed {
+    all: true,
+    list: &[
+        Added {
+            key: "panel-map",
+            label: "Map",
+            what: "The whole battlefield with bases, units and both mechs. The box marks the original 320x192 view, excluding wide margins. Tap a place to fly your jet there.",
+            when: "Battles",
+            needs: Needs::VerifiedPanel("map"),
+        },
+        Added {
+            key: "panel-buy",
+            label: "Buy",
+            what: "Compare every unit this battlefield sells before the money goes, and buy one with its order straight from the panel.",
+            when: "Battles",
+            needs: Needs::VerifiedPanel("buy"),
+        },
+        Added {
+            key: "panel-status",
+            label: "Status",
+            what: "Both sides side by side: mech, armour, energy, ammo and money, then headquarters, bases, units and what is being built.",
+            when: "Battles",
+            needs: Needs::VerifiedPanel("status"),
+        },
+        Added {
+            key: "beats",
+            label: "Who beats whom",
+            what: "The Beats table counts the shots each unit needs for each foe and the mech, and marks who wins alone, with the computer's extra strength.",
+            when: "Buy",
+            needs: Needs::Verified,
+        },
+        Added {
+            key: "order-words",
+            label: "What orders do",
+            what: "Each order in plain words: what the unit does, and limits such as running out of fuel or being unable to harm a headquarters.",
+            when: "Buy",
+            needs: Needs::Verified,
+        },
+        Added {
+            key: "cost",
+            label: "Cost and wait",
+            what: "A unit's page shows each order's total, what the picked one leaves you and how long it takes to build. Money you lack is orange.",
+            when: "Buy",
+            needs: Needs::Verified,
+        },
+        Added {
+            key: "attacked",
+            label: "Bases under attack",
+            what: "A yellow frame marks a base or headquarters of yours when the other side is at it.",
+            when: "Map",
+            needs: Needs::Verified,
+        },
+        Added {
+            key: "short",
+            label: "Low fuel or shots",
+            what: "Your units running short are marked F for fuel and A for ammunition, in orange once there is none left.",
+            when: "Map",
+            needs: Needs::Verified,
+        },
+        Added {
+            key: "men",
+            label: "Men still needed",
+            what: "A number at a base says how many more men you need to take it, or how many the other side needs to take one of yours.",
+            when: "Map",
+            needs: Needs::Verified,
+        },
+        Added {
+            key: "unit",
+            label: "Unit details",
+            what: "A tap on a unit names it and shows its order, armour, fuel, shots and missiles.",
+            when: "Map",
+            needs: Needs::Verified,
+        },
+        Added {
+            key: "tap-mode",
+            label: "What a tap does",
+            what: "Choose Lift or Drop to have your next tap lift your unit or put the carried one down, or Look to name units without flying.",
+            when: "Map",
+            needs: Needs::Verified,
+        },
+        Added {
+            key: "tables",
+            label: "Unit tables",
+            what: "Fight compares armour and firepower, Drive speed, fuel range and build time, each with the best figures in green; Beats compares duels.",
+            when: "Buy",
+            needs: Needs::Verified,
+        },
+        Added {
+            key: "explain",
+            label: "Explain orders",
+            what: "When on, a tap on an order only explains it and a separate button buys. When off, the tap buys.",
+            when: "Buy",
+            needs: Needs::Verified,
+        },
+        Added {
+            key: "purse",
+            label: "They can buy",
+            what: "What the other side can pay for now and could send at your headquarters. Against the computer, a reminder that it gives itself money.",
+            when: "Status",
+            needs: Needs::Verified,
+        },
+        Added {
+            key: "refused",
+            label: "How buying stands",
+            what: "It says how a purchase went, and why none can be made now: your hands are full, your headquarters is building or a unit waits there.",
+            when: "Buy",
+            needs: Needs::Verified,
+        },
+        Added {
+            key: "again",
+            label: "Buy again",
+            what: "Repeat your last unit and order with one tap, with the price shown.",
+            when: "Buy",
+            needs: Needs::Verified,
+        },
+        Added {
+            key: "forward",
+            label: "Follows the order menu",
+            what: "The Buy panel can come forward when you open the game's order menu, and shows the unit and order you are on.",
+            when: "Order menu",
+            needs: Needs::Verified,
+        },
+        Added {
+            key: "low",
+            label: "Low figures",
+            what: "Armour, energy, ammo or headquarters strength below a quarter turns orange, for either side.",
+            when: "Status",
+            needs: Needs::Verified,
+        },
+        Added {
+            key: "carried",
+            label: "Carried unit",
+            what: "Names the unit your jet is carrying and the order it has.",
+            when: "Status",
+            needs: Needs::Verified,
+        },
+        Added {
+            key: "map-follow",
+            label: "Map follows you",
+            what: "Drag or zoom the map, or show it whole. A few seconds after your last touch it follows your mech again.",
+            when: "Map",
+            needs: Needs::Verified,
+        },
+    ],
+};

@@ -19,7 +19,7 @@ use hidden::{Hidden, Shot};
 use mdpages::gamestyle::StyleWatch;
 use mdpages::map::MapView;
 use mdpages::ui::{Gesture, Land, Look, Page, Tap};
-use mdpages::{Act, Console, Entry, Game, Kept, Room, Style};
+use mdpages::{Act, Console, Entry, Game, Kept, Now, Room, Style};
 use picture::Picture;
 use shared::serde_json::{self, Value};
 use shared::watched::Watched;
@@ -177,11 +177,32 @@ impl<G: Of> Pages<G> {
         }
     }
 
+    /// Use the cartridge's pause lettering even before a campaign has started.
+    /// The box seen on an earlier pause screen is still round them.
+    pub fn with_font(mut self, rom: &[u8], font: usize, palette: usize, kept: &Kept) -> Self {
+        if let Some(mut look) = style::from_rom(&self.strike.style, rom, font, palette) {
+            mdpages::gamestyle::recall_frame(&mut look, kept);
+            self.style.start_with(look);
+        }
+        self
+    }
+
     /// What was looked at in the last campaign is not in this one.
     fn new_campaign(&mut self, campaign: i32) {
         self.campaign = campaign;
         (self.only, self.line, self.foe, self.goal) = (None, None, 0, 0);
         self.brief.set((0, 1));
+    }
+
+    fn reset_views(&mut self) {
+        // Even the same campaign can hide missions again. Drop the old view before the next sample.
+        self.new_campaign(-1);
+        self.watched = Watched::new(Reader::default());
+        self.hidden.reset();
+        self.picture = Picture::new(self.strike);
+        self.flat = None;
+        self.whole.set(false);
+        self.differs = true;
     }
 
     fn lay_flat(&mut self) {
@@ -209,6 +230,11 @@ impl<G: Of> Pages<G> {
     }
 
     fn show_line(&mut self, line: usize) -> Option<&'static str> {
+        // Only the optional Plan offers targets ahead of the current briefing.
+        let entry = self.watched.seen()?.map.legend.as_ref()?.get(line)?;
+        if entry.is_hidden() && !self.plan {
+            return None;
+        }
         (self.only, self.key) = (Some(line), false);
         // Some missions have targets far apart: the whole map shows them all.
         self.whole.set(true);
@@ -223,11 +249,11 @@ impl<G: Of> Game for Pages<G> {
 
     fn after_frame(&mut self, c: &Console, kept: &mut Kept) {
         if c.frame != self.frame + 1 {
-            // A saved state was loaded, or the game was rewound or switched on.
-            self.hidden.reset();
+            self.reset_views();
         }
         self.frame = c.frame;
-        self.style.after_frame(&self.strike.style, c);
+        let live = mdpages::gamestyle::StyleFacts { capitals: true, ..self.strike.style };
+        self.style.after_frame(&live, c);
         if let Some((shot, _)) = self.shot.get().filter(|&(_, at)| c.frame.abs_diff(at) < SHOWN) {
             self.hidden.want(shot, c.frame);
         }
@@ -247,7 +273,28 @@ impl<G: Of> Game for Pages<G> {
     }
 
     fn look(&self) -> Option<&Look> {
-        self.hidden.look()
+        self.hidden.look().or_else(|| self.style.look())
+    }
+
+    fn added_now(&self, key: &str) -> Now {
+        let chosen = |on: bool| Now::Chosen(if on { "On" } else { "Off" }.into());
+        let seen = self.watched.seen();
+        match key {
+            "marks" if self.hides.is_empty() => Now::Chosen("All shown".into()),
+            "marks" => Now::Chosen(format!("{} hidden", self.hides.len())),
+            "one-line" => {
+                let line = self.only.and_then(|n| seen?.map.legend.as_ref()?.get(n));
+                Now::Chosen(line.map_or_else(|| "All".into(), marks::title))
+            }
+            "map-style" => Now::Chosen(if self.simple { "Simple" } else { "Game art" }.into()),
+            "foe" => {
+                let foe = seen.and_then(|v| v.tactics.foes.iter().find(|f| f.kind == self.foe));
+                Now::Chosen(foe.map_or_else(|| "Nearest".into(), |f| f.name.clone()))
+            }
+            "zone-shots" => chosen(self.zone),
+            "show-plan" => chosen(self.plan),
+            _ => Now::Unknown,
+        }
     }
 
     fn entries(&self) -> Vec<Entry> {
@@ -255,7 +302,7 @@ impl<G: Of> Game for Pages<G> {
             Some(name) => format!("Map: {name}"),
             None => "Map".into(),
         });
-        let mut all = vec![Entry { label: named, ..Entry::new("level", "Level") }, Entry::new("status", "Status and missions")];
+        let mut all = vec![Entry { label: named, ..Entry::new("level", "Map") }, Entry::new("status", "Status and missions")];
         if G::SHOTS {
             all.extend([("pause-map", "A-Map"), ("pause-mission", "B-Mission"), ("pause-status", "C-Status")].map(|(id, title)| Entry::new(id, title)));
         }
@@ -265,7 +312,9 @@ impl<G: Of> Game for Pages<G> {
 
     fn page<'a>(&'a self, id: &str, room: Room<'a>, p: &mut P<'a>) {
         self.shot.set(None);
-        let Some(views) = self.watched.seen() else { return };
+        let Some(views) = self.watched.seen() else {
+            return p.say("div", &["wait"], "Press Start to begin a campaign");
+        };
         let s = Sight { pages: self, views, room };
         match id {
             "status" => status::status(p, s),
@@ -370,8 +419,9 @@ impl<G: Of> Game for Pages<G> {
         self.hidden.begin(rom, state);
     }
 
-    fn set_state(&mut self, _state: &str, _frame: u64) {
-        self.hidden.reset();
+    fn set_state(&mut self, _state: &str, frame: u64) {
+        self.reset_views();
+        self.frame = frame.saturating_sub(1);
     }
 }
 

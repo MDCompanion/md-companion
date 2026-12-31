@@ -4,14 +4,16 @@
 //! The game has no air and no health, and nothing can hurt the dolphin, so there is no status display and there are no
 //! Tweaks.
 
+pub mod added;
 pub mod boxes;
 pub mod game;
 pub mod level;
+pub mod look;
 pub mod pages;
 pub mod tasks;
 
 use shared::ecco::wideview;
-use shared::pages::{Follows, Pages, Squares};
+use shared::pages::{Follows, Pages, Squares, THEME};
 use shared::Module;
 
 pub static MODULE: Module = Module {
@@ -27,7 +29,7 @@ pub static MODULE: Module = Module {
 };
 
 static PAGES: Pages = Pages {
-    rows: &[],
+    rows: &[THEME],
     squares: Squares { left: false, top: false },
     open: |with| {
         let game = pages::Pages::new(with.screen.ratio);

@@ -4,8 +4,8 @@
 
 use crate::level::*;
 use crate::view::Level;
-use mdpages::sheet::width;
-use mdpages::ui::{Colour, Pen, PictureId, SMALL_HIGH};
+use mdpages::sheet::Sheet;
+use mdpages::ui::{Colour, Look, Pen, PictureId, SMALL_HIGH};
 
 pub const STYLE: &str = "
 .hu { display: flex; flex-direction: column; height: 100%; font-size: calc(var(--mm) * 5.2); line-height: 1.15; color: #fff; background: #0b0d12; }
@@ -27,10 +27,28 @@ pub const STYLE: &str = "
 .hu-bar { width: 100%; height: 100%; }
 ";
 
+pub const THEMED: &str = "
+.look .hu { background: var(--gs-back); color: var(--gs-text); font-size: var(--gs-body); line-height: 1.6; }
+.look .hu-note, .look .hu-value { font-size: var(--gs-head); }
+.look .hu-figure { border-color: var(--gs-wood); }
+.look .hu-warn { color: var(--gs-fire); background: var(--gs-dark); padding: 0 0.25em; }
+.look .hu-line { color: var(--gs-text); padding-top: calc(var(--mm) * 0.5); padding-bottom: calc(var(--mm) * 0.5); }
+.look .hu-line.aim { color: var(--gs-sun); }
+.look .hu-button { background: var(--gs-dark); color: var(--gs-wood); border-color: var(--gs-wood); }
+.look .hu-button.can { background: var(--gs-back); color: var(--gs-text); border-color: var(--gs-text); }
+.look .hu-button.on { background: var(--gs-dark); color: var(--gs-sun); border-color: var(--gs-sun); }
+.look .hu-strength { background: var(--gs-dark); }
+.look .hu-stacked { flex-direction: column; gap: 0; text-align: center; }
+.look .hu-jumping { gap: calc(var(--mm) * 0.25); padding: 0 0 calc(var(--mm) * 0.75); }
+.look .hu-jumping .hu-button { flex: none; padding: 0 0.1em; }
+.look .hu-narrow { font-size: var(--gs-small); }
+.look .hu-narrow .hu-line { padding-top: calc(var(--mm) * 1.5); padding-bottom: calc(var(--mm) * 1.5); }
+";
+
 const TEXT: Colour = [0xff, 0xff, 0xff, 0xff];
 const BLACK: Colour = [0, 0, 0, 0xff];
 pub const CHOSEN: Colour = [0xff, 0xe0, 0x4a, 0xff];
-const GOOD: Colour = [0x6f, 0xe0, 0x8a, 0xff];
+const GOOD: u32 = 0x6fe08a;
 pub const WARN: Colour = [0xff, 0xa0, 0x40, 0xff];
 /// How far each of the sixteen jumps carries on level ground, in level pixels: measured, one after another.
 const CARRIES: [i32; 16] = [18, 20, 22, 24, 26, 28, 30, 32, 34, 38, 40, 44, 46, 50, 52, 56];
@@ -83,7 +101,7 @@ pub fn hit(level: &Level, [x, y]: [f32; 2], near: f32) -> Option<Hit> {
 
 /// The level: ground, everything in it, a mark over the chosen human, the goal, and the part the game shows in a white
 /// frame. `k` is screen pixels a letter pixel.
-pub fn map(pen: &mut Pen, level: &Level, ground: PictureId, figures: &[(PictureId, [i32; 4])], k: i32) {
+pub fn map(pen: &mut Pen, level: &Level, ground: PictureId, figures: &[(PictureId, [i32; 4])], k: i32, look: Option<&Look>, large: bool) {
     let [left, top, wide] = part(level);
     let scale = pen.width / wide;
     let x = |at: i32| (at as f32 - left) * scale;
@@ -94,6 +112,10 @@ pub fn map(pen: &mut Pen, level: &Level, ground: PictureId, figures: &[(PictureI
     if whole {
         let part = &level.view;
         pen.edge(x(part.x), y(part.y), part.w as f32 * scale, part.h.min(LEVEL_H - part.y) as f32 * scale, thick, TEXT);
+        // Keep the mark behind the people and their tools when they stand shoulder to shoulder.
+        if let Some([at_x, at_y]) = me(level) {
+            selection(pen, x(at_x + 8), y(at_y), scale, thick);
+        }
     }
     for &(picture, [at_x, at_y, w, h]) in figures {
         pen.picture(picture, x(at_x), y(at_y), w as f32 * scale, h as f32 * scale);
@@ -102,37 +124,58 @@ pub fn map(pen: &mut Pen, level: &Level, ground: PictureId, figures: &[(PictureI
         jumps(pen, level, [left, top], scale);
         return;
     }
+    if level.goal.marks.is_empty() && (level.plates.needs <= 1 || level.plates.places.is_empty()) {
+        return;
+    }
+    let letter = look.filter(|_| large).map_or(k, |look| sign_scale(capital(look), k));
+    let mut sheet = Sheet::dressed_over(pen, look);
     if level.plates.needs > 1 {
         for p in &level.plates.places {
-            sign(pen, &format!("Needs {}", level.plates.needs), WARN, [x(p.x), y(p.y - 26), y(p.y + 14)], k);
+            sign(&mut sheet, &format!("Needs {}", level.plates.needs), 0xffa040, [x(p.x), y(p.y - 26), y(p.y + 14)], [k, letter]);
         }
     }
     for p in &level.goal.marks {
-        sign(pen, "Goal", GOOD, [x(p.x), y(p.y - 26), y(p.y + 14)], k);
+        sign(&mut sheet, "Goal", GOOD, [x(p.x), y(p.y - 26), y(p.y + 14)], [k, letter]);
     }
-    if let Some([at_x, at_y]) = me(level) {
-        // From close by there is no doubt who it is.
-        let [x, y, w, h] = [x(at_x - 3), y(at_y - 3), 22.0 * scale, 30.0 * scale];
-        pen.edge(x, y, w, h, thick, BLACK);
-        pen.edge(x - thick, y - thick, w + thick * 2.0, h + thick * 2.0, thick, CHOSEN);
+}
+
+/// Point at the middle of the chosen human, from below if there is no room above.
+fn selection(pen: &mut Pen, centre: f32, head: f32, scale: f32, thick: f32) {
+    let top = head - 3.0 * scale;
+    let height = (FEET + 6) as f32 * scale;
+    let half = 9.0 * scale;
+    pen.edge(centre - half, top, half * 2.0, height, thick, BLACK);
+    pen.edge(centre - half - thick, top - thick, (half + thick) * 2.0, height + thick * 2.0, thick, CHOSEN);
+
+    let dot = scale.max(1.0);
+    let (tip, step) = if top - thick >= 8.0 * dot { (top - thick, -dot) } else { (top + height + thick, dot) };
+    for (size, inset, colour) in [(8.0, 0.0, BLACK), (5.0, 2.0, CHOSEN)] {
+        let span = size * dot;
+        let base = tip + (inset + size) * step;
+        pen.polygon(&[[centre - span, base], [centre + span, base], [centre, tip + inset * step]], colour);
     }
 }
 
 /// A small sign over a place, or under it at the level's top, with a point to it.
-fn sign(pen: &mut Pen, words: &str, fill: Colour, [x, over, under]: [f32; 3], k: i32) {
-    let dot = k as f32;
-    let (w, h) = ((width(words, k) + 4 * k) as f32, ((SMALL_HIGH + 4) * k) as f32);
-    let point = 3.0 * dot;
-    let above = over - h - point >= 0.0;
-    let left = (x - w / 2.0).round().clamp(0.0, (pen.width - w).max(0.0));
-    let top = if above { over - h - point } else { (under + point).clamp(0.0, (pen.height - h).max(0.0)) };
-    pen.fill(left, top, w, h, fill);
+fn sign(sheet: &mut Sheet, words: &str, fill: u32, [x, over, under]: [f32; 3], [k, letter]: [i32; 2]) {
+    let letter = sheet.fitting(words, sheet.w - 4 * k, letter);
+    let (w, h) = (sheet.width(words, letter) + 4 * k, SMALL_HIGH * letter + 4 * k);
+    let point = 3 * k;
+    let above = over >= (h + point) as f32;
+    let left = (x - w as f32 / 2.0).round() as i32;
+    let left = left.clamp(0, (sheet.w - w).max(0));
+    let top = if above {
+        over.round() as i32 - h - point
+    } else {
+        (under.round() as i32 + point).clamp(0, (sheet.h - h).max(0))
+    };
+    sheet.fill([left, top, w, h], fill);
     for i in 0..3 {
-        let half = if above { 3 - i } else { i + 1 } as f32 * dot;
+        let half = if above { 3 - i } else { i + 1 } * k;
         let row = if above { top + h } else { top - point };
-        pen.fill(x - half, row + i as f32 * dot, half * 2.0, dot, fill);
+        sheet.fill([x.round() as i32 - half, row + i * k, half * 2, k], fill);
     }
-    pen.small(words, left + 2.0 * dot, top + 2.0 * dot, dot, BLACK);
+    sheet.text(words, left + 2 * k, top + 2 * k, letter, 0);
 }
 
 /// The landings as a strip of coloured marks at the feet.
@@ -145,5 +188,34 @@ fn jumps(pen: &mut Pen, level: &Level, [left, top]: [f32; 2], scale: f32) {
     pen.fill(first, row, last - first, 8.0 * scale, BLACK);
     for (i, middle) in to.iter().enumerate() {
         pen.fill(middle - scale * 0.75, row + scale * 0.5, scale * 1.5, 7.0 * scale, jump_colour(i));
+    }
+}
+
+/// The rows the game's capitals take.
+fn capital(look: &Look) -> i32 {
+    let rows = look.letters.iter().find(|l| l.0 == 'H').map_or([0; 16], |l| l.1);
+    let lit = |row: &u8| *row != 0;
+    match (rows.iter().position(lit), rows.iter().rposition(lit)) {
+        (Some(top), Some(end)) => (end - top + 1) as i32,
+        _ => SMALL_HIGH,
+    }
+}
+
+/// The sheet fits a game's capitals to the small font's. The scale to ask for so that each of the game's pixels is still
+/// at least `k` screen pixels.
+fn sign_scale(capital: i32, k: i32) -> i32 {
+    (k * capital + SMALL_HIGH - 1) / SMALL_HIGH
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_signs_letters_keep_their_size() {
+        for capital in SMALL_HIGH..=16 {
+            let scale = sign_scale(capital, 4);
+            assert!((scale as f32 * SMALL_HIGH as f32 / capital as f32).round() >= 4.0);
+        }
     }
 }

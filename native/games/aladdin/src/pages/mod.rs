@@ -7,11 +7,11 @@ mod figures;
 mod map;
 mod style;
 
-use crate::level::{PagesView, Reader};
+use crate::level::{known_code, PagesView, Reader};
 use art::{Art, Figure};
 use mdpages::map::MapView;
 use mdpages::ui::{Gesture, Look, Page};
-use mdpages::{gamestyle, Act, Console, Entry, Game, Kept, Room, Shelf, Style, Wanted};
+use mdpages::{gamestyle, Act, Console, Entry, Game, Kept, Now, Room, Shelf, Style, Wanted};
 use shared::serde_json;
 use shared::watched::Watched;
 
@@ -33,8 +33,12 @@ const HOW: &str = "how";
 
 pub struct Pages {
     pub watched: Watched<Reader>,
+    last_frame: Option<u64>,
+    /// Whether the cartridge has the code the level's facts were read from; None until it was seen.
+    known: Option<bool>,
     art: Art,
-    look: Option<Look>,
+    /// Some(None) when the cartridge has no matching font.
+    look: Option<Option<Look>>,
     view: MapView,
     whole: bool,
     secrets: bool,
@@ -73,10 +77,18 @@ pub fn earlier(record: &mut dyn FnMut(&str) -> Option<Vec<u8>>, kept: &mut Kept)
 }
 
 impl Pages {
+    /// Read once on opening, or on the first frame for callers without a cartridge at construction.
+    pub(crate) fn read_look(&mut self, rom: &[u8]) {
+        self.known.get_or_insert_with(|| known_code(rom));
+        self.look.get_or_insert_with(|| gamestyle::from_rom(&style::FACTS, rom, style::FONT_AT, style::LINE_AT));
+    }
+
     /// `ratio` is that of the screen; `run` any number, another one each time the program runs.
     pub fn new(kept: &Kept, ratio: f32, run: u32) -> Pages {
         Pages {
             watched: Watched::new(Reader::default()),
+            last_frame: None,
+            known: None,
             art: Art::new(run),
             look: None,
             view: MapView::new(ratio),
@@ -95,10 +107,9 @@ impl Game for Pages {
     const FIRST: &'static str = "map";
 
     fn after_frame(&mut self, c: &Console, _kept: &mut Kept) {
-        if self.look.is_none() {
-            self.look = gamestyle::from_rom(&style::FACTS, c.rom, style::FONT_AT, style::LINE_AT);
-        }
+        self.read_look(c.rom);
         self.art.after_frame(c);
+        let rewound = self.last_frame.replace(c.frame).is_some_and(|last| c.frame <= last);
         if self.watched.after_frame(c) {
             let drawn = self.art.level().map(|p| p.key.clone());
             // Without its picture there is no map to show.
@@ -106,11 +117,31 @@ impl Game for Pages {
             if let Some(map) = map.filter(|m| m.as_ref().is_some_and(|m| !drawn.is_some_and(|d| art::is_of(&d, &m.key)))) {
                 *map = None;
             }
+        } else if let Some(view) = self.watched.seen_mut() {
+            if rewound {
+                // Rewind skips set_state. Even away from the stall the bonus and balances can be from later play.
+                view.trade = None;
+            } else {
+                view.expire_offer(c.ram);
+            }
         }
     }
 
     fn look(&self) -> Option<&Look> {
-        self.look.as_ref()
+        self.look.as_ref()?.as_ref()
+    }
+
+    fn added_now(&self, key: &str) -> Now {
+        let chosen = |on: bool| Now::Chosen(if on { "On" } else { "Off" }.into());
+        match key {
+            // Status needs no code of the cartridge; all else does.
+            "panel-status" => Now::Unknown,
+            _ if self.known != Some(true) => Now::Absent,
+            "secrets" => chosen(self.secrets),
+            "whole-map" => chosen(self.whole),
+            "how" => chosen(self.how),
+            _ => Now::Unknown,
+        }
     }
 
     fn entries(&self) -> Vec<Entry> {
@@ -161,6 +192,9 @@ impl Game for Pages {
 
     fn set_state(&mut self, _state: &str, _frame: u64) {
         self.art.reset();
+        if let Some(view) = self.watched.seen_mut() {
+            view.trade = None;
+        }
     }
 
     fn moving(&self, now: f64) -> bool {

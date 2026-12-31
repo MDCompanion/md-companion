@@ -14,7 +14,7 @@ use mdengine::genesis::{Board, Mem};
 use mdengine::m68k::M68k;
 use mdengine::state::Stream;
 use mdengine::vdp::Vdp;
-use shared::figures::{ends, shows_map, FigureCode, Figures, Room, Test, Write, NOWHERE};
+use shared::figures::{ends, shows_map, FigureCode, Figures, Room, Test, Whose, Write, NOWHERE};
 use shared::Bytes;
 use widescreen::{
     h_scroll, is_dark, nearest, plane_row, v_scroll, Corners, Ends, Grow, Layer, Line, Machine, Margins, Panel, Place, Round, Scene, To,
@@ -57,6 +57,7 @@ pub static FIGURES: FigureCode = FigureCode {
     list: 2,
     list_at: 0xda00,
     room: Room { at: 0xfa03, bytes: 1, empty: 0x4f },
+    whose: Whose::Register(0),
 };
 
 struct Map<'a> {
@@ -225,6 +226,10 @@ impl Scene for Stage {
     fn line(&mut self, _m: &Machine, round: &Round, y: i32, line: &mut Line) {
         let (street, x) = (self.street((round.at[0].y + y) >> 3), round.at[0].x);
         ends(line, round, street.start * 8 - x..street.end * 8 - x, y >= GUARDIAN_COUNTERS);
+    }
+
+    fn figures(&self) -> &[i32] {
+        self.figures.drawn()
     }
 
     fn power_on(&mut self, mem: &Mem, watches: &mut Watches) {

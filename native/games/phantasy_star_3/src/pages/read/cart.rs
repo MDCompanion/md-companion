@@ -2,8 +2,9 @@
 //! What the pages need of the cartridge, found once through the addresses in its own code: the Japanese copy has the same
 //! routines and records in other places.
 
-use crate::japanese::{is_japanese, name};
+use crate::japanese::{is_japanese, name, shown};
 use crate::pages::tables::{CHEST_LIST, ROOTS};
+use mdpages::ui::Look;
 use shared::Bytes;
 use std::collections::{HashMap, VecDeque};
 
@@ -27,7 +28,13 @@ pub struct Cart {
     pub worlds: HashMap<i32, i32>,
     /// Each chest's place and contents, six bytes each.
     pub chests: Option<i32>,
+    /// The look worn now: it says which names can be written.
+    pub look: Option<Look>,
 }
+
+/// The techniques' own English names, by number.
+const TECHNIQUES: [&str; 16] =
+    ["Foi", "Zan", "Gra", "Tsu", "Res", "Gires", "Rever", "Anti", "Ner", "Rimit", "Shiza", "Deban", "Fanbi", "Forsa", "Nasak", "Shu"];
 
 /// Where bytes like "43F9 ???????? 0246" are.
 fn find(rom: &[u8], like: &str) -> Option<i32> {
@@ -73,11 +80,14 @@ impl Cart {
             starts: operand("41F8 C080 43F9 ????????", 6),
             worlds: worlds(rom, operand("3038 D022 41F9 ???????? D0C0 D0D0 3218 6B?? 4EB9 ???????? 42", 6), operand("41F9 ???????? 43F8 BF00 3038 D022", 2)),
             chests: rom.windows(CHEST_LIST.len()).position(|w| w == CHEST_LIST).map(|at| at as i32),
+            look: None,
         })
     }
 
     pub fn technique(&self, rom: &[u8], index: i32) -> String {
-        Some(name(rom, self.techniques + index * 16, 8, self.japanese)).filter(|n| !n.is_empty()).unwrap_or_else(|| format!("No. {}", index + 1))
+        let number = || format!("No. {}", index + 1);
+        let ours = || TECHNIQUES.get(index as usize).map_or_else(number, |n| n.to_string());
+        shown(name(rom, self.techniques + index * 16, 8, self.japanese), self.look.as_ref(), ours, number)
     }
 
     /// Where the name of a thing is.
@@ -91,14 +101,13 @@ impl Cart {
     pub fn piece(&self, rom: &[u8], word: i32) -> Piece {
         let id = word & 0xff0;
         let of = |n: i32| rom.u8(self.items + id + n);
-        let own = Some(name(rom, self.name_of(rom, id), 16, self.japanese)).filter(|n| !n.is_empty());
         let (casts, strength) = (of(0x0b), of(0x0c));
         // It puts its own strength in the technique's place and gives the points back ($10CE2).
         let cast = (strength != 0 && casts < 0x24)
             .then(|| format!("Used in battle it casts {} at strength {strength}, for no TP.", self.technique(rom, casts >> 1)));
         Piece {
             id,
-            name: own.unwrap_or("This".into()),
+            name: shown(name(rom, self.name_of(rom, id), 16, self.japanese), self.look.as_ref(), || kind_and_number(of(0x0e), of(7), id), || "This".into()),
             price: rom.u16(self.items + id + 4),
             reach: of(7),
             attack: of(8),
@@ -120,6 +129,20 @@ impl Cart {
             shot: of(0x0f) & 0x10 != 0,
         }
     }
+}
+
+/// What a thing is, by where it goes and whether it hits, with its number.
+fn kind_and_number(goes: i32, reach: i32, id: i32) -> String {
+    let kind = match goes {
+        _ if reach != 0 => "Weapon",
+        0x04 => "Headgear",
+        0x08 | 0x0c => "Shield",
+        0x10 => "Armour",
+        0x14 => "Boots",
+        0x18 => "Buckle",
+        _ => "Item",
+    };
+    format!("{kind} {}", id >> 4)
 }
 
 /// Where a thing is worn, as the low four bits of an item word have it.

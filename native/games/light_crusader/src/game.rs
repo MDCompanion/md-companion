@@ -7,11 +7,16 @@ pub static GAME: Game = Game {
     six_button: false,
     speed_steps: false,
     tall_table: false,
-    button_names: Table(&[]),
+    button_names: Table(&[
+        ("A", "Cast the selected spell"),
+        ("B", "Attack or talk"),
+        ("C", "Jump or confirm"),
+        ("Start", "Open the menu and floor map"),
+    ]),
     touch_names: Table(&[]),
     right_stick: Table(&[]),
     title_buttons: &[],
-    buttons_help: Some("In play <b>B</b> attacks and talks, <b>C</b> jumps and confirms, <b>A</b> casts the selected spell, and <b>Start</b> opens the menu and floor map."),
+    buttons_help: None,
     pad: Table(&[]),
     keys: Table(&[]),
     settings: Table(&[]),
@@ -119,6 +124,26 @@ pub static CARTRIDGES: &[Cartridge] = &[
         needs: None,
     },
 ];
+/// A new file's purse gets 400 instead of 200. The same code lies at another place in each release, and switches on only
+/// where its original bytes stand. The start-up check adds up the cartridge's words, so the last one takes the 200 away.
+macro_rules! starting_gold {
+    ($at:literal) => {
+        Choice {
+            value: "on",
+            label: "400 GP",
+            suggest: None,
+            patch: Patch {
+                id: "starting-gold",
+                edits: &[
+                    Edit { at: $at, expect: &[0x31, 0xfc, 0x00, 0xc8, 0xf0, 0x28], put: &[0x31, 0xfc, 0x01, 0x90, 0xf0, 0x28] },
+                    Edit { at: 0x1ffffe, expect: &[0xff, 0xff], put: &[0xff, 0x37] },
+                ],
+            },
+            moves: true,
+        }
+    };
+}
+
 pub static TWEAKS: &[Tweak] = &[
     Tweak {
         id: "starting-gold",
@@ -129,23 +154,32 @@ pub static TWEAKS: &[Tweak] = &[
         pad: Table(&[]),
         keys: Table(&[]),
         choices: &[
-            Choice {
-                value: "on",
-                label: "400 GP",
-                suggest: None,
-                patch: Patch {
-                    id: "starting-gold",
-                    edits: &[
-                        Edit {
-                            at: 0x22c58,
-                            expect: &[0x31, 0xfc, 0x00, 0xc8, 0xf0, 0x28],
-                            put: &[0x31, 0xfc, 0x01, 0x90, 0xf0, 0x28],
-                        },
-                        Edit { at: 0x1ffffe, expect: &[0xff, 0xff], put: &[0xff, 0x37] },
-                    ],
-                },
-                moves: true,
-            },
+            // US
+            starting_gold!(0x22c58),
+            // Europe
+            starting_gold!(0x22bf2),
+            // Japan
+            starting_gold!(0x22b9c),
+            // Korea
+            starting_gold!(0x22c1c),
         ],
     },
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn starting_gold_in_the_other_releases_needs_their_own_bytes() {
+        for at in [0x22bf2, 0x22b9c, 0x22c1c] {
+            let mut rom = vec![0; 0x200000];
+            rom[0x1ffffe..].fill(0xff);
+            rom[at..at + 6].copy_from_slice(&[0x31, 0xfc, 0x00, 0xc8, 0xf0, 0x28]);
+            let patch = shared::fitting(&TWEAKS[0], "on", &rom).expect("its own bytes");
+            assert_eq!(patch.edits[0].at as usize, at);
+            rom[at + 3] ^= 1;
+            assert!(shared::fitting(&TWEAKS[0], "on", &rom).is_none(), "other bytes");
+        }
+    }
+}

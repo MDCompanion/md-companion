@@ -16,7 +16,7 @@ pub mod style;
 
 use crate::art::{enemy_sprite, member_sprite, picture, Art, Picture, SPELL_ICONS};
 use crate::companion::{Companion, Live, Reader};
-use crate::model::Source;
+use crate::model::{Model, Source};
 use crate::portraits::member_portrait;
 use crate::ram::{BLOCK_PIXELS, MAP_BLOCKS};
 use crate::romdata::battle_name;
@@ -25,7 +25,7 @@ use mdpages::explored::Cells;
 use mdpages::gamestyle::StyleWatch;
 use mdpages::map::{MapView, UNSEEN};
 use mdpages::ui::{thousands, when, Gesture, Land, Look, Page, Tap, Unseen};
-use mdpages::{Act, Console, Entry, Game, Kept, Room, Shelf, Style, Wanted};
+use mdpages::{Act, Console, Entry, Game, Kept, Now, Room, Shelf, Style, Wanted};
 use shared::follow::Follow;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap};
@@ -46,6 +46,7 @@ pub enum Ask {
     Field,
     Follow,
     Unit(i32),
+    TurnStart(usize),
     Member(i32),
     AllMembers,
     StepMember(i32),
@@ -162,6 +163,8 @@ pub struct Pages {
     /// The unit tapped, and whose turn it was then: the choice ends with the turn.
     pub(crate) picked_unit: Option<i32>,
     picked_in: Option<i32>,
+    /// How many upcoming turns to skip after the unit moving now.
+    turn_start: usize,
     pub(crate) member: Option<i32>,
     pub(crate) force_page: usize,
     pub(crate) candidate: Option<i32>,
@@ -171,8 +174,8 @@ pub struct Pages {
     /// The blacksmith's customer, and whom the game's own list marked last.
     pub(crate) client: Option<i32>,
     asked: Option<i32>,
-    /// The shop's marker as it was last: a tap on another item holds until it moves.
-    marker: Option<i32>,
+    /// A tap previews another item until the cursor moves or the shop asks its next question.
+    marker: Option<(Option<i32>, &'static str)>,
     pub(crate) battles: bool,
     pub(crate) lines: usize,
     pub(crate) search: String,
@@ -189,6 +192,15 @@ const PAGES: [(&str, &str); 7] = [
     ("journal", "Log"),
 ];
 
+fn on_off(on: bool) -> &'static str {
+    if on { "On" } else { "Off" }
+}
+
+/// The choice "missable" of `added_now` in a new playthrough, whose record holds no event yet.
+pub fn missable_at_first() -> &'static str {
+    on_off(Model::default().secrets)
+}
+
 /// The page that suits what the game does.
 fn page_for(live: &Live) -> Option<&'static str> {
     let scene = live.scene;
@@ -204,6 +216,13 @@ fn page_for(live: &Live) -> Option<&'static str> {
 }
 
 impl Pages {
+    pub(crate) fn with_rom(mut self, rom: &[u8]) -> Self {
+        if let Some(first) = crate::art::window(rom, &look::FACTS) {
+            self.look.start_with(first);
+        }
+        self
+    }
+
     /// `ratio` is that of the screen (`Screen::ratio`).
     pub fn new(ratio: f32) -> Pages {
         Pages {
@@ -227,6 +246,7 @@ impl Pages {
             battle: None,
             picked_unit: None,
             picked_in: None,
+            turn_start: 0,
             member: None,
             force_page: 0,
             candidate: None,
@@ -259,7 +279,16 @@ impl Pages {
 
     /// What the player chose gives way when the game moves on.
     fn sync(&mut self) {
-        let Some(c) = &self.reader.0 else { return };
+        let Some(c) = &mut self.reader.0 else { return };
+        if std::mem::take(&mut c.reset_picks) {
+            self.picked_unit = None;
+            self.picked = None;
+            self.marker = None;
+            self.asked = None;
+            self.client = None;
+            self.candidate = None;
+            self.changed = true;
+        }
         let live = &c.live;
         let battle = live.battle.as_ref();
         if battle.map(|b| b.index) != self.battle {
@@ -269,21 +298,21 @@ impl Pages {
         }
         let gone = |n: i32| battle.is_none_or(|b| b.turn != self.picked_in || b.unit(n).is_none_or(|u| u.hp == 0));
         self.picked_unit = self.picked_unit.filter(|&n| !gone(n));
-        let chosen = live.shop.as_ref().and_then(|s| s.chosen);
-        if live.shop.is_some() && chosen != self.marker {
-            (self.marker, self.picked) = (chosen, chosen);
-        } else if live.shop.is_none() {
-            self.marker = None;
+        let marker = live.shop.as_ref().map(|s| (s.chosen, live.scene.detail));
+        if marker != self.marker {
+            self.marker = marker;
+            self.picked = marker.and_then(|(chosen, _)| chosen);
+            self.changed = true;
         }
         // Whom the game's own list marks; a member tapped holds until it marks another.
         if live.marked.is_some() && live.marked != self.asked {
-            self.asked = live.marked;
             match live.scene.kind {
                 "church" => self.candidate = live.marked,
                 "shop" if live.scene.detail.starts_with("blacksmith") => self.client = live.marked,
                 _ => {}
             }
         }
+        self.asked = live.marked;
         let opened = c.opened;
         if opened != self.opened {
             self.opened = opened;
@@ -374,11 +403,21 @@ impl Pages {
                     let hints = crate::story::hints_now(&c.ram);
                     all.extend(c.finds.iter().filter(|f| hints.iter().any(|h| h.0.flag == f.flag)).map(|f| Art::Icon(f.item)));
                 }
-                "journal" => all.extend(c.model.journal.iter().rev().take(self.lines * 2).filter_map(|l| l.speaker).map(Art::Portrait)),
+                "journal" => all.extend(c.model.journal.iter().filter_map(|l| l.speaker).map(Art::Portrait)),
                 _ => {}
             }
         }
         all
+    }
+}
+
+/// What a page says until a game is under way.
+fn waiting(page: &str) -> &'static str {
+    match page {
+        "party" | "promotion" => "Start a game to see the Force.",
+        "items" => "Items appear during play.",
+        "goals" => "Start a game to see your next goal.",
+        _ => "The map fills in as you walk.",
     }
 }
 
@@ -431,7 +470,7 @@ fn recap(p: &mut P, s: &Sight, r: &crate::model::Recap) {
         if r.saves > 0 {
             p.say("div", &[], &format!("Saved the game {} time{}", r.saves, if r.saves == 1 { "" } else { "s" }));
         }
-        p.say("div", &[], &format!("{} lines of text read", r.lines));
+        p.say("div", &[], &format!("{} new line{} in the Log", r.lines, if r.lines == 1 { "" } else { "s" }));
         if !r.last_lines.is_empty() {
             p.say("div", &["gold"], "The last lines:");
         }
@@ -453,6 +492,43 @@ impl Game for Pages {
     const STYLE: Style = style::STYLE;
     const HIDES_UNSEEN: bool = true;
 
+    fn added_now(&self, key: &str) -> Now {
+        if matches!(
+            key,
+            "panel-promotion" | "timing" | "class" | "class-changes" | "promotion-item" | "smith-odds"
+                | "gear" | "shops" | "item-details" | "compare" | "shop-cost" | "chests" | "magic" | "objective"
+        ) && !crate::romdata::tables_fit(&self.rom) {
+            return Now::Absent;
+        }
+        let Some(c) = self.companion().filter(|c| c.recap.is_none()) else { return Now::Unknown };
+        let choice = match key {
+            "missable" if c.playing => on_off(c.model.secrets),
+            "battle-messages" => on_off(self.battles),
+            "search" if !self.search.trim().is_empty() => "Filtered",
+            "whole-map" if c.playing && self.place.shown.is_some() && !self.place.listing => {
+                if self.place.moved { "Manual" } else if self.place.whole { "Whole" } else { return Now::Unknown }
+            }
+            "field-view" if c.live.battle.is_some() => if self.field.by_hand() { "Manual" } else { "Follow" },
+            "member" if c.playing && !c.model.roster.is_empty() => {
+                if self.member.is_some_and(|n| c.model.roster.contains_key(&n)) { "Details" } else { "Roster" }
+            }
+            "class" if c.playing => {
+                let shown = c.shown.promotions.iter().min_by_key(|m| (Some(m.member) != self.candidate, !m.ready));
+                let Some(m) = shown.filter(|m| m.ways.len() > 1) else { return Now::Unknown };
+                let way = m.ways.iter().find(|w| Some(w.to) == self.way).unwrap_or(&m.ways[0]);
+                return Now::Chosen(crate::romdata::class_name(way.to));
+            }
+            "inventory" if c.playing && c.live.shop.is_none() => match self.tab() {
+                Tab::Carried => "Carried",
+                Tab::Caravan => "Caravan",
+                Tab::Shops => "Shops",
+                Tab::Smith => "Smith",
+            },
+            _ => return Now::Unknown,
+        };
+        Now::Chosen(choice.into())
+    }
+
     fn seen(&self) -> Option<&Cells> {
         self.known.as_ref().map(|(.., cells)| cells)
     }
@@ -470,6 +546,16 @@ impl Game for Pages {
         let before = std::mem::take(&mut c.live);
         c.live.scene = before.scene;
         c.refresh(console.rom, &mut self.shown_for);
+        let turn = |live: &Live| live.battle.as_ref().map(|b| (b.index, b.round, b.turn, b.order_known));
+        if c.reset_picks || turn(&before) != turn(&c.live) {
+            self.turn_start = 0;
+            // The last actor can go first next round. Zero means the round is unknown.
+            if let (Some(old), Some(new)) = (&before.battle, &c.live.battle) {
+                if old.round > 0 && new.round > old.round {
+                    self.picked_unit = None;
+                }
+            }
+        }
         self.changed |= before != c.live || self.changes != c.changes;
         self.changes = c.changes;
         let ground = c.ground_seen();
@@ -490,7 +576,7 @@ impl Game for Pages {
 
     fn wanted(&self) -> Option<Wanted> {
         let c = self.companion().filter(|c| c.playing)?;
-        page_for(&c.live).map(|page| Wanted { page, scene: "" })
+        Some(page_for(&c.live).map_or(Wanted::STAY, |page| Wanted { page, scene: "" }))
     }
 
     fn pictures(&self, shelf: &mut Shelf<Ask>) {
@@ -517,12 +603,15 @@ impl Game for Pages {
                     return recap(p, &s, r);
                 }
                 match id {
+                    // These two ask for a game themselves: the Battle page has its own words, and the Log keeps its search.
                     "battle" => battle::battle(p, s),
+                    "journal" => journal::journal(p, &s),
+                    // The others would show the playthrough before as if it were this one.
+                    _ if !c.playing => p.say("p", &[], waiting(id)),
                     "party" => force::force(p, &s),
                     "promotion" => promotion::promotion(p, &s),
                     "items" => items::items(p, &s),
                     "goals" => goals::goals(p, &s),
-                    "journal" => journal::journal(p, &s),
                     _ => map::map(p, s),
                 }
             });
@@ -550,6 +639,7 @@ impl Game for Pages {
                 (self.place.whole, self.place.moved) = (whole, false);
             }
             Ask::Follow => self.field.reset(),
+            Ask::TurnStart(n) => self.turn_start = n,
             Ask::Unit(n) => {
                 self.picked_unit = if self.picked_unit == Some(n) { None } else { Some(n) };
                 self.picked_in = self.companion().and_then(|c| c.live.battle.as_ref()).and_then(|b| b.turn);
@@ -593,7 +683,7 @@ impl Game for Pages {
         if ask == Ask::Field {
             let at = self.field.square(tap.at);
             let b = self.companion().and_then(|c| c.live.battle.as_ref());
-            let unit = b.and_then(|b| b.living().find(|u| (u.x, u.y) == at)).map(|u| u.combatant);
+            let unit = b.and_then(|b| battle::seen_on(b, at));
             match unit {
                 Some(n) => drop(self.ask(Ask::Unit(n), kept)),
                 None => self.picked_unit = None,
@@ -625,5 +715,59 @@ impl Game for Pages {
 
     fn moving(&self, now: f64) -> bool {
         self.page.get() == "maps" && self.map.moving(now)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::decode::Member;
+    use crate::log::tests::Memory;
+    use mdpages::ui::{Screen, Way};
+    use shared::follow::Around;
+
+    /// A handheld's lower screen, with a playthrough of made-up members and no cartridge behind it.
+    fn surface() -> mdpages::Surface<Pages> {
+        let around = Around { notes: Box::new(Memory::default()), random: Box::new(|_: &mut [u8]| {}) };
+        let mut c = Companion::open(&[], 0, around);
+        c.model.roster.insert(0, Member { name: "Testa".into(), level: 1, hp: 1, hp_max: 1, active: true, ..Member::default() });
+        let screen = Screen { width: 1240.0, height: 1080.0, unit: 8.13, ratio: 2.23 };
+        let mut surface = mdpages::Surface::new(Pages::new(screen.ratio), screen, Kept::default()).unwrap();
+        surface.game.reader.0 = Some(c);
+        surface
+    }
+
+    #[test]
+    fn no_page_shows_the_playthrough_before_at_the_title() {
+        let mut surface = surface();
+        for (id, _) in PAGES.iter().filter(|p| !matches!(p.0, "battle" | "journal")) {
+            let said = surface.alone(id, 0.0).unwrap().said();
+            assert!(said.contains(waiting(id)) && !said.contains("Testa"), "{id}: {said}");
+        }
+        assert!(matches!(surface.game.added_now("member"), Now::Unknown));
+        surface.game.reader.0.as_mut().unwrap().playing = true;
+        let said = surface.alone("party", 0.0).unwrap().said();
+        assert!(said.contains("Testa") && !said.contains(waiting("party")), "{said}");
+    }
+
+    #[test]
+    fn a_pad_reaches_every_digit_of_the_search() {
+        let mut surface = surface();
+        surface.game.typing = true;
+        let mut ui = surface.alone("journal", 0.0).unwrap();
+        // To the Search button, then down to the digits.
+        ui.step(Way::Down);
+        ui.step(Way::Down);
+        let mut digits = BTreeSet::new();
+        for way in [[Way::Left; 10], [Way::Right; 10]].concat() {
+            if let Some(Act::Do(Ask::Letter(key))) = ui.focused() {
+                assert!(key.is_ascii_digit(), "{key}");
+                digits.insert(key);
+            }
+            ui.step(way);
+        }
+        assert_eq!(digits.len(), 10);
+        ui.step(Way::Down);
+        assert!(matches!(ui.focused(), Some(Act::Do(Ask::Letter('a'..='j')))));
     }
 }

@@ -17,6 +17,9 @@ const inHand = (on: string, size: string) => `
   ${on} kbd { font-size: 1em; line-height: 1; }
   ${on} .sfp-cell { font-size: 1em; line-height: 1.15; }
   ${on} .sfp-hintline { font-size: 1em; line-height: 1.2; min-height: 2.6em; }
+  /* Full-height lists can give unused hint space back to the rows without moving the tabs. */
+  ${on} .sfp-hintline.sfp-compact { min-height: 0; }
+  ${on} .sfp-hintline.sfp-compact:empty { display: none; }
   ${on} .sfp-legend, ${on} .sfp-detail, ${on} .sfp-tag, ${on} .sfp-group { font-size: 1em; }
   ${on} .sfp-body, ${on} .sfp-body th, ${on} .sfp-body .sfp-small { font-size: 1em; }
   ${on} .sfp-tab, ${on} .sfp-detail, ${on} .sfp-group, ${on} .sfp-cell, ${on} .sfp-body, ${on} .sfp-body th, ${on} .sfp-body .sfp-small { color: #d5d9e2; }
@@ -109,8 +112,9 @@ export const STYLE = `
 .sfp-head h2 { margin: 0; padding: 0 8px; font: 600 1.2em/1.2 system-ui, "Segoe UI", Roboto, sans-serif; color: #fff; flex: 1; letter-spacing: 0; text-transform: none; border: none; display: block; }
 .sfp-back { all: unset; box-sizing: border-box; width: 40px; height: 40px; border-radius: 8px; display: grid; place-items: center; cursor: pointer; font-size: 24px; line-height: 1; color: #aab2c5; flex: none; }
 .sfp-back:hover { background: #232838; color: #fff; }
+.sfp-back:focus-visible { outline: 2px solid #93baff; outline-offset: -2px; }
 .sfp-body { padding: 0 12px 10px; color: #b9c0cf; font-size: 0.94em; }
-.sfp-body.sfp-reading { box-shadow: inset 3px 0 0 #5a74b8; }
+.sfp-body.sfp-reading { box-shadow: inset 3px 0 0 #93baff; }
 .sfp-body p { margin: 0 0 0.6em; }
 .sfp-body b { color: #fff; font-weight: 600; }
 .sfp-body table { width: 100%; border-collapse: collapse; margin: 0 0 0.7em; }
@@ -119,20 +123,19 @@ export const STYLE = `
 .sfp-body td:first-child { color: #fff; white-space: nowrap; }
 .sfp-body .sfp-small { font-size: 0.9em; color: #8f97a8; }
 .sfp-item { display: flex; align-items: center; gap: 10px; min-height: max(46px, 2.9em); padding: 3px 12px; border-radius: 9px; border: 1px solid transparent; cursor: pointer; user-select: none; -webkit-user-select: none; }
-.sfp-item.sfp-focus { background: #263252; border-color: #5a74b8; color: #fff; }
-.sfp-item.sfp-disabled { color: #5d6475; cursor: default; }
-.sfp-label { flex: 1; min-width: 0; }
-.sfp-detail { color: #8f97a8; font-size: 0.875em; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.sfp-focus .sfp-detail { color: #c6cde0; }
-.sfp-disabled .sfp-detail, .sfp-disabled .sfp-choice { color: #5d6475; }
+.sfp-item.sfp-disabled { color: #929caf; cursor: default; }
+.sfp-label { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.sfp-detail { color: #bbc9e0; font-variant-numeric: tabular-nums; text-align: right; max-width: 50%; overflow-wrap: anywhere; }
+.sfp-more { flex: none; width: 1.6em; text-align: center; color: #bbc9e0; font-size: 1.4em; line-height: 1; }
+.sfp-disabled .sfp-detail, .sfp-disabled .sfp-choice, .sfp-disabled .sfp-more { color: #929caf; }
 .sfp-disabled .sfp-arrow { visibility: hidden; }
-.sfp-tag { font-size: 0.72em; border: 1px solid #5a74b8; color: #a9bcf0; border-radius: 4px; padding: 0 5px; margin-left: 8px; white-space: nowrap; }
-.sfp-check { width: 1em; flex: none; color: #e8c170; font-weight: 700; }
-.sfp-choice { display: flex; align-items: center; color: #e8c170; font-weight: 600; flex: none; }
-.sfp-arrow { width: max(36px, 1.6em); height: max(38px, 1.7em); display: grid; place-items: center; border-radius: 7px; color: #aab2c5; font-size: 1.4em; line-height: 1; }
+.sfp-tag { display: inline-block; max-width: calc(100% - 8px); font-size: 0.85em; border: 1px solid #5a74b8; color: #c5d8ff; border-radius: 4px; padding: 0 5px; margin-left: 8px; }
+.sfp-check { width: 1em; flex: none; color: #f2c976; font-weight: 700; }
+.sfp-choice { display: flex; align-items: center; color: #f2c976; font-weight: 600; flex: 0 1 auto; max-width: 100%; }
+.sfp-arrow { width: max(36px, 1.6em); height: max(38px, 1.7em); flex: none; display: grid; place-items: center; border-radius: 7px; color: #bbc9e0; font-size: 1.4em; line-height: 1; }
 .sfp-arrow:hover { background: #3a4870; color: #fff; }
-.sfp-arrow.sfp-end { opacity: 0.25; }
-.sfp-val { min-width: 7.2em; text-align: center; }
+.sfp-arrow.sfp-end { opacity: 0.32; }
+.sfp-val { min-width: 7.2em; text-align: center; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .sfp-thumb { width: 4em; height: 2.5em; object-fit: contain; border-radius: 4px; background: #000; border: 1px solid #2f3545; flex: none; display: block; }
 @media (min-width: 640px) and (min-height: 600px) {
   .sfp-gallery .sfp-item img.sfp-thumb { width: 8em; height: 5.6em; }
@@ -148,8 +151,11 @@ export const STYLE = `
 .sfp-lay-place { background: #23407e; outline: 1px solid #000; }
 .sfp-lay-name { font-size: 0.8em; color: #cfd6e4; margin-top: 4px; text-align: center; }
 .sfp-hintline { min-height: 3.4em; padding: 8px 12px 0; margin-top: 8px; border-top: 1px solid #232838; color: #d5d9e2; font-size: 0.85em; }
+.sfp-hintline, .sfp-body, .sfp-head h2 { overflow-wrap: anywhere; }
 .sfp-group { display: flex; align-items: flex-end; gap: 10px; padding: 0.9em 12px 0.2em; color: #7f8799; font-size: 0.78em; text-transform: uppercase; letter-spacing: 0.06em; }
 .sfp-group > span:first-child { flex: 1; }
+.sfp-divider { height: 1px; margin: 3px 12px; background: #354055; }
+.sfp-context { padding: 0.25em 12px; color: #bbc9e0; font-weight: 600; overflow-wrap: anywhere; }
 .sfp-cells { display: flex; align-items: center; gap: 10px; flex: none; }
 .sfp-keycells { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; width: 12.5em; }
 .sfp-padcells { display: flex; justify-content: flex-end; min-width: 8.5em; }
@@ -173,22 +179,44 @@ export const STYLE = `
 .sfp-card.sfp-wide { width: min(45em, 100%); }
 .sfp-tabs { flex: 1; min-width: 0; display: flex; gap: 4px; }
 .sfp-tab { flex: 1 1 0; min-width: 0; min-height: max(46px, 2.9em); display: flex; align-items: center; justify-content: center; padding: 0 6px; border-radius: 9px; border: 1px solid transparent; border-bottom: 3px solid transparent; color: #b9c0cf; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; user-select: none; -webkit-user-select: none; }
-.sfp-tab.sfp-on { background: #1b1f2a; border-bottom-color: #e8c170; color: #fff; }
-.sfp-tab.sfp-off { color: #5d6475; }
-.sfp-tab.sfp-focus { background: #263252; border-color: #5a74b8; border-bottom-color: #e8c170; color: #fff; }
-.sfp-item.sfp-warn { color: #e39a8c; }
+.sfp-tab.sfp-off { color: #929caf; }
+.sfp-tab.sfp-on { background: #1b1f2a; border-bottom-color: #f2c976; color: #fff; }
+@media (hover: hover) { .sfp-tab:hover { background: #232838; } }
+.sfp-item.sfp-focus, .sfp-tab.sfp-focus { background: #25385a; border-color: #93baff; box-shadow: inset 0 0 0 1px #93baff; color: #fff; }
+.sfp-tab.sfp-focus { border-bottom-color: #f2c976; }
+.sfp-focus .sfp-detail, .sfp-focus .sfp-more, .sfp-focus .sfp-arrow { color: #fff; }
+.sfp-item.sfp-warn { color: #ffb5aa; }
 /* The leaving bar: on every page, at the foot, never scrolled away. */
 .sfp-leave { flex: none; display: flex; gap: 8px; padding-top: 8px; }
 .sfp-leavebtn { flex: 0 1 8em; min-width: 0; min-height: max(46px, 2.9em); display: flex; align-items: center; justify-content: center; padding: 0 10px; border-radius: 9px; border: 1px solid #4a3034; background: #1a1416; color: #e39a8c; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; user-select: none; -webkit-user-select: none; }
 .sfp-leavebtn:hover { background: #2a1c1f; }
-.sfp-leavebtn.sfp-focus { background: #3a2326; border-color: #e39a8c; color: #fff; }
+.sfp-leavebtn.sfp-focus { background: #3a2326; border-color: #ffb5aa; box-shadow: inset 0 0 0 1px #ffb5aa; color: #fff; }
 /* A 720-line window: a little less height per row and around the headings and the line of help. */
 @media (max-height: 800px) { .sfp-item, .sfp-tab, .sfp-leavebtn { min-height: max(40px, 2.5em); } .sfp-group { padding-top: 0.6em; } .sfp-hintline { min-height: 2.6em; } }
 /* A short screen (a handheld held sideways, such as the Duo's top screen, 469 CSS pixels): the card
    fills the height, headings go (the tabs and the foot stay), and the rows keep their height. */
 @media (max-height: 520px) { .sfp-overlay { padding: 0 6px; } .sfp-card { font-size: 15px; padding: 4px; } .sfp-head { min-height: 36px; padding-bottom: 2px; } .sfp-back { width: 2.1em; height: 2.1em; } .sfp-item, .sfp-tab, .sfp-leavebtn { min-height: 2.1em; } .sfp-leave { padding-top: 3px; } .sfp-hintline { min-height: 2.6em; padding-top: 2px; margin-top: 2px; } .sfp-group:not(.sfp-bindgroup) { display: none; } }
-/* A narrow window (a phone held upright): the leaving buttons share its width, the list of buttons goes under them. */
-@media (max-width: 560px) { .sfp-leave { flex-wrap: wrap; } .sfp-leavebtn { flex: 1 1 40%; } .sfp-legend { flex-basis: 100%; } }
+@media (max-height: 520px) {
+  .sfp-divider { margin-block: 0; }
+  .sfp-sections .sfp-context { display: none; }
+}
+/* A narrow window: let a long choice use a second line without shrinking the arrows or the text. */
+@media (max-width: 560px) {
+  .sfp-setting { flex-wrap: wrap; row-gap: 0; }
+  .sfp-choice { margin-left: auto; }
+  .sfp-val { min-width: 4em; }
+  .sfp-tabs { gap: 0; }
+  .sfp-tab { flex-basis: auto; padding-inline: 2px; }
+  .sfp-leave { flex-wrap: wrap; }
+  .sfp-leavebtn { flex: 1 1 40%; }
+  .sfp-legend { flex-basis: 100%; }
+}
+@media (max-width: 460px) {
+  .sfp-sections .sfp-head { flex-wrap: wrap; }
+  .sfp-sections .sfp-back { margin-left: auto; }
+  .sfp-tabkey:not(:empty) + .sfp-tabs { order: 1; flex-basis: 100%; }
+}
+@media (max-width: 360px) { .sfp-tabs { order: 1; flex-basis: 100%; } }
 /* A handheld with its own controller and a short screen (Retroid Pocket Duo's top screen, Flip 2: 5.5 inches,
    1920 x 1080). The size goes by the screen's height, so it is the same on the glass whatever the system's
    density: 4.16% of 68.5 mm is 2.85 mm, and a capital of Android's Roboto is 0.711 of that. */

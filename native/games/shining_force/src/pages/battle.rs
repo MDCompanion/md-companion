@@ -155,7 +155,7 @@ fn key(p: &mut P, f: &Field) {
         return;
     }
     if !b.leaders.is_empty() {
-        p.say("p", &["leader"], "Ends the battle");
+        p.say("p", &["leader"], "Victory target");
     }
     if !b.ways_out.is_empty() {
         p.say("p", &["white"], "Max can leave here");

@@ -1,5 +1,5 @@
 [workspace]
-members = ["app", "archive", "engine", "games/*", "host", "linux", "menus", "pages", "program", "state", "tools/convert", "ui", "widescreen"]
+members = ["addon32x", "addoncd", "app", "archive", "desktop", "engine", "games/*", "host", "linux", "menus", "pages", "program", "state", "tools/convert", "ui", "widescreen"]
 exclude = ["tools/say"]
 resolver = "2"
 

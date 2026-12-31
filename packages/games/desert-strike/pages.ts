@@ -76,7 +76,7 @@ function say(s: Sheet, words: string, unit: number): void {
 /** What to shoot with what: the enemy near or tapped on top, then every kind that is left. */
 export function drawWeapons(s: Sheet, t: Tactics, shown: Shown, armour: number, unit: number): Tap[] {
   if (!t.on || !t.weapons.length) {
-    say(s, "In flight this page shows how many shots each weapon needs for each enemy.", unit);
+    say(s, "In flight, compare shots per enemy for each weapon.", unit);
     return [];
   }
   const { k, big, pad, row, narrow } = letters(s, unit);
@@ -178,7 +178,7 @@ export function drawWeapons(s: Sheet, t: Tactics, shown: Shown, armour: number, 
 export function drawPlan(s: Sheet, t: Tactics, shown: Shown, extra: Extra, unit: number): Tap[] {
   const { k, big, pad, row, narrow } = letters(s, unit);
   if (!t.on || !t.goals.length) {
-    say(s, "In flight this page shows which mission to do first, what each one needs and what loses the campaign.", unit);
+    say(s, "In flight, check mission order, requirements and how you can lose the campaign.", unit);
     return [];
   }
   if (!extra.plan) {

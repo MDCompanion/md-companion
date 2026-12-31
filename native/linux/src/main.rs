@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! mdlinux <the program's own folder> <a folder with ROM files> [that of the second memory card]
 
+#![cfg_attr(not(target_os = "linux"), allow(dead_code))]
+
+mod folders;
+mod picker;
+
 #[cfg(target_os = "linux")]
 fn main() {
     use std::path::PathBuf;
@@ -22,10 +27,10 @@ fn main() {
         version: env!("CARGO_PKG_VERSION").into(),
         two_screens: false,
         handheld: true,
-        pickers: false,
+        pickers: true,
     };
     mdhost::note(&format!("MD Companion {}, {}, {}", about.version, about.model, about.system));
-    if let Err(why) = mdhost::linux::run(about, mdcompanion::app::make) {
+    if let Err(why) = mdhost::linux::run(about, picker::make) {
         mdhost::note(&format!("MD Companion did not start: {why}"));
         std::process::exit(1);
     }

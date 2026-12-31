@@ -3,7 +3,7 @@
 //! in the attacking fighter ($34 of his record) as the move runs, read with each fighter in Round 1.
 
 use crate::wideview::{MODE, PLAYERS, PLAYING};
-use shared::streetpages::{Foe, Move, Reads, Sheet, Status, Street};
+use shared::streetpages::{Beside, Foe, Move, Reads, Sheet, Status, Street};
 use shared::Bytes;
 
 /// Player 1's record.
@@ -54,7 +54,7 @@ fn status(ram: &[u8]) -> Option<Status> {
     })
 }
 
-fn street(_rom: &[u8], ram: &[u8]) -> Option<Street> {
+fn street(_rom: &[u8], ram: &[u8], beside: &Beside) -> Option<Street> {
     // Special, attack and jump under each of the game's three control settings.
     let [special, attack, jump] = match ram.u16(CONTROL) {
         1 => ["C", "A", "B"],
@@ -64,19 +64,19 @@ fn street(_rom: &[u8], ram: &[u8]) -> Option<Street> {
     in_street(ram).then(|| Street {
         fighter: ram.u8(FIGHTER).min(2) as usize,
         pad: [("special", special), ("attack", attack), ("jump", jump)].into(),
-        foes: foes(ram),
+        foes: foes(ram, beside),
     })
 }
 
 /// Everybody in the picture who still has strength. Kinds $20 to $5F are fighters (Round 1's foes are $20 to $26, its
 /// guardian $56); what lies on the ground and what flies has no strength or another number.
-fn foes(ram: &[u8]) -> Vec<Foe> {
+fn foes(ram: &[u8], beside: &Beside) -> Vec<Foe> {
     let marked = if ram.u8(GUARDIAN_FLAG) != 0 { ram.u16(GUARDIAN_AT) } else { 0 };
     let mine = ram.u16(ME + 0x10);
     let foe = |slot: i32| {
         let base = 0xb900 + slot * 0x80;
         let (kind, left, x) = (ram.u8(base), ram.s16(base + 0x32), ram.u16(base + 0x10));
-        let seen = (-16..=336).contains(&(x - ram.u16(CAMERA)));
+        let seen = beside.shows(x - ram.u16(CAMERA), -16..=336, base);
         let guardian = kind >= 0x50 || base == marked;
         ((0x20..0x60).contains(&kind) && (1..=200).contains(&left) && seen).then(|| Foe {
             slot,
@@ -84,9 +84,36 @@ fn foes(ram: &[u8]) -> Vec<Foe> {
             name: if guardian { "Guardian" } else { "Foe" }.into(),
             left,
             full: 0,
+            most: 0,
             guardian,
             side: if x < mine { "left" } else { "right" },
         })
     };
     (0..30).filter_map(foe).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_foe_at_a_side_is_listed_where_it_is_drawn() {
+        let mut ram = vec![0; 0x10000];
+        let mut put = |at: i32, value: u16| ram[at as usize..][..2].copy_from_slice(&value.to_be_bytes());
+        put(CAMERA, 1000);
+        // Just out and just in at each side, for sides of 80 columns and for the console's picture.
+        for (slot, x) in (0..).zip([-97, -96, -17, -16, 336, 337, 416, 417]) {
+            let base = 0xb900 + slot * 0x80;
+            put(base, 0x2000);
+            put(base + 0x10, (1000 + x) as u16);
+            put(base + 0x32, 10);
+        }
+        let listed = |sides, figures: Vec<i32>| foes(&ram, &Beside { sides, figures }).iter().map(|f| f.slot).collect::<Vec<_>>();
+        let all: Vec<i32> = (0..8).map(|slot| 0xb900 + slot * 0x80).collect();
+        assert_eq!(listed([80, 80], all.clone()), [1, 2, 3, 4, 5, 6]);
+        assert_eq!(listed([40, 0], all.clone()), [2, 3, 4], "half of the left side, and black at the right");
+        assert_eq!(listed([0, 0], all.clone()), [3, 4]);
+        // The game holds back all but one of those at the sides.
+        assert_eq!(listed([80, 80], vec![all[5]]), [3, 4, 5]);
+    }
 }

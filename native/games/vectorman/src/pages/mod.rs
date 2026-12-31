@@ -7,13 +7,15 @@ mod marks;
 mod words;
 
 use crate::facts::{BLOCK, GROUND};
+use crate::look;
 use crate::map::Layer;
 use crate::status::{day_of, Asked, Reader, Seen};
 use draw::Draw;
 use mdpages::artmap::{brightness, Builder, Facts, Pace};
 use mdpages::map::{Folding, Follow, Map, MapView, Open};
-use mdpages::ui::{Gesture, Page};
-use mdpages::{Act, Console, Entry, Game, Kept, Room, Style, Wanted};
+use mdpages::sheet::Sheet;
+use mdpages::ui::{Gesture, Look, Page};
+use mdpages::{Act, Console, Entry, Game, Kept, Now, Room, Style, Wanted};
 use shared::pages::button_names;
 use shared::watched::Watched;
 use shared::Bytes;
@@ -52,6 +54,9 @@ const STYLE: &str = "
 .vm .under { flex: none; height: calc(18.2 * var(--mm)); }
 .wait { padding: 0 1em; text-align: center; font-size: calc(5.2 * var(--mm)); line-height: 1.4; }
 ";
+
+/// The words of the map and of the other pages before a day.
+const NO_DAY: [&str; 2] = ["Start a day to see the map.", "Start a day."];
 
 fn flag(asked: &mut Asked, ask: Ask) -> Option<&mut bool> {
     Some(match ask {
@@ -112,6 +117,7 @@ pub struct Pages {
     view: MapView,
     /// The button that shoots with the two choices of the game's options, as the player has them.
     shoot: [String; 2],
+    look: Option<Look>,
 }
 
 type P<'a> = Page<'a, Act<Ask>>;
@@ -140,11 +146,18 @@ impl Pages {
             map: Builder::new(Ground::default(), Pace::default(), run),
             view: MapView::new(ratio),
             shoot: [b, a],
+            look: None,
         }
     }
 
+    /// The game's look from its cartridge, so that already the first words wear it.
+    pub fn with_rom(mut self, rom: &[u8]) -> Pages {
+        self.look = look::from_rom(rom);
+        self
+    }
+
     fn map_page<'a>(&'a self, p: &mut P<'a>, v: &'a Seen, room: Room<'a>) {
-        let Some(status) = &v.status else { return note(p, "The map shows here once a day starts.") };
+        let Some(status) = &v.status else { return note(p, NO_DAY[0]) };
         let key = format!("day {}", status.day + 1);
         let Some(made) = self.map.picture().filter(|made| made.key.split('#').next() == Some(&key)) else { return note(p, "Drawing the day") };
         let asked = self.watched.view.asked;
@@ -158,11 +171,16 @@ impl Pages {
                 let fold = if asked.whole { Folding::Far } else { Folding::No };
                 let map = Map { follow: Follow::After(4.0), fold, seam: [0, 0, 0, 255], ..Map::new(&key, &made.land, target, open) };
                 let (word, _) = draw::sizes(room.unit);
-                self.view.draw(pen, room.now, &map, |pen, at| marks::marks(pen, at, v, word));
+                self.view.draw(pen, room.now, &map, |pen, at| marks::marks(&mut Sheet::dressed_over(pen, room.look), at, v, word));
             });
+            if v.floors.iter().any(|f| f.one_way) {
+                note(p, "Dashed floors are one-way. Edges are approximate.");
+            } else if !v.floors.is_empty() {
+                note(p, "Blue floor lines are a rough guide.");
+            }
             let buttons = [Ask::Sets, Ask::Ways, Ask::Photons, Ask::Whole];
             p.board(&["under"], draw::actions(&buttons).collect::<Vec<_>>(), move |pen| {
-                marks::under(&mut Draw::new(pen, room.unit, &art), status, v, asked);
+                marks::under(&mut Draw::new(pen, room, &art), status, v, asked);
             });
         });
     }
@@ -171,7 +189,7 @@ impl Pages {
     fn board<'a>(&'a self, p: &mut P<'a>, room: Room<'a>, buttons: &[Ask], draw: impl Fn(&mut Draw) + 'a) {
         let art = self.watched.view.art();
         let actions: Vec<_> = draw::actions(buttons).collect();
-        p.board(&["board"], actions, move |pen| draw(&mut Draw::new(pen, room.unit, &art)));
+        p.board(&["board"], actions, move |pen| draw(&mut Draw::new(pen, room, &art)));
     }
 }
 
@@ -185,9 +203,35 @@ impl Game for Pages {
     const STYLE: Style = Style { sheets: &[STYLE], letters: [5.2, 6.4], look: &[] };
     const FIRST: &'static str = "map";
 
-    fn after_frame(&mut self, c: &Console, _kept: &mut Kept) {
+    fn after_frame(&mut self, c: &Console, kept: &mut Kept) {
         self.map.after_frame(c);
-        self.watched.after_frame(c);
+        if self.watched.after_frame(c) {
+            let [a, b, ..] = button_names(kept);
+            self.shoot = [b, a];
+        }
+    }
+
+    fn look(&self) -> Option<&Look> {
+        self.look.as_ref()
+    }
+
+    fn added_now(&self, key: &str) -> Now {
+        // On a cartridge they do not know, the pages only ask for a day to be started.
+        if self.watched.view.unknown() {
+            return Now::Absent;
+        }
+        let asked = self.watched.view.asked;
+        let on = match key {
+            "sets" => asked.sets,
+            "ways" => asked.ways,
+            "photons" => asked.photons,
+            "whole" => asked.whole,
+            "morphs" => asked.morphs,
+            "beat" => asked.beat,
+            "more" => asked.more,
+            _ => return Now::Unknown,
+        };
+        Now::Chosen(if on { "On" } else { "Off" }.into())
     }
 
     fn entries(&self) -> Vec<Entry> {
@@ -203,11 +247,11 @@ impl Game for Pages {
     }
 
     fn page<'a>(&'a self, id: &str, room: Room<'a>, p: &mut P<'a>) {
-        let Some(v) = self.watched.seen() else { return };
+        let Some(v) = self.watched.seen() else { return note(p, NO_DAY[usize::from(id != "map")]) };
         if id == "map" {
             return self.map_page(p, v, room);
         }
-        let Some(s) = &v.status else { return note(p, "This page fills in once a day starts.") };
+        let Some(s) = &v.status else { return note(p, NO_DAY[1]) };
         let asked = self.watched.view.asked;
         match id {
             "weapons" => {

@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! The second screen: the whole table in the cartridge's own art, with the rings and emeralds still on it, and Sonic.
 
-use crate::status::{Reader, Status};
+use crate::look;
+use crate::status::{has_cork, Reader, Status};
 use crate::table::{is_known, Table, HEIGHT, MODE, SHOWDOWN, SKY_BEHIND, TABLE};
 use mdpages::artmap::{Builder, Facts, Pace};
 use mdpages::map::{At, Follow, Map, MapView, Open, Point};
-use mdpages::ui::{when, Colour, Gesture, Own, Page, Pen};
-use mdpages::{Act, Console, Entry, Game, Kept, Room, Style, Wanted};
+use mdpages::ui::{when, Colour, Gesture, Look, Own, Page, Pen};
+use mdpages::{Act, Console, Entry, Game, Kept, Now, Room, Style, Wanted};
 use shared::watched::Watched;
 use shared::Bytes;
 
@@ -33,7 +34,21 @@ const STYLE: &str = "
 .sb.tall .words { flex-direction: row; align-items: center; gap: .4em; }
 .sb b { color: #ffffff; font-size: 1.25em; }
 .sb .icon { flex: none; width: calc(var(--mm) * 6.4); height: calc(var(--mm) * 6.4); }
+.sb .side.offer { gap: calc(var(--mm) * 1.5); overflow: auto; justify-content: flex-start; }
+.sb .hint { flex: none; min-height: calc(var(--mm) * 11); padding: 0 .4em; border: 2px solid #6aa0e0; border-radius: 4px; background: #12305c; color: #ffffff; }
+.sb .clue { color: #9bffbe; }
 .sb .wait { margin: auto; }
+";
+
+/// The game's letters are sixteen dots high and wide and show at twice that size, so the words take more room.
+const LOOK: &str = "
+.look .sb { line-height: 1.1; color: var(--gs-text); }
+.look .sb .line { gap: .25em; }
+.look .sb.tall .side { gap: 0 .4em; }
+.look .sb.tall .words { gap: .2em; }
+.look .sb h3, .look .sb b { color: var(--gs-text); font-size: var(--gs-body); }
+.look .sb .clue { color: var(--gs-text); }
+.look .sb .hint { background: var(--gs-back); border-color: var(--gs-text); color: var(--gs-text); }
 ";
 
 /// The table in play, read from the cartridge.
@@ -81,14 +96,36 @@ pub struct Pages {
     pub watched: Watched<Reader>,
     art: Builder<Tables>,
     view: MapView,
+    frame: u64,
+    cork: Option<i32>,
+    show_hint: bool,
+    /// Whether the cartridge's tables, and its pickup of the gem over the cork, are where they are read from; None until it was seen.
+    known: Option<(bool, bool)>,
+    /// The letters of the display line, once the player's console has shown it.
+    look: Option<Look>,
 }
 
-type P<'a> = Page<'a, Act<()>>;
+#[derive(Clone, Copy, PartialEq)]
+pub enum Ask {
+    Map,
+    Hint(i32),
+}
+
+type P<'a> = Page<'a, Act<Ask>>;
 
 impl Pages {
     /// `ratio` is that of the screen; `run` any number, another one each time the program runs.
     pub fn new(ratio: f32, run: u32) -> Pages {
-        Pages { watched: Watched::new(Reader), art: Builder::new(Tables, Pace::default(), run), view: MapView::new(ratio) }
+        Pages {
+            watched: Watched::new(Reader),
+            art: Builder::new(Tables, Pace::default(), run),
+            view: MapView::new(ratio),
+            frame: 0,
+            cork: None,
+            show_hint: false,
+            known: None,
+            look: None,
+        }
     }
 }
 
@@ -150,22 +187,66 @@ fn words(p: &mut P, game: &Status, unit: f32) {
         });
     };
     let all = game.emeralds.len() as i32;
-    let found = if game.taken >= all { "All emeralds found" } else { "Emeralds" };
-    line(found, Some(format!("{} of {all}", game.taken)), |pen, at, unit| gem(pen, at, 2.4 * unit, false));
+    if all > 0 {
+        let found = if game.taken == all { "All emeralds found" } else { "Emeralds found" };
+        line(found, Some(format!("{} of {all}", game.taken)), |pen, at, unit| gem(pen, at, 2.4 * unit, true));
+    }
     if let Some(rings) = &game.rings {
         line("Rings left", Some((rings.len() / 2).to_string()), |pen, at, unit| ring(pen, at, 1.5 * unit));
     }
-    line("Sonic", None, |pen, at, unit| sonic(pen, at, 1.7 * unit));
+    if game.sonic.is_some() {
+        line("Sonic", None, |pen, at, unit| sonic(pen, at, 1.7 * unit));
+    }
 }
 
 impl Game for Pages {
-    type Ask = ();
+    type Ask = Ask;
 
-    const STYLE: Style = Style { sheets: &[STYLE], letters: [5.0, 6.6], look: &[] };
+    const STYLE: Style = Style { sheets: &[STYLE], letters: [5.2, 5.2], look: &[LOOK] };
+
+    fn look(&self) -> Option<&Look> {
+        self.look.as_ref()
+    }
 
     fn after_frame(&mut self, c: &Console, _kept: &mut Kept) {
         self.art.after_frame(c);
-        self.watched.after_frame(c);
+        self.known.get_or_insert_with(|| (is_known(c.rom), is_known(c.rom) && has_cork(c.rom)));
+        // Only a table has the display line. Twice a second is often enough.
+        if self.look.is_none() && c.frame % 30 == 0 && c.ram.u16(MODE) == 2 && self.known.unwrap_or_default().0 {
+            let window = usize::from(c.vdp.reg[3] & 0x3e) << 10;
+            self.look = look::read(c.rom, c.ram, &c.vdp.vram[..], window);
+        }
+        let rewound = c.frame < self.frame;
+        self.frame = c.frame;
+        let read = self.watched.after_frame(c);
+        // Offer a hint only on a fresh reading, but withdraw it as soon as the cork breaks or the turn ends.
+        let mut cork = None;
+        if !rewound && (read || self.cork.is_some()) {
+            cork = self.watched.seen().and_then(|v| v.game.as_ref()).and_then(|game| game.cork_hint(c.rom, c.ram));
+        }
+        if cork != self.cork {
+            self.cork = if read { cork } else { None };
+            self.show_hint = false;
+        }
+        if read {
+            return;
+        }
+        let Some(game) = self.watched.seen_mut().and_then(|views| views.game.as_mut()) else { return };
+        if rewound || !game.markers_current(c.ram) {
+            game.emeralds.clear();
+            game.rings = None;
+            game.sonic = None;
+        }
+    }
+
+    fn added_now(&self, key: &str) -> Now {
+        let (tables, cork) = self.known.unwrap_or_default();
+        match key {
+            _ if !tables => Now::Absent,
+            "cork-hint" if !cork => Now::Absent,
+            "cork-hint" => Now::Chosen(if self.show_hint { "On" } else { "Off" }.into()),
+            _ => Now::Unknown,
+        }
     }
 
     fn entries(&self) -> Vec<Entry> {
@@ -180,38 +261,53 @@ impl Game for Pages {
         let game = self.watched.seen().and_then(|views| views.game.as_ref());
         let picture = self.art.picture().filter(|p| game.is_some_and(|g| p.key.split('#').next().map(str::trim) == Some(&key(g.table))));
         let (Some(game), Some(picture)) = (game, picture) else {
-            let why = if game.is_some() { "The map comes up with the table." } else { "Start a game to see the whole table." };
+            let why = if game.is_some() { "Waiting for the table." } else { "Start a game to see the whole table." };
             return p.el("div", &["sb"], |p| p.say("div", &["wait"], why));
         };
         let is_tall = room.width < room.height;
         let land = &picture.land;
         // Beside the words the map takes the width the whole table needs, and no more than leaves them room.
-        let width = (room.width - WORDS * room.unit).min(room.height * land.width() as f32 / land.height() as f32).max(1.0).round();
+        let words_wide = if room.look.is_some() { WORDS + 6.0 } else { WORDS };
+        let width = (room.width - words_wide * room.unit).min(room.height * land.width() as f32 / land.height() as f32).max(1.0).round();
         let own = if is_tall { Own::default() } else { Own { width: Some(width), height: Some(room.height), ..Own::default() } };
         p.el("div", &["sb", when(is_tall, "tall")], |p| {
             p.sized("div", &["table"], own, |p| {
-                p.grip(&["room"], Act::Do(()), move |pen| {
+                p.grip(&["room"], Act::Do(Ask::Map), move |pen| {
                     let sonic = game.sonic.map(|at| [at.x as f32, at.y as f32]);
                     let map = Map { follow: Follow::After(HOLD), ..Map::new(&picture.key, land, sonic, Open::Fit) };
                     self.view.draw(pen, room.now, &map, |pen, at| marks(pen, at, game, room.unit));
                 });
             });
-            p.el("div", &["side"], |p| {
+            p.el("div", &["side", when(self.cork.is_some(), "offer")], |p| {
                 p.say("h3", &[], game.name);
+                if let Some(turn) = self.cork {
+                    p.button(&["hint"], Act::Do(Ask::Hint(turn)), |p| p.text(if self.show_hint { "Hide hint" } else { "Show hint" }));
+                    if self.show_hint {
+                        p.say("div", &["clue"], "Break the cork below the centre emerald.");
+                    }
+                }
                 words(p, game, room.unit);
             });
         });
     }
 
-    fn ask(&mut self, _ask: (), _kept: &mut Kept) -> Option<&'static str> {
+    fn ask(&mut self, ask: Ask, _kept: &mut Kept) -> Option<&'static str> {
+        if let Ask::Hint(turn) = ask {
+            if self.cork == Some(turn) {
+                self.show_hint = !self.show_hint;
+            }
+        }
         None
     }
 
-    fn moved(&mut self, _ask: (), gesture: Gesture, now: f64) {
+    fn moved(&mut self, _ask: Ask, gesture: Gesture, now: f64) {
         self.view.moved(gesture, now);
     }
 
     fn set_state(&mut self, _state: &str, _frame: u64) {
+        self.cork = None;
+        self.show_hint = false;
+        self.watched = Watched::new(Reader);
         self.art.reset();
     }
 

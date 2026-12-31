@@ -149,6 +149,11 @@ impl Buttons {
         Buttons { setup, all, ui, brush, fingers, held: 0, touched: f64::NEG_INFINITY, menu: false, stale: true }
     }
 
+    /// Where a finger presses one of the controls, shown or not: left, top, width and height.
+    pub fn targets(&self) -> impl Iterator<Item = [f32; 4]> + '_ {
+        self.all.iter().map(|button| button.at)
+    }
+
     pub fn is_by(&self, picture: Area) -> bool {
         self.setup.picture == picture
     }
@@ -342,6 +347,14 @@ mod tests {
             buttons.show(9.0);
             assert_eq!(buttons.touch(0, Touch::Down, x + 5.0, y + 5.0, 9.0), Some(Some(Pressed::Menu)));
         }
+    }
+
+    #[test]
+    fn hidden_controls_are_targets_still() {
+        let whole = Area { x: 0, y: 0, width: 2340, height: 1080 };
+        let buttons = Buttons::new(Setup { pad: false, ..setup(whole) });
+        assert!(!buttons.menu);
+        assert_eq!(buttons.targets().collect::<Vec<_>>(), [buttons.all[0].at]);
     }
 
     #[test]

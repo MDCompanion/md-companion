@@ -69,7 +69,8 @@ fn hits(armour: i32, damage: i32) -> i32 {
 }
 
 /// The price, what is left of the money, and whether it is not enough.
-fn paying(table: &mut CompareTable, price: i64, held: i64) {
+fn paying(table: &mut CompareTable, price: i64, held: Option<i64>) {
+    let Some(held) = held else { return };
     let rest = held - price;
     table.price = dollars(price);
     table.purse = if rest < 0 { format!("{} short", dollars(-rest)) } else { format!("{} left of {}", dollars(rest), dollars(held)) };
@@ -82,7 +83,7 @@ struct Facts<'a> {
     cars: i32,
     buyer: i32,
     car: Car,
-    held: i64,
+    held: Option<i64>,
 }
 
 /// The figures of a car this player would drive, and the rivals' beside it with their charges (none in Vs. mode, where
@@ -110,7 +111,7 @@ impl Facts<'_> {
     }
 
     fn holding(&self) -> String {
-        format!("You have {}", dollars(self.held))
+        self.held.map(|held| format!("You have {}", dollars(held))).unwrap_or_default()
     }
 }
 
@@ -250,6 +251,34 @@ fn oil(kind: i32) -> &'static str {
     }
 }
 
+/// A replacement in the US shop resets parts to stock and each weapon to one charge ($5024).
+fn fitted_upgrades(f: &Facts, weapons: &[&Weapon]) -> Option<(String, i32)> {
+    if f.cars != 0xe150 || f.held.is_none() || weapons.len() != 3 {
+        return None;
+    }
+    if f.ram.u16(DEMO) != 0 || f.ram.u8(PLAYERS) != 1 || f.ram.u8(BUYER) != 0 {
+        return None;
+    }
+    let mut items = Vec::new();
+    for (names, level) in PART_NAMES.iter().zip(part_levels(f.ram, f.buyer)) {
+        if level > 0 {
+            items.push((*names.get(level as usize)?).to_owned());
+        }
+    }
+    let mut extra = 0;
+    for weapon in weapons {
+        let count = bought(f.ram, weapon, f.buyer);
+        match count {
+            1 => {}
+            2 => items.push(format!("1 extra {} charge", weapon.short)),
+            n @ 3..=MOST_CHARGES => items.push(format!("{} extra {} charges", n - 1, weapon.short)),
+            _ => return None,
+        }
+        extra += count - 1;
+    }
+    (!items.is_empty()).then(|| (format!("Your {} has {}.", CARS[f.car.kind as usize], items.join(", ")), extra))
+}
+
 fn new_car_view(f: &Facts) -> Option<CompareTable> {
     let (shown, price) = car_on_show(f.rom, f.ram)?;
     let mine = f.car.kind;
@@ -258,14 +287,22 @@ fn new_car_view(f: &Facts) -> Option<CompareTable> {
     let now = (!first).then(|| f.race(f.car));
     let after = f.race(if own { f.car } else { Car { kind: shown, engine: 0, armour: 0, tyres: 0, shocks: 0 } });
     let arms: Vec<&str> = weapons_of(f.rom, shown).into_iter().map(|w| w.short).collect();
-    // What was spent on the car that goes: every level of every part, and every charge beyond the first.
-    let mut lost = 0;
-    if !first {
-        let levels = [f.car.engine, f.car.armour, f.car.tyres, f.car.shocks];
-        lost += (0..PARTS).flat_map(|i| (0..levels[i]).map(move |level| (i as i32, level))).map(|(i, l)| part_price(f.rom, i, l)).sum::<i64>();
-        lost += weapons_of(f.rom, mine).into_iter().map(|w| i64::from(bought(f.ram, w, f.buyer) - 1) * weapon_price(f.rom, w)).sum::<i64>();
-    }
     let mut table = CompareTable { title: CARS[shown as usize].into(), sub: arms.join(", "), ..CompareTable::default() };
+    // The cost includes earlier levels, but only the current part is still fitted.
+    let levels = [f.car.engine, f.car.armour, f.car.tyres, f.car.shocks];
+    let mut lost = 0;
+    let mut extra = 0;
+    if !first && !own && f.ram.u8(VERSUS) == 0 {
+        lost += (0..PARTS).flat_map(|i| (0..levels[i]).map(move |level| (i as i32, level))).map(|(i, l)| part_price(f.rom, i, l)).sum::<i64>();
+        let weapons = weapons_of(f.rom, mine);
+        lost += weapons.iter().map(|w| i64::from(bought(f.ram, w, f.buyer) - 1) * weapon_price(f.rom, w)).sum::<i64>();
+        if lost > 0 {
+            if let Some((note, charges)) = fitted_upgrades(f, &weapons) {
+                table.notes.push(note);
+                extra = charges;
+            }
+        }
+    }
     if own {
         table.purse = f.holding();
     } else {
@@ -275,14 +312,19 @@ fn new_car_view(f: &Facts) -> Option<CompareTable> {
     let lose = !own && lost > 0;
     table.verdict = if own {
         "This is the car you drive.".into()
+    } else if extra > 0 {
+        // Narrow tables can drop the fitted list, so keep the charge loss with the amount paid.
+        let parts = if levels == [0; PARTS] { "" } else { "parts and " };
+        let suffix = if extra == 1 { "" } else { "s" };
+        format!("Lose {parts}{extra} extra charge{suffix}. Paid {}.", dollars(lost))
     } else if lost > 0 {
-        format!("You lose all your upgrades, worth {}.", dollars(lost))
+        format!("You lose all your upgrades. They cost {}.", dollars(lost))
     } else {
         oil(shown).into()
     };
     table.tone = if lose { -1 } else { 0 };
     if lose {
-        table.notes = vec![oil(shown).into()];
+        table.notes.push(oil(shown).into());
     }
     Some(table)
 }

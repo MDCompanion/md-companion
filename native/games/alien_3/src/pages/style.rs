@@ -6,6 +6,7 @@ pub const STYLE: &str = "
 .head { display: flex; align-items: center; justify-content: space-between; gap: calc(var(--mm) * 2); }
 .head .level { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: bold; }
 .head .tools { display: flex; gap: calc(var(--mm) * 2); }
+.rescue { display: flex; flex-wrap: wrap; justify-content: space-between; column-gap: calc(var(--mm) * 2); }
 .a3 button { white-space: nowrap; color: #abffd0; background: #102a29; border: 1px solid #589a86; border-radius: calc(var(--mm) * 1.5); padding: 0 calc(var(--mm) * 3); min-height: calc(var(--mm) * 12); }
 .a3 button.on { border-color: #ffd581; }
 .map { flex: 1; min-height: 0; min-width: 0; }

@@ -23,7 +23,7 @@ pub const STYLE: &str = "
 .rs .bar div { height: 100%; background: #ff5a4a; }
 .rs .tap { min-height: calc(var(--mm) * 12); padding: 0 calc(var(--mm) * 5); white-space: nowrap; background: #33335c; border: 2px solid #8888cc; border-radius: 4px; }
 .rs .tap.on { border-color: #5dff8a; color: #5dff8a; }
-.rs .top { display: flex; justify-content: space-between; align-items: center; gap: calc(var(--mm) * 2); padding-bottom: calc(var(--mm) * 1); white-space: nowrap; }
+.rs .top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: calc(var(--mm) * 2); padding-bottom: calc(var(--mm) * 1); white-space: nowrap; }
 .rs .room { flex: 1; min-height: 0; width: 100%; }
 .rs .taps { display: flex; gap: calc(var(--mm) * 2); padding-top: calc(var(--mm) * 1.5); }
 .rs .taps .tap { flex: 1; }
@@ -48,11 +48,16 @@ pub const STYLE: &str = "
 pub const LOOK: &str = "
 .themed .pp-nav .pp-name, .themed .pp-nav button, .themed .pp-list button { font-size: var(--gs-body); border: 2px solid var(--gs-sky); }
 .look .rs { color: var(--gs-white); }
-.look .rs, .look .rs p, .look .rs span, .look .rs .tap, .look .rs .moves span { font-family: plain; }
+.look .rs, .look .rs p, .look .rs span, .look .rs .tap, .look .rs .moves span { font-family: game; }
 .look .rs h3 { font-family: game; color: var(--gs-text); font-weight: normal; line-height: 1.3; }
 .look .rs .table { line-height: 1.05; }
 .look .rs .huge { font-size: calc(var(--gs-body) * 3); }
 .look .rs .key b { font-size: calc(var(--mm) * 4.4); }
+.look .rs .tap { background: var(--gs-night); color: var(--gs-white); border: 2px solid var(--gs-sky); border-radius: 0; }
+.look .rs .tap.on { color: var(--gs-text); border-color: var(--gs-text); }
+.look .rs .bar { background: var(--gs-back); border-color: var(--gs-white); }
+.look .rs .bar div { background: var(--gs-orange); }
+.look .rs .moves b { color: var(--gs-text); }
 ";
 
 const FONT_AT: usize = 0x1fe000;

@@ -142,7 +142,9 @@ impl View for Reader {
         self.frame = frame;
         if !in_play(ram) {
             // The last page stays through the short fade at a door, but not at the title.
-            if let Some(last) = self.last.as_ref().filter(|_| ram.u16(GAME_STATE) != BOOT && ram.u8(MOST_LIFE) > 0) {
+            if let Some(last) = self.last.as_mut().filter(|_| ram.u16(GAME_STATE) != BOOT && ram.u8(MOST_LIFE) > 0) {
+                // A button tapped meanwhile keeps its new words.
+                Rc::make_mut(last).guide = Some(self.guide);
                 return last.clone();
             }
             self.last = None;

@@ -21,7 +21,7 @@ const MOVEMENTS: i32 = 0xeed6;
 const THINGS: i32 = 0x3a600;
 /// What still sleeps: place and kind, six bytes each; $FFFF for a kind is awake, a negative place ends the list.
 pub const ASLEEP: i32 = 0xb4f6;
-const PLACES: i32 = 84;
+pub(crate) const PLACES: i32 = 84;
 /// Where the ground lies in a block, four columns to a long word.
 const GROUND: i32 = 0x90b8;
 const MAX: usize = 400;

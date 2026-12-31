@@ -10,7 +10,7 @@ use std::sync::Arc;
 /// Pixels along a tile.
 pub const TILE: usize = 8;
 /// Tiles per row in the texture that holds them all.
-#[cfg_attr(not(any(target_os = "android", target_os = "linux")), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "android", target_os = "linux", target_os = "windows")), allow(dead_code))]
 pub(crate) const ACROSS: usize = 128;
 
 /// A unique number for each map, unseen mask and atlas, so that a change of any is noticed.

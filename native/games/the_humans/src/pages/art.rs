@@ -55,7 +55,7 @@ fn colour(word: i32) -> [u8; 4] {
     [part(1), part(5), part(9), 255]
 }
 
-fn world_at(rom: &[u8], world: i32, field: i32) -> i32 {
+pub(super) fn world_at(rom: &[u8], world: i32, field: i32) -> i32 {
     rom.u32(rom.u32(WORLDS + (world - 1) * 4) as i32 + field) as i32
 }
 

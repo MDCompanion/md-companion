@@ -3,8 +3,9 @@
 //! each called by a tap.
 
 use crate::caller::CALL;
+use crate::sprites::places;
 use crate::status::{bars, Beast, Reader, Status, STRENGTH};
-use mdpages::ui::{when, Page};
+use mdpages::ui::{when, Look, Page};
 use mdpages::{Act, Console, Entry, Game, Kept, Room, Style, Wish};
 use shared::watched::Watched;
 
@@ -30,6 +31,21 @@ const STYLE: &str = "
 .ad .power { width: calc(var(--mm) * 18); height: 0.62em; flex: none; }
 ";
 
+/// With the game's letters: its black ground and white, square boxes, and lines that wrap for the larger letters. The
+/// colours of a beast that is out or fallen and of a find keep their meaning, on their lines.
+const LOOK: &str = "
+.look .ad { padding: 0; gap: calc(var(--mm) * 0.8); line-height: 1.2; color: var(--gs-text); background: var(--gs-back); }
+.look .ad b, .look .ad .name { color: var(--gs-text); }
+.look .ad .beasts { gap: calc(var(--mm) * 0.8); }
+.look .ad .line { flex-wrap: wrap; gap: 0 0.8em; }
+.look .ad .name { flex: 1 0 auto; }
+.look .ad .find { color: var(--gs-text); background: var(--gs-back); border: 2px solid #f0b63a; border-radius: 0; }
+.look .ad .find.idle { background: var(--gs-back); border-color: var(--gs-text); }
+.look .ad .beast { color: var(--gs-text); background: var(--gs-back); border-color: var(--gs-text); border-radius: 0; }
+.look .ad .beast.out { background: var(--gs-back); border-color: #f0b63a; }
+.look .ad .beast.fallen { background: var(--gs-back); border-color: #ee6a4a; }
+";
+
 /// What can be pressed: a beast to call.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Ask {
@@ -39,11 +55,26 @@ pub enum Ask {
 pub struct Pages {
     pub watched: Watched<Reader>,
     asked: Option<i32>,
+    /// Whether the cartridge is the one whose menu is known.
+    known: bool,
+    /// The capitals, once the menu has shown them or as an earlier run kept them.
+    look: Option<Look>,
+    /// The menu that stands now was read and refused.
+    refused: bool,
 }
 
 impl Default for Pages {
     fn default() -> Pages {
-        Pages { watched: Watched::new(Reader), asked: None }
+        Pages { watched: Watched::new(Reader), asked: None, known: false, look: None, refused: false }
+    }
+}
+
+impl Pages {
+    pub fn new(kept: &Kept, rom: &[u8]) -> Pages {
+        // Only the US cartridge's menu was read; `begin` tells it from the other two.
+        let known = places(rom).is_some_and(|p| p.begin == 0x45c8);
+        let look = kept.get("look").filter(|_| known).and_then(Look::read);
+        Pages { known, look, ..Pages::default() }
     }
 }
 
@@ -146,9 +177,16 @@ fn page(p: &mut P, game: &Status, narrow: bool) {
 impl Game for Pages {
     type Ask = Ask;
 
-    const STYLE: Style = Style { sheets: &[STYLE], letters: [5.0, 6.0], look: &[] };
+    const STYLE: Style = Style { sheets: &[STYLE], letters: [5.0, 6.0], look: &[LOOK] };
+
+    fn look(&self) -> Option<&Look> {
+        self.look.as_ref()
+    }
 
     fn after_frame(&mut self, c: &Console, _kept: &mut Kept) {
+        if self.known && self.look.is_none() {
+            self.look = crate::look::watch(c.vdp, c.frame, &mut self.refused);
+        }
         self.watched.after_frame(c);
     }
 

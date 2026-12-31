@@ -18,7 +18,7 @@ use mdpages::compare::{draw, Scales};
 use mdpages::crawl::CrawlView;
 use mdpages::gamestyle::StyleWatch;
 use mdpages::ui::{Gesture, Look, Page};
-use mdpages::{Act, Console, Entry, Game, Kept, Room, Style, Wanted};
+use mdpages::{Act, Console, Entry, Game, Kept, Now, Room, Style, Wanted};
 use shared::writer::Letters;
 use shared::View;
 use std::cell::Cell;
@@ -79,6 +79,8 @@ pub struct Pages {
     look: Option<Look>,
     floor: CrawlView,
     facing: bool,
+    /// The cartridge's tables are the known ones.
+    tables: bool,
     changed: bool,
     /// The page shown last that did not come by itself.
     before: Cell<&'static str>,
@@ -93,9 +95,19 @@ impl Pages {
             look: None,
             floor: CrawlView::default(),
             facing: kept.is_on(FACING, false),
+            tables: false,
             changed: true,
             before: Cell::new(""),
         }
+    }
+
+    pub(crate) fn with_rom(mut self, rom: &[u8]) -> Self {
+        self.tables = crate::tables::fits(rom);
+        if let Some(first) = style::from_rom(rom) {
+            self.look = Some(style::on_black(&first));
+            self.style.start_with(first);
+        }
+        self
     }
 
     pub fn views(&self) -> Option<&SitdViews> {
@@ -125,13 +137,32 @@ fn tab(kind: &str) -> &'static str {
     }
 }
 
-/// A page of writing over its row of buttons, or the words before a game runs. It leaves out more in each of `steps`.
-fn written<'a>(p: &mut P<'a>, room: Room<'a>, guide: Guide, buttons: &[GuideButton], steps: i32, write: Option<impl Fn(&mut Caps, i32) -> bool + 'a>) {
+/// The words of a page with nothing to write: before an adventure, or `unread` in one on a copy whose tables are not known.
+fn nothing(tables: bool, on: bool, unread: &'static str) -> &'static str {
+    if on && !tables {
+        unread
+    } else {
+        "Start an adventure."
+    }
+}
+
+/// The Fight page's words with nothing to write. In an adventure on a known copy the party is then outside the
+/// labyrinth and its caves, in the town or the castle.
+fn no_foes(tables: bool, on: bool) -> &'static str {
+    if on && tables {
+        "Shows the foes in the labyrinth and the caves."
+    } else {
+        nothing(tables, on, "Cannot tell for this copy what the foes here are.")
+    }
+}
+
+/// A page of writing over its row of buttons, or `none` where there is nothing to write. It leaves out more in each of `steps`.
+fn written<'a>(p: &mut P<'a>, room: Room<'a>, guide: Guide, buttons: &[GuideButton], steps: i32, none: &'static str, write: Option<impl Fn(&mut Caps, i32) -> bool + 'a>) {
     let letters = Letters::of(&room, style::STYLE.letters);
     p.el("div", &["sitd", "page"], |p| {
         p.drawing(&["sheet"], move |pen| match &write {
             Some(write) => caps::fit(pen, letters, steps, write),
-            None => caps::fit(pen, letters, steps, |p, _| p.say("Start an adventure to see this.", None)),
+            None => caps::fit(pen, letters, steps, |p, _| p.say(none, None)),
         });
         if !buttons.is_empty() {
             p.el("div", &["bar2"], |p| buttons.iter().for_each(|&button| guide_button(p, guide, button)));
@@ -162,6 +193,35 @@ impl Game for Pages {
 
     fn look(&self) -> Option<&Look> {
         self.look.as_ref()
+    }
+
+    fn added_now(&self, key: &str) -> Now {
+        let chosen = |on: bool, yes: &str, no: &str| Now::Chosen(if on { yes } else { no }.into());
+        let needs_tables = matches!(
+            key,
+            "panel-fight" | "panel-spells" | "panel-orders" | "panel-compare" | "rare-chests" | "ores" | "caster" | "spell-kind"
+                | "map-list" | "route-end" | "learning" | "nearby-foes" | "fight-state" | "fight-total"
+                | "smith" | "selling" | "stock" | "recipient" | "gear-stats" | "gear-effects" | "take-off"
+                | "forward" | "danger" | "best-spell" | "warnings" | "run" | "foe-acts" | "level" | "old-piece"
+        );
+        if needs_tables && !self.tables {
+            return Now::Absent;
+        }
+        if key == "facing" {
+            return chosen(self.facing, "Facing up", "North up");
+        }
+        let Some(guide) = self.views.as_ref().map(|v| v.guide) else { return Now::Unknown };
+        match key {
+            "back" => chosen(guide.back, "On", "Off"),
+            "goal" => chosen(guide.goal, "On", "Off"),
+            // Kept also while the goal is hidden; only its button waits for the goal.
+            "how" => chosen(guide.how, "On", "Off"),
+            "missed" => chosen(guide.missed, "On", "Off"),
+            "ores" => chosen(guide.ores, "On", "Off"),
+            "caster" => chosen(guide.pyra, "Pyra", "Milo"),
+            "spell-kind" => chosen(guide.others, "Others", "Attack"),
+            _ => Now::Unknown,
+        }
     }
 
     fn entries(&self) -> Vec<Entry> {
@@ -204,14 +264,19 @@ impl Game for Pages {
                     (_, Some(around)) => written::around(p, around, less),
                     _ => true,
                 };
-                written(p, room, guide, &[], 4, (v.fight.is_some() || v.around.is_some()).then_some(write));
+                let none = no_foes(self.tables, v.party.on);
+                written(p, room, guide, &[], 4, none, (v.fight.is_some() || v.around.is_some()).then_some(write));
             }
             "spells" => {
                 let caster = v.casters.as_ref().and_then(|c| c.get(usize::from(guide.pyra)));
-                written(p, room, guide, &SPELLS, 1, caster.map(|c| move |p: &mut Caps, _| written::spells(p, c, guide.others)));
+                let none = nothing(self.tables, v.party.on, "Cannot tell for this copy what the spells do.");
+                written(p, room, guide, &SPELLS, 1, none, caster.map(|c| move |p: &mut Caps, _| written::spells(p, c, guide.others)));
             }
-            "goals" => written(p, room, guide, &GOALS, 3, v.story.as_ref().map(|s| move |p: &mut Caps, less| written::goals(p, s, guide, less))),
-            "orders" => written(p, room, guide, &ORDERS, 1, v.orders.as_ref().map(|o| move |p: &mut Caps, _| written::orders(p, o, guide))),
+            "goals" => written(p, room, guide, &GOALS, 3, "Start an adventure.", v.story.as_ref().map(|s| move |p: &mut Caps, less| written::goals(p, s, guide, less))),
+            "orders" => {
+                let none = nothing(self.tables, v.party.on, "Cannot tell for this copy what the smith can make of Mithril Ore.");
+                written(p, room, guide, &ORDERS, 1, none, v.orders.as_ref().map(|o| move |p: &mut Caps, _| written::orders(p, o, guide)));
+            }
             _ => {}
         }
     }
@@ -251,5 +316,23 @@ impl Game for Pages {
 
     fn set_state(&mut self, _state: &str, _frame: u64) {
         self.reader.jumped();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{no_foes, nothing};
+
+    #[test]
+    fn the_fight_page_in_town_asks_for_no_new_adventure() {
+        assert_eq!(no_foes(true, true), "Shows the foes in the labyrinth and the caves.");
+    }
+
+    #[test]
+    fn only_unknown_tables_in_an_adventure_cannot_tell() {
+        assert_eq!(nothing(false, true, "Cannot tell."), "Cannot tell.");
+        assert_eq!(nothing(false, false, "Cannot tell."), "Start an adventure.");
+        assert_eq!(nothing(true, true, "Cannot tell."), "Start an adventure.");
+        assert_eq!(nothing(true, false, "Cannot tell."), "Start an adventure.");
     }
 }

@@ -5,6 +5,7 @@
 
 pub mod art;
 mod draw;
+mod look;
 
 use crate::buttons;
 use crate::level::{self, action, LEVEL_H, LEVEL_W};
@@ -13,7 +14,7 @@ use crate::view::{Action, Level, Reader};
 use art::Art;
 use draw::Hit;
 use mdpages::sheet::letters;
-use mdpages::ui::{Own, Page, Tap};
+use mdpages::ui::{Look, Own, Page, Tap};
 use mdpages::{Act, Console, Entry, Game, Kept, Room, Shelf, Style, Wanted, Wish};
 use shared::watched::Watched;
 use std::cell::Cell;
@@ -30,12 +31,18 @@ pub enum Ask {
 
 type P<'a> = Page<'a, Act<Ask>>;
 
+/// A column too narrow for the larger of the game's letters: there the page keeps the smaller ones and their shares.
+fn narrow(room: Room) -> bool {
+    room.width < room.unit * 100.0
+}
+
 /// Under this much time left the clock changes colour.
 const HURRY: i32 = 30;
 
 pub struct Pages {
     pub watched: Watched<Reader>,
     art: Option<Art>,
+    look: Option<Look>,
     wish: Option<Wish>,
     /// The width of the level on the page, and how far a thumb reaches on it, both in screen pixels.
     mapped: Cell<[f32; 2]>,
@@ -74,14 +81,26 @@ fn sprite_name(world: i32, kind: &str, n: i32, bright: bool) -> String {
 
 impl Pages {
     pub fn new() -> Pages {
-        Pages { watched: Watched::new(Reader), art: None, wish: None, mapped: Cell::new([0.0; 2]) }
+        Pages { watched: Watched::new(Reader), art: None, look: None, wish: None, mapped: Cell::new([0.0; 2]) }
+    }
+
+    pub fn with_rom(mut self, rom: &[u8]) -> Self {
+        self.look = look::read(rom);
+        self
     }
 
     fn map<'a>(&'a self, p: &mut P<'a>, room: Room<'a>, level: &'a Level, art: &'a Art) {
         // The level keeps its shape, with room beside it for the figures and under it for the line and the buttons.
         let unit = room.unit;
-        let scale = ((room.width - unit * 24.0) / LEVEL_W as f32).min((room.height - unit * 25.0) / LEVEL_H as f32);
-        let scale = if scale >= 2.0 { scale.floor() } else { scale.max(0.25) };
+        let themed = room.look.is_some();
+        let (side, below) = if themed { (31.0, 28.0) } else { (24.0, 25.0) };
+        let scale = ((room.width - unit * side) / LEVEL_W as f32).min((room.height - unit * below) / LEVEL_H as f32);
+        let mut scale = if scale >= 2.0 { scale.floor() } else { scale.max(0.25) };
+        let large = themed && !narrow(room);
+        if large {
+            // The line under the level may take two rows of the game's letters: a tenth of the level makes way, no more.
+            scale = scale.min((room.height - unit * 43.0) / LEVEL_H as f32).max(scale * 0.9);
+        }
         let own = Own { width: Some(LEVEL_W as f32 * scale), height: Some(LEVEL_H as f32 * scale), ..Own::default() };
         let Some(ground) = room.picture(&ground_name(art)) else { return };
         let figures: Vec<_> = level
@@ -98,7 +117,7 @@ impl Pages {
             p.grip(&["hu-mapping"], Act::Do(Ask::Map), move |pen| {
                 // As far as a thumb is wide of a mark.
                 self.mapped.set([pen.width, (unit * 8.4).max(24.0)]);
-                draw::map(pen, level, ground, &figures, k);
+                draw::map(pen, level, ground, &figures, k, room.look, large);
             });
         });
     }
@@ -126,14 +145,22 @@ impl Pages {
     }
 
     fn row<'a>(&'a self, p: &mut P<'a>, room: Room<'a>, level: &'a Level, art: &'a Art) {
-        p.el("div", &["hu-row"], |p| {
+        let jumping = if level.aim == Some("jump") && !narrow(room) { "hu-jumping" } else { "" };
+        p.el("div", &["hu-row", jumping], |p| {
             if level.aim.is_none() {
                 for one in &level.actions {
                     let look = if one.on { "on" } else if one.can { "can" } else { "" };
-                    p.button(&["hu-button", look], Act::Do(Ask::Do(one.action)), |p| {
-                        // As large as leaves room for the longest name.
-                        let wide = room.width / level.actions.len() as f32;
-                        let k = ((wide - room.unit * 24.0) / 16.0).min(room.unit * 24.0 / 24.0).floor().max(1.0);
+                    // As large as leaves room for the longest name.
+                    let wide = room.width / level.actions.len() as f32;
+                    let high = if room.look.is_some() { 14.0 } else { 24.0 };
+                    let mut k = ((wide - room.unit * 24.0) / 16.0).min(room.unit * high / 24.0).floor().max(1.0);
+                    // Where the game's letters have no room beside the picture, they go under it.
+                    let stacked = room.look.is_some() && !narrow(room) && wide - 16.0 * k < room.unit * 29.5;
+                    if stacked {
+                        k = (room.unit * 9.0 / 24.0).floor().max(1.0);
+                    }
+                    let under = if stacked { "hu-stacked" } else { "" };
+                    p.button(&["hu-button", look, under], Act::Do(Ask::Do(one.action)), |p| {
                         if let Some(icon) = room.picture(&sprite_name(art.world, "icon", one.action, one.can || one.on)) {
                             p.picture(&[], icon, 16.0 * k, 24.0 * k);
                         }
@@ -178,7 +205,11 @@ impl Default for Pages {
 impl Game for Pages {
     type Ask = Ask;
 
-    const STYLE: Style = Style { sheets: &[draw::STYLE], letters: [5.2, 6.0], look: &[] };
+    const STYLE: Style = Style { sheets: &[draw::STYLE], letters: [5.2, 5.2], look: &[draw::THEMED] };
+
+    fn look(&self) -> Option<&Look> {
+        self.look.as_ref()
+    }
 
     fn after_frame(&mut self, c: &Console, _kept: &mut Kept) {
         self.watched.after_frame(c);
@@ -230,7 +261,8 @@ impl Game for Pages {
         let (Some(level), Some(art)) = (level, &self.art) else {
             return p.el("div", &["hu"], |p| p.say("div", &["hu-note"], "The level shows here while you play one."));
         };
-        p.el("div", &["hu"], |p| {
+        let tight = if narrow(room) { "hu-narrow" } else { "" };
+        p.el("div", &["hu", tight], |p| {
             p.el("div", &["hu-top"], |p| {
                 self.map(p, room, level, art);
                 self.figures(p, level);

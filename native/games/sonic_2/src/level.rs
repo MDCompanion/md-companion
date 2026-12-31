@@ -5,6 +5,7 @@
 //! 8 x 8 words, each with a block's number in the low 10 bits, bit 10 for mirrored and 11 for upside down. A block is 2 x 2
 //! entries of the name table.
 
+use crate::act::has_tables;
 use shared::chunked::objects::{is_far, is_loaded, Objects, Pieces};
 use shared::chunked::{blank, is_set_for_an_act, move_sonic_display, Land, Level};
 use shared::Bytes;
@@ -32,9 +33,10 @@ pub const OBJECTS: Objects = Objects {
     y: 0x0c,
     frame: 0x1a,
     priority: |ram, record| ram.u8(record + 0x18),
-    single: false,
-    // Tails, and $98, a shot: in their records the tile and the place change during the frame.
-    shown: |ram, record| !matches!(ram.u8(record), 0 | 2 | 0x98),
+    single: true,
+    // Tails, and $98, a shot: in their records the tile and the place change during the frame. And $03, which switches the
+    // path the player runs on: the game never draws it, but gives it the picture of four rings.
+    shown: |ram, record| !matches!(ram.u8(record), 0 | 2 | 3 | 0x98),
 };
 
 pub fn is_act(ram: &[u8]) -> bool {
@@ -124,7 +126,7 @@ impl Level for Zones {
         round.lines.end = round.last_scrolled.saturating_add(1);
         round.extras.clear();
         OBJECTS.place(m, &mut round.extras);
-        round.extras.extend(rings(m).filter(|s| is_far(s) && is_loaded(m, s)));
+        round.extras.extend(rings(m.rom, m.ram).filter(|s| is_far(s) && is_loaded(m, s)));
     }
 
     fn move_display(&self, m: &Machine, round: &mut Round) {
@@ -142,10 +144,11 @@ const RING_FRAME: i32 = 0xfea3;
 const RING_MAPPINGS: i32 = 0x1736a;
 const RING_ART: i32 = 0x26bc;
 
-fn rings<'a>(m: &Machine<'a>) -> impl Iterator<Item = Sprite> + 'a {
-    let (rom, ram) = (m.rom, m.ram);
+/// None from a cartridge of another build than the tables': the pieces are read at a place in it.
+fn rings<'a>(rom: &'a [u8], ram: &'a [u8]) -> impl Iterator<Item = Sprite> + 'a {
+    let known = has_tables(rom);
     let camera = CAMERA.map(|at| ram.s16(at));
-    (RINGS + 6..RINGS_END).step_by(6).filter_map(move |at| {
+    (RINGS + 6..RINGS_END).step_by(6).take_while(move |_| known).filter_map(move |at| {
         let (x, y) = (ram.s16(at + 2), ram.s16(at + 4));
         if ram.s16(at) < 0 || (x, y) == (0, 0) {
             return None;
@@ -163,4 +166,61 @@ fn rings<'a>(m: &Machine<'a>) -> impl Iterator<Item = Sprite> + 'a {
             bank: false,
         })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::status::Reader;
+    use mdengine::vdp::Vdp;
+    use shared::View;
+
+    /// What is shown of an object to the right of the console's picture, at 400, 100. From $200 on its cartridge has a table
+    /// of one frame, and at $204 that frame's only piece.
+    fn beside(kind: u8, render: u8, mappings: u8, frame: u8) -> Vec<Sprite> {
+        let (mut rom, mut ram, mut vdp) = (vec![0; 0x300], vec![0; 0x10000], Vdp::new(false));
+        rom[0x200..0x20c].copy_from_slice(&[0, 2, 0, 1, 0xf8, 5, 0, 0, 0, 0, 0xff, 0xf8]);
+        let record = OBJECTS.first as usize;
+        ram[record..record + 14].copy_from_slice(&[kind, render, 0, 0x10, 0, 0, 2, mappings, 1, 0x90, 0, 0, 0, 100]);
+        ram[record + 0x1a] = frame;
+        vdp.vram[0x10 * 32] = 1;
+        let mut extras = Vec::new();
+        OBJECTS.place(&Machine { rom: &rom, ram: &ram, vdp: &vdp }, &mut extras);
+        extras
+    }
+
+    const PIECE: Sprite = Sprite { x: 392, y: 92, size: 5, attr: 0x10, bank: false };
+
+    #[test]
+    fn a_switch_of_paths_is_not_shown() {
+        assert_eq!(beside(0x26, 4, 0, 0), [PIECE]);
+        assert_eq!(beside(3, 4, 0, 0), []);
+    }
+
+    #[test]
+    fn what_rises_from_a_monitor_is_one_piece() {
+        assert_eq!(beside(0x2e, 0x24, 4, 7), [PIECE]);
+    }
+
+    #[test]
+    fn a_cartridge_without_the_tables_gives_no_rings_or_posts() {
+        let (mut rom, mut ram) = (vec![0; 0xe7000], vec![0; 0x10000]);
+        // One ring laid in the first act, and one star post.
+        rom[0xe4300..0xe430a].copy_from_slice(&[0, 4, 0, 0, 0, 100, 0, 0, 0xff, 0xff]);
+        rom[0xe6800..0xe6802].copy_from_slice(&[0, 0x10]);
+        rom[0xe6810..0xe6818].copy_from_slice(&[0, 100, 0, 0, 0x79, 1, 0xff, 0xff]);
+        // An act for one player, with a ring lying.
+        ram[GAME_MODE as usize] = ACT as u8;
+        ram[OBJECTS.first as usize] = 1;
+        ram[RINGS as usize + 9] = 100;
+        let seen = |rom: &[u8]| {
+            let hunt = Reader::default().read(rom, &ram, 0).hunt.unwrap();
+            (rings(rom, &ram).count(), hunt.laid, hunt.all_posts)
+        };
+        assert_eq!(seen(&rom), (0, 0, 0));
+        // The words of the two routines.
+        rom[0x172ce..0x172d4].copy_from_slice(&[0x43, 0xf9, 0, 0x0e, 0x43, 0]);
+        rom[0x17ac6..0x17aca].copy_from_slice(&0x000e_6800u32.to_be_bytes());
+        assert_eq!(seen(&rom), (1, 1, 1));
+    }
 }

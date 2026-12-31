@@ -2,6 +2,7 @@
 //! QuackShot Starring Donald Duck (Sega, 1991), revision 00. Addresses are from the public notes of a port to the PC
 //! (github.com/Darhkfox/MickeyAndDonaldCollection), confirmed on the running game, or read in its code.
 
+pub mod added;
 pub mod game;
 mod objects;
 pub mod pages;
@@ -27,7 +28,7 @@ static PAGES: Pages = Pages {
     rows: &[THEME],
     squares: Squares { left: false, top: true },
     open: |with| {
-        let game = pages::Pages::new(&with.kept, with.screen.ratio, with.run);
+        let game = pages::Pages::new(&with.kept, with.screen.ratio, with.run).with_rom(with.rom);
         with.show(game)
     },
     earlier: None,

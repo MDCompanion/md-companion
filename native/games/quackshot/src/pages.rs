@@ -6,9 +6,10 @@ use crate::status::{area, Donald, Reader, Seen};
 use crate::wideview::{area_size, in_play, map_entry, shows_area, state, FLIES, HIDDEN_ROWS, PLAYS};
 use mdengine::vdp::Vdp;
 use mdpages::artmap::{Builder, Facts, Pace};
-use mdpages::gamestyle::{read_from, Source, StyleFacts};
+use mdpages::gamestyle::{self, read_from, Source, StyleFacts};
 use mdpages::map::{Map, MapView, Open};
 use mdpages::ui::{contrast, when, Gesture, Look, Page};
+use mdpages::unpack::nemesis;
 use mdpages::{Act, Console, Entry, Game, Kept, Room, Style};
 use shared::lookwatch::LookWatch;
 use shared::watched::Watched;
@@ -72,6 +73,9 @@ const CODES: &[u8] = b"\x000123456789ABCDEFGHIJKLMNPQRSTUVWXYZ?!.,\"\x00-:;'O";
 const O: usize = CODES.len() - 1;
 /// The letters and the box.
 const TILES: usize = 0x3c;
+/// In the cartridge: the packed tiles from tile 1 on with their number, and the palette line of the flight.
+const PACKED_AT: (usize, usize) = (0x1bf80, 170);
+const LINE_AT: usize = 0x7d900;
 
 const FACTS: StyleFacts = StyleFacts {
     text: 1,
@@ -83,7 +87,8 @@ const FACTS: StyleFacts = StyleFacts {
     frame: Some([0x35, 0x36, 0x835, 0x37, 0x3b, 0x837, 0x1035, 0x1036, 0x1835]),
     frame_line: Some(0),
     accents: &[("green", 0, 2), ("gold", 0, 5), ("shadow", 0, 14)],
-    ..StyleFacts::new(0, O, |code| CODES.get(code).filter(|&&c| c != 0).map(|&c| c as char))
+    accept: |look| look.back == [0x22, 0x22, 0x22, 255],
+    ..StyleFacts::new(0, TILES - 1, |code| CODES.get(code).filter(|&&c| c != 0).map(|&c| c as char))
 };
 
 fn read(vdp: &Vdp) -> Option<Look> {
@@ -91,7 +96,16 @@ fn read(vdp: &Vdp) -> Option<Look> {
     vram[..TILES * 32].copy_from_slice(&vdp.vram[..TILES * 32]);
     vram.copy_within(32..64, O * 32);
     let look = read_from(&FACTS, &Source { vram: &vram, cram: &vdp.cram, reg: &vdp.reg[..] })?;
-    (look.back == [0x22, 0x22, 0x22, 255] && contrast(look.text, look.back) >= 4.5).then_some(look)
+    ((FACTS.accept)(&look) && contrast(look.text, look.back) >= 4.5).then_some(look)
+}
+
+/// The same look from the cartridge.
+fn from_rom(rom: &[u8]) -> Option<Look> {
+    let mut own = vec![0; 32];
+    own.extend(nemesis(rom, PACKED_AT.0, PACKED_AT.1)?.get(..(TILES - 1) * 32)?);
+    own.copy_within(32..64, O * 32);
+    own.extend(rom.get(LINE_AT..)?.get(..32)?);
+    gamestyle::from_rom(&FACTS, &own, 0, TILES * 32)
 }
 
 /// The map: dragged and pinched.
@@ -102,7 +116,9 @@ type P<'a> = Page<'a, Act<Ask>>;
 
 pub struct Pages {
     pub watched: Watched<Reader>,
-    look: LookWatch,
+    /// The cartridge's look. In a version that keeps it elsewhere `watch` reads it from the running game.
+    look: Option<Look>,
+    watch: LookWatch,
     land: Builder<Land>,
     view: MapView,
 }
@@ -112,7 +128,11 @@ fn status_page(p: &mut P, v: &Seen) {
         let place = &v.status.place;
         let Some(d) = &v.status.donald else {
             let words = if place.is_empty() { "Choose a destination to see the figures.".into() } else { format!("Flight to {place}") };
-            return p.say("b", &[], &words);
+            p.say("b", &[], &words);
+            if !v.landing.is_empty() {
+                p.say("div", &[], v.landing);
+            }
+            return;
         };
         p.say("b", &[], place);
         p.say("div", &[when(d.power <= 1, "low")], &format!("Power {} / 8", d.power));
@@ -129,13 +149,17 @@ fn status_page(p: &mut P, v: &Seen) {
     });
 }
 
-fn flight(p: &mut P, place: &str) {
+fn flight(p: &mut P, v: &Seen) {
+    let place = &v.status.place;
     p.el("div", &["qs", "flight"], |p| {
         if place.is_empty() {
             p.say("div", &[], "The terrain appears during play.");
         } else {
             p.say("div", &[], "Flight to");
             p.say("b", &[], place);
+            if !v.landing.is_empty() {
+                p.say("div", &[], v.landing);
+            }
         }
     });
 }
@@ -146,10 +170,17 @@ impl Pages {
         Pages {
             watched: Watched::new(Reader),
             // The letters are there on the plane's map and in play.
-            look: LookWatch::new(kept, read, u32::MAX, &[]),
+            watch: LookWatch::new(kept, read, u32::MAX, &[]),
+            look: None,
             land: Builder::new(Land, Pace::default(), run),
             view: MapView::new(ratio),
         }
+    }
+
+    /// The game's look from its cartridge, so that already the first words wear it.
+    pub fn with_rom(mut self, rom: &[u8]) -> Pages {
+        self.look = from_rom(rom);
+        self
     }
 
     fn map<'a>(&'a self, p: &mut P<'a>, d: &'a Donald, room: Room<'a>) {
@@ -186,15 +217,15 @@ impl Game for Pages {
     const FIRST: &'static str = "map";
 
     fn after_frame(&mut self, c: &Console, _kept: &mut Kept) {
-        if [FLIES, PLAYS].contains(&state(c.ram)) {
-            self.look.after_frame(c);
+        if self.look.is_none() && [FLIES, PLAYS].contains(&state(c.ram)) {
+            self.watch.after_frame(c);
         }
         self.land.after_frame(c);
         self.watched.after_frame(c);
     }
 
     fn look(&self) -> Option<&Look> {
-        self.look.look()
+        self.look.as_ref().or(self.watch.look())
     }
 
     fn entries(&self) -> Vec<Entry> {
@@ -206,7 +237,7 @@ impl Game for Pages {
         match &v.status.donald {
             _ if id != "map" => status_page(p, v),
             Some(donald) => self.map(p, donald, room),
-            None => flight(p, &v.status.place),
+            None => flight(p, v),
         }
     }
 
@@ -224,5 +255,14 @@ impl Game for Pages {
 
     fn moving(&self, now: f64) -> bool {
         self.view.moving(now)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_cartridge_without_the_font_gives_no_look() {
+        assert!(super::from_rom(&[]).is_none());
+        assert!(super::from_rom(&vec![0; 0x100000]).is_none());
     }
 }

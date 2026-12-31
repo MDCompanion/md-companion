@@ -2,14 +2,14 @@
 //! Foes, Rings and Goals, written letter by letter as large as they fit.
 
 use crate::art::{Portrait, Portraits};
-use crate::foes::{Foes, Line, Rings};
+use crate::foes::{AtZeroPower, Foes, Line, Rings};
 use crate::story::Story;
 use crate::view::Guide;
 use mdpages::compare::{GAIN, LOSS};
 use mdpages::ui::Colour;
 use shared::writer::{Para, Writer, GOLD, SKY};
 
-pub const START: &str = "Start a game to see this page.";
+pub const START: &str = "Start a game.";
 /// For a ring Adol does not have, told after a tap: what it does in a word, and where it comes from.
 const RINGS_AHEAD: [[&str; 2]; 5] = [
     ["blows count twice", "Mine: a chest at the foot of the shaft, left."],
@@ -52,7 +52,7 @@ fn line(w: &mut Writer, words: &str, x: f32, colour: Option<Colour>) -> bool {
 }
 
 /// The guardian's strength and the fight with it, then every kind of foe here on a line of its own.
-pub fn foes(w: &mut Writer, v: &Foes, faces: &Portraits) -> bool {
+pub fn foes(w: &mut Writer, v: &Foes, power: i32, faces: &Portraits) -> bool {
     let level = match v.to_next {
         None => format!("Level {}, the highest", v.level),
         Some(to_next) => format!("Level {}, {} experience to level {}", v.level, number(to_next), v.level + 1),
@@ -85,6 +85,13 @@ pub fn foes(w: &mut Writer, v: &Foes, faces: &Portraits) -> bool {
         }
         fits &= line(w, &falls(g.harm), x, grave(g.harm).then_some(LOSS));
         w.y = w.y.max(top + side) + w.body() * 0.4;
+        if let (Some(ring), Some(change)) = (&v.ring, g.at_zero) {
+            let note = match change {
+                AtZeroPower::BlowsHalved => format!("{ring}, {power} power left. At zero, your blows deal half damage."),
+                AtZeroPower::Hit(hp) => format!("{ring}, {power} power left. At zero, a hit costs {hp} HP."),
+            };
+            fits &= w.say_in(&note, GOLD);
+        }
     }
     if v.foes.is_empty() {
         return if v.guardian.is_none() { w.say("No foes here.") && fits } else { fits };

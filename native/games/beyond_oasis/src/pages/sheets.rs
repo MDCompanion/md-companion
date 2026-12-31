@@ -180,6 +180,9 @@ fn gems_held(p: &mut Writer, v: &GemsView) -> bool {
 
 fn gems_left(p: &mut Writer, v: &GemsView) -> bool {
     let mut fits = p.say_in(&format!("{} of {} known gems taken", v.found, v.total), GOLD);
+    if let Some(short) = &v.short {
+        fits &= p.say(short);
+    }
     if let Some(nearest) = &v.nearest {
         fits &= p.say_in(&nearest.join(" "), GAIN);
     }

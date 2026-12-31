@@ -29,6 +29,7 @@ use crate::{fnv, Bytes};
 use mdengine::game::Watches;
 use mdengine::genesis::{Board, Mem};
 use mdengine::m68k::M68k;
+use std::collections::HashMap;
 use widescreen::{Round, Sprite};
 
 /// The most pieces of one object, against a damaged list, and of all shown in the margins.
@@ -70,6 +71,30 @@ pub struct Facts {
     pub loaded_counted: bool,
     /// A long, the address of the level's small pictures.
     pub small_pictures: i32,
+}
+
+impl Facts {
+    /// For a game whose objects beyond the picture are not drawn.
+    pub const NONE: Facts = Facts {
+        loop_start: 0,
+        loop_end: 0,
+        placed: &[],
+        x: 0,
+        y: 0,
+        wait: 0,
+        wait_end: 0,
+        expect: &[],
+        animation: 0,
+        frame: 0,
+        half: |_, _| [0; 2],
+        hidden: |_, _| true,
+        sprite_list: 0,
+        flags: None,
+        animation_mask: 0,
+        is_loaded: |_| false,
+        loaded_counted: false,
+        small_pictures: 0,
+    };
 }
 
 /// A piece of an object, placed on the console's picture.
@@ -217,6 +242,8 @@ pub struct Watch {
     /// The same for objects of `Ecco::OTHERS`.
     others: Vec<Piece>,
     others_shown: Vec<Piece>,
+    /// Tiles already placed in this picture, keyed by their source address and length.
+    frame_tiles: HashMap<(u32, i32), i32>,
     /// Frames begun since the loop last finished.
     idle: u32,
     waiting: bool,
@@ -278,8 +305,14 @@ impl Watch {
     }
 
     /// Puts the pieces into the picture, the first in front as in the game's own list.
-    pub fn place(&self, rom: &[u8], ram: &[u8], round: &mut Round) {
+    pub fn place<E: Ecco>(&mut self, rom: &[u8], ram: &[u8], round: &mut Round) {
         round.extras.clear();
+        // When these are the only banked sprites, clearing the old list frees every tile.
+        // A rolling cache could wrap mid-picture and overwrite an earlier piece of a dolphin.
+        let mut used = 0;
+        if E::FRAME_TILES {
+            self.frame_tiles.clear();
+        }
         for p in self.shown.iter().chain(&self.others_shown).take(MAX_SHOWN) {
             let Some(tiles) = p.tiles else {
                 round.extras.push(Sprite { x: p.x, y: p.y, size: p.size, attr: p.attr, bank: false });
@@ -288,11 +321,28 @@ impl Watch {
             let length = across(p.size) * down(p.size) / 2;
             let Some((bytes, at)) = memory(rom, ram, tiles, length) else { continue };
             let bytes = &bytes[at as usize..][..length as usize];
-            // Tiles in work RAM change, so their content is their name.
-            let key = if tiles >= 0xff_0000 { fnv(bytes.iter().copied()) } else { tiles | (length as u32 / 32) << 24 };
-            if let Some(tile) = round.bank.place(key, || Some(bytes.to_vec())) {
-                round.extras.push(Sprite { x: p.x, y: p.y, size: p.size, attr: p.attr | tile, bank: true });
-            }
+            let tile = if E::FRAME_TILES {
+                // Pieces can share tiles. Never wrap over a tile still in use.
+                if let Some(&tile) = self.frame_tiles.get(&(tiles, length)) {
+                    tile
+                } else {
+                    let end = used + bytes.len();
+                    let Some(old) = round.bank.tiles().get(used..end) else { continue };
+                    if old != bytes {
+                        round.bank.tiles_mut()[used..end].copy_from_slice(bytes);
+                    }
+                    let tile = (used / 32) as i32;
+                    self.frame_tiles.insert((tiles, length), tile);
+                    used = end;
+                    tile
+                }
+            } else {
+                // Tiles in work RAM change, so their content is their name.
+                let key = if tiles >= 0xff_0000 { fnv(bytes.iter().copied()) } else { tiles | (length as u32 / 32) << 24 };
+                let Some(tile) = round.bank.place(key, || Some(bytes.to_vec())) else { continue };
+                tile
+            };
+            round.extras.push(Sprite { x: p.x, y: p.y, size: p.size, attr: p.attr | tile, bank: true });
         }
     }
 }

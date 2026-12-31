@@ -2,10 +2,10 @@
 //! The area's ground as one picture in the game's own tiles, and a small picture of each kind of foe as it stands on
 //! the screen.
 
-use crate::areas::{area_key, whereabouts, Whereabouts, AREA_COUNT};
+use crate::areas::{area_key, loaded_area, whereabouts, Whereabouts};
 use crate::level::{foreground, unlit};
 use crate::pieces::body;
-use crate::wideview::{far_picture, Far, AREAS};
+use crate::wideview::{far_picture, Far};
 use mdpages::artmap::{brightness, Facts};
 use mdpages::console::{colour, is_dark};
 use mdpages::ui::Colour;
@@ -35,11 +35,7 @@ impl Facts for Ground {
     }
 
     fn in_play(&mut self, c: &Console) -> bool {
-        let id = c.ram.u16(0xe236);
-        id < AREA_COUNT
-            && playing(c.ram)
-            && c.ram.u32(0xe22e) == c.rom.u32(AREAS + 36 * id)
-            && c.ram.u8(0xe1f3) & 1 == 0
+        loaded_area(c.rom, c.ram).is_some() && playing(c.ram) && c.ram.u8(0xe1f3) & 1 == 0
     }
 
     fn cell(&self, c: &Console, layer: usize, x: i32, y: i32) -> u16 {

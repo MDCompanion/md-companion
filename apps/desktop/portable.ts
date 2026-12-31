@@ -31,7 +31,7 @@ export function openPortable(base: string, romFolder: string | null = null): Por
 
 /** Said when the program sits in a folder it cannot write to (Program Files, a read-only drive). */
 export const NOT_WRITABLE =
-  "MD Companion keeps its settings and saves beside itself, so it must sit in a folder it can write to, such as Documents\\MD Companion or a games folder. Move it there and start it again. If you chose other folders, check that they can be reached: mdcompanion.cfg names them.";
+  "MD Companion needs write access. Move the whole app folder somewhere writable, such as Documents, and restart. Check any custom folders in mdcompanion.cfg.";
 
 /** openPortable, or null when the folder or its cfg cannot be written: the program then says so and stops. */
 export function tryOpenPortable(base: string, romFolder: string | null = null): Portable | null {

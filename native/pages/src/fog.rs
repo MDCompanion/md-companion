@@ -5,7 +5,7 @@
 use crate::explored::{Explored, Rect};
 use std::collections::VecDeque;
 
-/// Records kept for the game's own saves; the oldest goes first.
+/// Records kept for the game's own saves; the oldest goes first, but never that of a save still in the cartridge.
 const SAVES: usize = 32;
 /// Marks kept to step back by. Past this many the older half can no longer be taken back.
 const LOG: usize = 100_000;
@@ -89,9 +89,6 @@ impl Fog {
             Some(Slot::Saved(key)) => {
                 self.saves.retain(|s| s.0 != key);
                 self.saves.push_back((key, self.explored.write()));
-                if self.saves.len() > SAVES {
-                    self.saves.pop_front();
-                }
             }
             Some(Slot::Loaded(key)) => {
                 self.stale = false;
@@ -162,8 +159,14 @@ impl Fog {
         self.next = Some(frame);
     }
 
-    /// What is kept beside the game's own saves, a line for each.
-    pub fn keep(&self) -> String {
+    /// What is kept beside the game's own saves, a line for each. Call it once after each of them, with the checksums of
+    /// all that are in the cartridge now: one record goes when there are too many, and it is none of these.
+    pub fn keep(&mut self, there: &[u32]) -> String {
+        if self.saves.len() > SAVES {
+            if let Some(oldest) = self.saves.iter().position(|s| !there.contains(&s.0)) {
+                self.saves.remove(oldest);
+            }
+        }
         self.saves.iter().map(|(key, record)| format!("{key:08x} {record}\n")).collect()
     }
 
@@ -212,11 +215,66 @@ mod tests {
         other.load(Some(&state), 900);
         see(&mut other, 900, 80, None);
         assert_eq!(seen(&other), [0, 1, 2, 3, 50, 51, 70, 80]);
-        other.take_kept(&fog.keep());
+        other.take_kept(&fog.keep(&[7]));
         see(&mut other, 901, 90, Some(Slot::Loaded(7)));
         assert_eq!(seen(&other), [0, 1, 2, 3, 50, 90]);
         // Never seen before: nothing is known.
         see(&mut other, 902, 91, Some(Slot::Loaded(8)));
         assert_eq!(seen(&other), [91]);
+    }
+
+    /// What a load of this save brings back from the text that was kept.
+    fn loaded(text: &str, key: u32) -> Vec<i32> {
+        let mut fog = Fog::default();
+        fog.take_kept(text);
+        fog.frame(0, Some(Slot::Loaded(key)));
+        seen(&fog)
+    }
+
+    /// One save in another slot, then this many in the first, whose checksums count from 0.
+    fn many(saves: u32, other: u32, there: impl Fn(u32) -> Vec<u32>) -> (Fog, String) {
+        let (mut fog, mut text) = (Fog::default(), String::new());
+        see(&mut fog, 0, 40, None);
+        see(&mut fog, 1, 41, Some(Slot::Saved(other)));
+        fog.keep(&[other]);
+        for n in 0..saves {
+            see(&mut fog, n as u64 + 2, 42, Some(Slot::Saved(n)));
+            text = fog.keep(&there(n));
+        }
+        (fog, text)
+    }
+
+    #[test]
+    fn the_record_of_a_save_in_the_cartridge_stays() {
+        let (mut fog, text) = many(33, 1000, |n| vec![n, 1000]);
+        assert_eq!(text.lines().count(), SAVES);
+        assert_eq!(loaded(&text, 1000), [40]);
+        assert_eq!(loaded(&text, 32), [40, 41, 42]);
+        // The oldest of the first slot went instead.
+        assert_eq!((loaded(&text, 1), loaded(&text, 2)), (vec![], vec![40, 41, 42]));
+        // The other slot is written over: its old record is now the oldest that may go.
+        see(&mut fog, 35, 43, Some(Slot::Saved(1001)));
+        let text = fog.keep(&[32, 1001]);
+        assert_eq!(text.lines().count(), SAVES);
+        assert_eq!((loaded(&text, 1000), loaded(&text, 2)), (vec![], vec![40, 41, 42]));
+    }
+
+    #[test]
+    fn what_is_not_known_stays_unknown() {
+        // Nothing is known of the cartridge: the oldest goes.
+        let (_, text) = many(32, 1000, |_| Vec::new());
+        assert_eq!((text.lines().count(), loaded(&text, 1000)), (SAVES, vec![]));
+        // A save in the cartridge without a record gets none, and takes no other's place.
+        let (_, text) = many(33, 1000, |n| vec![n, 1000, 5555]);
+        assert_eq!((text.lines().count(), loaded(&text, 5555)), (SAVES, vec![]));
+        // A damaged record tells nothing, and a line without a checksum is left out. More records than are kept now, as
+        // brought over from an older version, are not cut down at once.
+        let mut fog = Fog::default();
+        let old: String = (0..40).map(|n| format!("{n:08x} 1;1:100:1:5,1\n")).collect();
+        fog.take_kept(&format!("no line of ours\n000003e8 rubbish\n{old}"));
+        fog.frame(0, Some(Slot::Saved(2000)));
+        let text = fog.keep(&[1000, 2000]);
+        assert_eq!(text.lines().count(), 41);
+        assert_eq!((loaded(&text, 1000), loaded(&text, 0), loaded(&text, 1)), (vec![], vec![], vec![5]));
     }
 }

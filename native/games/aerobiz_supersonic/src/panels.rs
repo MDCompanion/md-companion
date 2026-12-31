@@ -66,6 +66,7 @@ pub struct Route {
     pub to: i32,
     pub planes: i32,
     pub model: Option<String>,
+    pub(crate) seats_per_flight: i32,
     pub flights: i32,
     pub fare: i32,
     /// The last quarter's.
@@ -202,6 +203,7 @@ fn routes(ram: &[u8], n: i32, aircraft: &[Aircraft]) -> Vec<Route> {
                 to: ram.u8(at + 1),
                 planes: ram.u8(at + 2) & 0x0f,
                 model: plane.map(|p| p.name.clone()),
+                seats_per_flight: plane.map_or(0, |p| p.seats),
                 flights: ram.u8(at + 3),
                 fare: ram.u16(at + 4),
                 sales: ram.u16(at + 0x0e),
@@ -259,6 +261,13 @@ pub struct Reader {
     turn: Option<i32>,
     cash: i32,
     steps: Vec<i32>,
+}
+
+impl Reader {
+    /// Whether the ROM has the city names where the US release has them; false before the first read.
+    pub fn us_tables(&self) -> bool {
+        !self.cities.is_empty()
+    }
 }
 
 impl View for Reader {

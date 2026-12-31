@@ -12,7 +12,7 @@ pub static GAME: Game = Game {
     right_stick: Table(&[]),
     title_buttons: &[],
     buttons_help: Some("With something in the FLY bar <b>C</b> takes off in one press; <b>Jump</b> lets go."),
-    pad: Table(&[("X", &["7"]), ("panelNext", &[""])]),
+    pad: Table(&[("X", &["3"])]),
     keys: Table(&[("X", &["KeyF"])]),
     settings: Table(&[]),
     save: None,

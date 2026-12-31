@@ -74,8 +74,16 @@ fn key(all: &[Mark], ways: &[Way]) -> Vec<(Kind, String, String)> {
     key
 }
 
-fn signs(pen: &mut Pen, at: &At, all: &[Mark], letter: f32, ratio: f32) {
-    let r = letter * 0.7;
+fn signs(pen: &mut Pen, at: &At, all: &[Mark], room: Room) {
+    let ratio = room.ratio;
+    let usual = LETTER * room.unit;
+    let r = usual * 0.7;
+    // Keep the posts and grouping at their original scale. Use the key's whole pixels for the story font.
+    let (letter, gap, baseline) = if room.look.is_some() {
+        (pen.size, pen.size * 0.1, pen.size * 0.3)
+    } else {
+        (usual, 0.0, usual * 0.36)
+    };
     let mut drawn: Vec<([f32; 2], &Mark)> = Vec::new();
     for kind in Kind::ALL {
         for m in all.iter().filter(|m| m.kind == kind) {
@@ -98,13 +106,19 @@ fn signs(pen: &mut Pen, at: &At, all: &[Mark], letter: f32, ratio: f32) {
             let top = if y > 3.0 * r { y - 1.9 * r } else { y + 1.9 * r };
             let (edge, thick) = if kind == Kind::Arrive { (ink, 3.0 * ratio) } else { (BLACK, 1.5 * ratio) };
             pen.fill(x - 2.0 * ratio, y.min(top), 4.0 * ratio, 1.9 * r, if kind == Kind::Arrive { ink } else { fill });
-            // Whole at the map's rim.
-            let x = x.min(pen.width - r - thick).max(r + thick);
+            // The story font advances one extra pixel after the last letter. Centre the ink, as in the key.
+            // A pad number wider than one tile needs a longer sign, including at the map's rim.
+            let long = pen.width_of(&m.sign, letter) - gap;
+            let extra = if room.look.is_some() { ((long - letter * 0.8) / 2.0).max(0.0) } else { 0.0 };
+            let x = x.min(pen.width - r - thick - extra).max(r + thick + extra);
             for (colour, radius) in [(edge, r + thick / 2.0), (fill, r - thick / 2.0)] {
-                pen.circle(x, top, radius, radius, colour);
+                pen.circle(x - extra, top, radius, radius, colour);
+                if extra > 0.0 {
+                    pen.fill(x - extra, top - radius, 2.0 * extra, 2.0 * radius, colour);
+                    pen.circle(x + extra, top, radius, radius, colour);
+                }
             }
-            let long = pen.width_of(&m.sign, letter);
-            pen.text(&m.sign, x - long / 2.0, top + letter * 0.36, letter, ink);
+            pen.text(&m.sign, x - long / 2.0, top + baseline, letter, ink);
         }
     }
 }
@@ -143,7 +157,7 @@ impl Pages {
                 let map = Map { fold, seam: SEAM, ..Map::new(&key, &made.land, Some(here), open) };
                 self.view.draw(pen, room.now, &map, |pen, at| {
                     if asked.signs {
-                        signs(pen, at, &v.marks, LETTER * room.unit, room.ratio);
+                        signs(pen, at, &v.marks, room);
                     }
                     kid(pen, at, place, room);
                 });

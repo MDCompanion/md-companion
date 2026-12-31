@@ -30,7 +30,7 @@ export const pagePanels: PagePanels<MapView<Status>> = {
         }
         if (drewAlready(box, view, size)) return;
         if (!view) {
-          box.replaceChildren(el("div", "", "Start a one-player stage to see your status."));
+          box.replaceChildren(el("div", "", "Enter a one-player stage."));
           return;
         }
         const row = (label: string, value: string) => {

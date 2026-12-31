@@ -50,12 +50,12 @@ pub const PENDANT: i32 = 0x2c;
 pub const AERO: i32 = 0x42;
 /// The tunnels: the two worlds, the byte of the chests' flags that opens the door (0 none, -1 nothing does) and what opens it.
 pub static TUNNELS: &[(i32, i32, i32, &str)] = &[
-    (0, 1, 0x03, "The Sapphire, from Lyle's chest in the Island Cave."),
-    (0, 6, 0x5c, "The Twins' Ruby. Thea wears it, and in Nial's time Ryan."),
-    (0, 5, 0, "By bridges in the west of Landen, missing in Rhys's and Ayn's time."),
+    (0, 1, 0x03, "Requires the Sapphire."),
+    (0, 6, 0x5c, "Requires the Twins' Ruby."),
+    (0, 5, 0, "The bridges west of Landen are missing."),
     (1, 6, 0, ""),
-    (6, 2, 0x56, "The Dragon's Tear, from Lyle's chest in Wren's cave, in Ayn's time."),
-    (6, 4, 0x5d, "The Mystery Star. Laya wears it when she joins."),
+    (6, 2, 0x56, "Requires the Dragon's Tear."),
+    (6, 4, 0x5d, "Requires the Mystery Star."),
     (1, 2, -1, ""),
     (2, 0x03, -1, ""),
     (0x03, 4, -1, ""),

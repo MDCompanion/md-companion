@@ -9,15 +9,14 @@ mod style;
 
 use crate::heroes::{choice, compare, in_stage, moves, Choice, STRONG_BARS};
 use crate::parts::{guardians, marks, Guardian, Mark, CAMERA_X, CAMERA_Y};
-use crate::status::{status, Status, CHARACTERS, PLAYER};
+use crate::status::{status, Status, CHARACTERS, HEALTH_BARS, PLAYER};
 use art::Land;
 use mdpages::artmap::{Builder, Pace};
 use mdpages::compare::{draw, Scales};
 use mdpages::map::MapView;
 use mdpages::ui::{when, Gesture, Look, Page};
-use mdpages::{Act, Console, Entry, Game, Kept, Room, Style, Wanted};
+use mdpages::{Act, Console, Entry, Game, Kept, Now, Room, Style, Wanted};
 use shared::comparetable::CompareTable;
-use shared::lookwatch::LookWatch;
 use shared::pages::button_names;
 use shared::watched::Watched;
 use shared::{Bytes, View};
@@ -46,7 +45,7 @@ pub struct Seen {
     pub marks: Vec<Mark>,
     pub guardians: Vec<Guardian>,
     pub shown: Asked,
-    /// Under the cursor at the choice, otherwise the one in play or played last.
+    /// Under the cursor at the choice, otherwise the one in play.
     pub hero: Option<Choice>,
     pub compare: Option<CompareTable>,
     pub wants: Option<&'static str>,
@@ -56,7 +55,6 @@ say::fields!(Seen { status, at, marks, guardians, shown, hero, compare, wants })
 #[derive(Default)]
 pub struct Reader {
     marks: bool,
-    hero: Option<Choice>,
     /// A hero was chosen, and the part has not begun yet.
     chosen: bool,
     /// The frame in which it did.
@@ -72,7 +70,7 @@ impl View for Reader {
     fn read(&mut self, rom: &[u8], ram: &[u8], frame: u64) -> Seen {
         let status = status(ram);
         let asked = if status.on { None } else { choice(ram) };
-        self.hero = asked.or_else(|| in_stage(ram, &status)).or(self.hero);
+        let hero = asked.or_else(|| in_stage(ram, &status));
         if asked.is_some() {
             (self.chosen, self.began) = (true, None);
         } else if status.on && std::mem::take(&mut self.chosen) {
@@ -91,8 +89,8 @@ impl View for Reader {
             marks: marks(ram, rom),
             guardians: guardians(ram),
             shown: Asked { marks: self.marks },
-            hero: self.hero,
-            compare: self.hero.as_ref().map(compare),
+            hero,
+            compare: hero.as_ref().map(|at| compare(at, asked.is_some())),
             wants: if asked.is_some() { Some("heroes") } else { fresh.then_some("map") },
             status,
         }
@@ -114,7 +112,7 @@ const WAYS: &str = "ways";
 
 pub struct Pages {
     pub watched: Watched<Reader>,
-    look: LookWatch,
+    look: Option<Look>,
     land: Builder<Land>,
     view: MapView,
     whole: bool,
@@ -134,12 +132,18 @@ impl Pages {
     pub fn new(kept: &Kept, ratio: f32, run: u32) -> Pages {
         Pages {
             watched: Watched::new(Reader { marks: kept.is_on(WAYS, false), ..Reader::default() }),
-            look: art::watch(kept),
+            look: None,
             land: Builder::new(Land::default(), Pace { rows: 8, ..Pace::default() }, run),
             view: MapView::new(ratio),
             whole: false,
             buttons: button_names(kept),
         }
+    }
+
+    /// The game's look from its cartridge, so that already the first words wear it.
+    pub fn with_rom(mut self, rom: &[u8]) -> Pages {
+        self.look = art::look(rom);
+        self
     }
 }
 
@@ -155,12 +159,18 @@ fn heroes<'a>(p: &mut P<'a>, table: &CompareTable, room: Room<'a>) {
 }
 
 impl Pages {
-    fn moves(&self, p: &mut P, hero: &Choice) {
+    fn moves(&self, p: &mut P, hero: &Choice, starting: bool) {
         p.el("div", &["xm-moves"], |p| {
             p.el("div", &["head"], |p| {
                 p.say("span", &[], CHARACTERS[hero.hero as usize]);
                 p.say("span", &[], "Harm");
             });
+            if hero.bars == 0 {
+                p.say("div", &[], "Harm at 1-7 / 8-9 health bars.");
+            } else {
+                let when = if starting { "Starting health" } else { "Health now" };
+                p.say("div", &[], &format!("{when} {}/{HEALTH_BARS}. Power improves at {STRONG_BARS} bars.", hero.bars));
+            }
             for (keys, does, harm) in moves(hero, &self.buttons) {
                 p.el("div", &["move"], |p| {
                     p.el("div", &["line"], |p| {
@@ -170,8 +180,6 @@ impl Pages {
                     p.say("div", &[], &does);
                 });
             }
-            let strong = hero.bars >= STRONG_BARS;
-            p.say("div", &[], if strong { "Power at its strongest: 8 bars or more." } else { "From 8 bars of health the power is stronger." });
         });
     }
 }
@@ -184,7 +192,6 @@ impl Game for Pages {
     const FIRST: &'static str = "map";
 
     fn after_frame(&mut self, c: &Console, kept: &mut Kept) {
-        self.look.after_frame(c);
         self.land.after_frame(c);
         if self.watched.after_frame(c) {
             self.buttons = button_names(kept);
@@ -192,7 +199,16 @@ impl Game for Pages {
     }
 
     fn look(&self) -> Option<&Look> {
-        self.look.look()
+        self.look.as_ref()
+    }
+
+    fn added_now(&self, key: &str) -> Now {
+        let chosen = |on: bool| Now::Chosen(if on { "On" } else { "Off" }.into());
+        match key {
+            "ways" => chosen(self.watched.view.marks),
+            "whole-map" => chosen(self.whole),
+            _ => Now::Unknown,
+        }
     }
 
     fn entries(&self) -> Vec<Entry> {
@@ -210,10 +226,10 @@ impl Game for Pages {
             "map" => self.map(p, v, room),
             "heroes" => match &v.compare {
                 Some(table) => heroes(p, table, room),
-                None => empty(p, "The X-Men beside each other. Comes up when you choose one."),
+                None => empty(p, "Compare the X-Men on the character select screen."),
             },
             "moves" => match &v.hero {
-                Some(hero) => self.moves(p, hero),
+                Some(hero) => self.moves(p, hero, !v.status.on),
                 None => empty(p, "The moves of the X-Man you play."),
             },
             _ => status::status(p, v),

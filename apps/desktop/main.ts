@@ -367,8 +367,9 @@ function wireBridge(): void {
         const answer = await dialog.showMessageBox({
           type: "question",
           title: APP_TITLE,
-          message: "This folder already holds files. Use the saves in it?",
-          detail: "Nothing is copied, and the folder used until now keeps its saves. A game being played closes, so save in it first.",
+          message: "Use the saves in this folder?",
+          detail:
+            "This closes the current game. Cancel to save first. The folder already contains files, so your current saves stay in the old folder. Nothing is copied.",
           buttons: ["Use this folder", "Cancel"],
           defaultId: 1,
           cancelId: 1,
@@ -389,7 +390,7 @@ function wireBridge(): void {
         APP_TITLE,
         error instanceof IncompleteFolderCopy
           ? error.message
-          : "Could not change folders. Check free space and access to mdcompanion.cfg. If copying stopped, choose a different empty folder.",
+          : "Could not change folders. Check free space and access to mdcompanion.cfg. If copying stopped, retry with another empty folder.",
       );
       return null;
     }
@@ -504,7 +505,7 @@ async function bringOlderSaves(): Promise<BrowserWindow | null> {
     for (;;) {
       if ((await show(view)) === 1) {
         portable = declineOlder(portable);
-        notes.push("To bring older saves over later, unpack this version over the older folder.");
+        notes.push("To use older saves later, close MD Companion and unpack this version over the older folder.");
         settled = true;
         return win;
       }

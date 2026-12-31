@@ -18,7 +18,7 @@ const TILES: usize = 64;
 
 /// The game's own packing: flags a byte, low bit first; 1 is a plain byte, 0 a copy from the last 4 KB. None when what is
 /// there is not `most` bytes long.
-fn unpack(rom: &[u8], at: i32, most: usize) -> Option<Vec<u8>> {
+pub fn unpack(rom: &[u8], at: i32, most: usize) -> Option<Vec<u8>> {
     let size = rom.u8(at) | rom.u8(at + 1) << 8 | rom.u8(at + 2) << 16;
     if size as usize != most {
         return None;

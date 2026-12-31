@@ -70,7 +70,7 @@ const status: PagePanel<Views> = {
       root.replaceChildren(box);
     }
     if (drewAlready(box, s && [s.level, s.left, s.time, s.lives, s.energy, s.weapon, ...s.ammo, v.exit], size)) return;
-    box.replaceChildren(el("h3", "", s ? "Level " + s.level : "Start a game to see this."));
+    box.replaceChildren(el("h3", "", s ? "Level " + s.level : "Start a game."));
     if (!s) return;
     const rows: [string, string, string?][] = [
       ["Prisoners left", String(s.left)],
@@ -159,7 +159,7 @@ const map: PagePanel<Views> = {
   draw(root, v, size, tools) {
     const pos = v.status;
     if (!pos) {
-      root.textContent = "Start a game to see this.";
+      root.textContent = "Start a game.";
       return;
     }
     const s = maps.get(root) ?? createMap();

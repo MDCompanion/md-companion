@@ -220,7 +220,7 @@ export function menuActions(parts: ActionParts) {
     else if (id === LAYOUT_RESET && layout) {
       layout.reset();
       if (state.companion) applyCompanion(layout.normal, false);
-      say("This game's layout is back to its own.");
+      say("Default layout restored for this game.");
       renderMenu();
     } else if (id === "mark") {
       markNow();
@@ -253,7 +253,7 @@ export function menuActions(parts: ActionParts) {
     else if (id === "back" || id === "cancel") menuBack();
     else if (id === "yes") confirmYes();
     else if (id === "reset") {
-      ask("Reset game?", "Restart the game. Unsaved progress will be lost.", "Reset game", () => {
+      ask("Reset game?", "Unsaved progress will be lost.", "Reset game", () => {
         closeMenu();
         void powerOn().then(() => say("Game reset."), startFailed);
       });
@@ -288,21 +288,16 @@ export function menuActions(parts: ActionParts) {
       applyCompanion(mode[1], true);
       renderMenu();
     } else if (id === "reset-keys") {
-      ask(
-        "Reset to defaults?",
-        "Every key and controller button goes back to what it was at first. The other settings stay as they are.",
-        "Reset",
-        () => {
-          keyMap.reset();
-          padMap.reset();
-          lendQuickKey();
-          keepMaps();
-          log("controls: keys and buttons reset to the defaults");
-          nav.back();
-          bind.note = "Keys and buttons are back to what they were at first.";
-          renderMenu();
-        },
-      );
+      ask("Reset to defaults?", "Restore all key and controller assignments. Other settings stay as they are.", "Reset controls", () => {
+        keyMap.reset();
+        padMap.reset();
+        lendQuickKey();
+        keepMaps();
+        log("controls: keys and buttons reset to the defaults");
+        nav.back();
+        bind.note = "Default controls restored.";
+        renderMenu();
+      });
     }
   };
   return { setSetting, runItem };

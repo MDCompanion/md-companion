@@ -99,12 +99,16 @@ pub fn screen(ram: &[u8]) -> i32 {
 pub fn in_phase(ram: &[u8]) -> bool {
     screen(ram) == IN_PHASE
 }
+/// Opening the squad bar pauses the pointer but keeps the same phase.
+pub fn current_phase(ram: &[u8]) -> Option<i32> {
+    (in_phase(ram) && ram.s16(NEXT_SCREEN) < 0 && ram.u16(ENDED) == 0).then(|| ram.u16(PHASE) + 1)
+}
 pub fn mouse(ram: &[u8]) -> bool {
     ram.u8(MOUSE) != 0
 }
 /// In a phase, with the bar shut and the pointer the player's.
 pub fn in_play(ram: &[u8]) -> bool {
-    in_phase(ram) && ram.u8(POINTER_LIVE) != 0 && ram.s16(NEXT_SCREEN) < 0 && ram.u16(ENDED) == 0 && !mouse(ram)
+    ram.u8(POINTER_LIVE) != 0 && current_phase(ram).is_some() && !mouse(ram)
 }
 /// In a phase, with the bar opened by Start.
 pub fn bar_open(ram: &[u8]) -> bool {
@@ -360,9 +364,7 @@ pub struct PhaseView {
 say::fields!(PhaseView { phase, aims, enemies, buildings, hostages, caught, men, squad, grenades, rockets, weapon, vehicle, view, leader, marks, armed });
 
 pub fn phase_view(ram: &[u8]) -> Option<PhaseView> {
-    if !in_phase(ram) {
-        return None;
-    }
+    let phase = current_phase(ram)?;
     let (mut enemies, mut buildings) = (0, 0);
     for i in 0..=THING_COUNT {
         let p = THINGS + i * THING_BYTES;
@@ -383,7 +385,7 @@ pub fn phase_view(ram: &[u8]) -> Option<PhaseView> {
         .map(|t| Mark { kind: t.kind, x: t.x, y: t.y - t.up, word: t.is_vehicle().then(|| vehicle_word(t.number)) })
         .collect();
     Some(PhaseView {
-        phase: ram.u16(PHASE) + 1,
+        phase,
         aims: (0..).zip(AIM_NAMES).filter(|&(i, _)| ram.u16(AIMS + i * 2) != 0).map(|(_, aim)| aim).collect(),
         enemies,
         buildings,

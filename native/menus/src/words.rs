@@ -12,6 +12,12 @@ pub fn strong(words: &str) -> String {
     format!("{STRONG}{words}{STRONG}")
 }
 
+/// A game's own text, whose bold words stand in `<b>`.
+pub fn marked(text: &str) -> String {
+    let mark = STRONG.to_string();
+    text.replace("<b>", &mark).replace("</b>", &mark)
+}
+
 pub fn key(name: &str) -> String {
     format!("{KEY}{name}{KEY}")
 }
@@ -87,20 +93,15 @@ pub fn many(n: usize, one: &str) -> String {
 }
 
 /// The controller button of an action, or "".
-pub fn pad_for(action: &str, map: &Keymap) -> String {
-    map.codes(action).next().map_or_else(String::new, pad_name)
+pub fn pad_for(action: &str, map: &Keymap, duo_letters: bool) -> String {
+    map.codes(action).next().map_or_else(String::new, |code| pad_name(code, duo_letters))
 }
 
 pub fn keys_for(action: &str, map: &Keymap) -> Vec<String> {
     map.codes(action).map(key_name).collect()
 }
 
-/// The first key of an action, or "no key".
-pub fn key_for(action: &str, map: &Keymap) -> String {
-    map.codes(action).next().map_or_else(|| "no key".into(), key_name)
-}
-
-/// The direction of the right stick that also presses this button, or "".
+/// The direction of the right stick that also does this action, or "".
 pub fn stick_for(action: &str, game: &Game) -> String {
     let way = game.right_stick.iter().find(|(_, button)| *button == action);
     way.map_or_else(String::new, |(way, _)| format!("Right stick {way}"))
@@ -111,10 +112,18 @@ pub fn does_here<'g>(button: &str, game: &'g Game) -> Option<&'g str> {
     game.button_names.iter().find(|(b, _)| *b == button).map(|(_, does)| does.as_str())
 }
 
-/// "Use item (Y)" where the game names it, else the action's own name.
+/// Whether the game itself knows a button of this name.
+pub fn has_letter(action: &str, game: &Game) -> bool {
+    !["X", "Y", "Z", "Mode"].contains(&action) || game.six_button && !game.app_buttons.contains(&action)
+}
+
+/// "Use item (MD C)" where the game names it, with the Mega Drive's button, else the action's own name. A game on the
+/// three-button pad has no X, Y, Z or Mode, so what the app puts there stands with its own words; so does what the app
+/// itself does on one of them in any game.
 pub fn action_name(action: &str, game: &Game) -> String {
     match does_here(action, game) {
-        Some(does) => format!("{does} ({action})"),
+        Some(does) if !has_letter(action, game) => does.into(),
+        Some(does) => format!("{does} (MD {action})"),
         None => ACTIONS.iter().find(|(a, _)| *a == action).map_or(action, |(_, name)| name).into(),
     }
 }

@@ -9,7 +9,7 @@
 
 use mdpages::beside::Note;
 use super::cart::*;
-use crate::japanese::name;
+use super::party::called;
 use crate::ram::*;
 use mdpages::ui::thousands;
 use shared::comparetable::{CompareCell, CompareRow};
@@ -68,7 +68,7 @@ pub fn members(rom: &[u8], ram: &[u8], cart: &Cart, counting: Option<(i32, i32)>
         Member {
             index,
             at,
-            name: Some(name(ram, at + NAME, 8, cart.japanese)).filter(|n| !n.is_empty()).unwrap_or_else(|| (index + 1).to_string()),
+            name: called(ram, at, cart.japanese, cart.look.as_ref(), index + 1),
             who: ram.u8(at + WHO),
             damage: ram.u16(to_come.unwrap_or(at + ATTACK)),
             defence: ram.u16(to_come.map_or(at + DEFENCE, |at| at + 2)),

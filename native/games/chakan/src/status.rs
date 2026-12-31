@@ -103,6 +103,8 @@ say::fields!(World { name, done, time, sand, here, weapon, held, marked });
 pub struct Status {
     pub hub: bool,
     pub mixing: bool,
+    /// A recipe under the cursor that the game left unselected for lack of flasks.
+    pub missing_mix: Option<usize>,
     pub plane: i32,
     pub flasks: Vec<i32>,
     pub energy: i32,
@@ -110,7 +112,34 @@ pub struct Status {
     pub mixes: Vec<Row>,
     pub worlds: Vec<World>,
 }
-say::fields!(Status { hub, mixing, plane, flasks, energy, time, mixes, worlds });
+say::fields!(Status { hub, mixing, missing_mix, plane, flasks, energy, time, mixes, worlds });
+
+/// Start calls the mixer at $8875E. Its frame moves with the stage, so require both that
+/// caller and the mixer waiting for the next picture ($BC298) before reading its locals.
+fn unpicked_cursor(ram: &[u8], flasks: &[i32; 4]) -> Option<usize> {
+    const STACK_TOP: i32 = 0xb436; // Initial stack pointer, low word.
+    // $885DA saves $2A bytes of locals and seven registers, then argument, return and old frame.
+    let frame = (STACK_TOP - 0x400..STACK_TOP)
+        .step_by(2)
+        .rev()
+        .find(|&at| ram.u32(at + 4) == 0x88762 && ram.u16(at + 2) == at + 0x52)?;
+    // $BB466 reserves $244 bytes and saves seven registers. The wait pushes its return below them.
+    if ram.u32(frame - 0x264) != 0xbc29c || ram.u8(frame - 0x237) != 0 {
+        return None;
+    }
+    let (col, row) = (ram.u16(frame - 6), ram.u16(frame - 4));
+    if col >= 4 || row >= 3 {
+        return None;
+    }
+    // $BBD16 clears the pick and copies the counts. Only an affordable mix deducts
+    // flasks from that preview and gets a new pick ($BBDF2).
+    for (i, &count) in flasks.iter().enumerate() {
+        if count > 4 || ram.u16(frame - 14 + 2 * i as i32) != count {
+            return None;
+        }
+    }
+    Some((row * 4 + col) as usize)
+}
 
 /// None outside a game: before the first one is started, and in the demos. `hz` is the console's frames a second.
 fn status(ram: &[u8], hz: i32) -> Option<Status> {
@@ -122,7 +151,10 @@ fn status(ram: &[u8], hz: i32) -> Option<Status> {
     }
     // Standing in a portal names its world already ($9BFF6), so the game's own flag for "in a stage" decides.
     let hub = plane < 2 && (place < 0 || ram.u16(0xbad0) == 0);
-    let flasks: [i32; 4] = std::array::from_fn(|i| ram.u16(0xc056 + i as i32 * 2).min(4));
+    let mixing = ram.u8(0xbf56) != 0;
+    let picked = ram.s16(0xc04c);
+    let counts: [i32; 4] = std::array::from_fn(|i| ram.u16(0xc056 + i as i32 * 2));
+    let flasks = counts.map(|n| n.min(4));
     let turning = ram.u16(0xc074) != 0;
     let step = ram.s16(0xc076);
     // Below 0 while the story of a world is told: the step begins afresh with the stage.
@@ -131,7 +163,6 @@ fn status(ram: &[u8], hz: i32) -> Option<Status> {
     // The glass of a world the player is not in begins its step afresh.
     let left = |i: i32| seconds((grains[i as usize] - 1) * STEP + if i == place && !hub { part } else { STEP });
     let energy = i32::from(ram.u8(0xc0d0) as i8).clamp(0, MAX_ENERGY);
-    let picked = ram.s16(0xc04c);
     let spell = format!("{} seconds", (SPELL * 2 + hz / 2) / hz);
     // Eleven steps less those left ($99004), and the step under way is lost.
     let turned = || seconds((FULL - grains.get(place as usize).copied().unwrap_or(0)) * STEP);
@@ -154,7 +185,7 @@ fn status(ram: &[u8], hz: i32) -> Option<Status> {
             _ => format!("Time {} → {}", clock(left(place)), clock(turned())),
         }
     };
-    let mixes = (0..)
+    let mixes: Vec<_> = (0..)
         .zip(MIXES)
         .map(|(i, mix)| {
             let [a, b] = mix.takes.map(|flask| flask as usize);
@@ -172,6 +203,11 @@ fn status(ram: &[u8], hz: i32) -> Option<Status> {
             }
         })
         .collect();
+    let missing_mix = if mixing && !hub && plane < 2 && picked == -1 {
+        unpicked_cursor(ram, &counts).filter(|&i| mixes.get(i).is_some_and(|mix| mix.times == 0))
+    } else {
+        None
+    };
     let worlds = (0..)
         .zip(WORLDS.iter().zip(WEAPONS))
         .map(|(i, (&name, weapon))| World {
@@ -186,7 +222,7 @@ fn status(ram: &[u8], hz: i32) -> Option<Status> {
         })
         .collect();
     let time = (!hub && plane <= 1).then(|| left(place));
-    Some(Status { hub, mixing: ram.u8(0xbf56) != 0, plane, flasks: flasks.into(), energy, time, mixes, worlds })
+    Some(Status { hub, mixing, missing_mix, plane, flasks: flasks.into(), energy, time, mixes, worlds })
 }
 
 /// The sign the game's own mixing screen shows for a mix, the only thing it ever says about it.

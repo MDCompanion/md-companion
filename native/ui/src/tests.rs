@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Redraws, touch and pad on a small made-up page.
 
+use crate::look::Look;
 use crate::memory::Canvas;
 use crate::{when, Atlas, Own, Page, Screen, Shape, Ui, Way, FILL};
 
@@ -197,6 +198,34 @@ fn what_finds_no_room_in_the_atlas_is_not_drawn() {
 }
 
 #[test]
+fn a_frame_keeps_clear_of_words_at_the_sides() {
+    // A made-up look: a frame whose outer four pixels show, and one full letter, H.
+    let frame: String = (0..24usize * 24)
+        .map(|n| if (n % 24).min(n / 24).min(23 - n % 24).min(23 - n / 24) < 4 { "02" } else { "00" })
+        .collect();
+    let look = Look::read(&format!("text #ffffff\nback #000000\npalette - #000000 #ffffff\nframe {frame}\nletter 72 ffffffffffffff00")).unwrap();
+    let style = "
+button { width: 400px; height: 200px; padding: 8px; border: 0; frame: 16px; font-family: game; font-size: 40px; }
+.page { display: flex; flex-direction: column; }
+.near { text-align: left; }
+";
+    let mut ui: Ui<Ask> = Ui::new(SCREEN, Some(look), &[style], (5.0, 5.0, "")).unwrap();
+    // One element holds both: only the first element of a page is laid out.
+    ui.show(|p| {
+        p.el("div", &["page"], |p| {
+            p.button(&["near"], Ask::Item(0), |p| p.text("H"));
+            p.button(&[], Ask::Item(1), |p| p.text("H"));
+        });
+    });
+    // The size of the frame's top left corner tile: 8 of the game's pixels at the frame's scale.
+    let corner = |item: usize| {
+        let [x, y, ..] = ui.rect(&Ask::Item(item)).unwrap();
+        ui.list().shapes.iter().find(|s| s.from != Atlas::WHITE && s.to[0] == x && s.to[1] == y).unwrap().to[2]
+    };
+    assert_eq!((corner(0), corner(1)), (8.0, 16.0));
+}
+
+#[test]
 fn a_box_is_as_high_as_its_lines() {
     let style = "
 .card { box-sizing: border-box; display: flex; flex-direction: column; padding: 4px; border: 1px solid #2f3545; font-size: 19.968px; line-height: 1.2; }
@@ -210,5 +239,19 @@ fn a_box_is_as_high_as_its_lines() {
         let letters = ui.list().shapes.iter().filter(|s| s.kind == FILL && s.from != Atlas::WHITE);
         let lowest = letters.map(|s| s.to[1] + s.to[3]).fold(0.0, f32::max);
         assert!(lowest <= top + high + 20.0, "{width}: letters to {lowest}, the box from {top} for {high}");
+    }
+}
+
+#[test]
+fn a_letter_wider_than_sixteen_dots_is_one_glyph() {
+    let wide = |letter: u32, advance: u8, row: &str| format!("\nwide {letter} {advance} {}", row.repeat(16));
+    let text = format!("text #ffffff\nback #000000\npalette - #000000 #ffffff\nframe {}", "01".repeat(24 * 24));
+    let look = Look::read(&(text + &wide(77, 16, "ffff") + &wide(77, 8, "fc00") + &wide(65, 16, "fffc"))).unwrap();
+    let mut cache = crate::letters::GlyphCache::new(Some(look));
+    let set = cache.set(true, false, 40.0);
+    for (letter, advance, across) in [('M', 48.0, 64.0), ('m', 48.0, 64.0), ('A', 32.0, 32.0)] {
+        let index = cache.find(set, letter);
+        let glyph = cache.glyph(set, index);
+        assert_eq!((glyph.advance, glyph.size), (advance, [across, 32.0]));
     }
 }

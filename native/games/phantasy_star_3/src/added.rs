@@ -1,0 +1,143 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! What the pages do by themselves.
+
+use shared::added::{Added, Needs, Reviewed};
+
+pub static ADDED: Reviewed = Reviewed {
+    all: true,
+    list: &[
+        Added {
+            key: "panel-map",
+            label: "Map",
+            what: "The town, castle, cave or field you are in, with an arrow where you stand and the chests, shut or opened.",
+            when: "Walking",
+            needs: Needs::Panel("map"),
+        },
+        Added {
+            key: "panel-party",
+            label: "Party",
+            what: "Each member's level, hit points and technique points, and in a battle the enemies' hit points too.",
+            when: "Walking, battles",
+            needs: Needs::Panel("party"),
+        },
+        Added {
+            key: "panel-family",
+            label: "Family",
+            what: "The heroes of each generation and whom they married, and before a wedding the choice to come.",
+            when: "Any time",
+            needs: Needs::Panel("family"),
+        },
+        Added {
+            key: "panel-worlds",
+            label: "Worlds",
+            what: "The seven worlds and two moons, where you are, and each world's tunnels, open or shut, and chests still shut.",
+            when: "Any time",
+            needs: Needs::Panel("worlds"),
+        },
+        Added {
+            key: "panel-compare",
+            label: "Shop and equip",
+            what: "What the choice on the game's screen would change, in a shop, for a find, when equipping or when moving technique strength.",
+            when: "Shops, equipment",
+            needs: Needs::Panel("compare"),
+        },
+        Added {
+            key: "brings",
+            label: "What each marriage brings",
+            what: "The two children side by side, with their first figures, their techniques and who joins them.",
+            when: "Family",
+            needs: Needs::Pages,
+        },
+        Added {
+            key: "endings",
+            label: "What follows",
+            what: "Each child's story in a line, and who comes later or how it ends. It tells what is to come, so you have to ask.",
+            when: "Family",
+            needs: Needs::Pages,
+        },
+        Added {
+            key: "gates",
+            label: "What opens them",
+            what: "What opens each shut tunnel, and what leads to a moon.",
+            when: "Worlds",
+            needs: Needs::Pages,
+        },
+        Added {
+            key: "insides",
+            label: "What is inside",
+            what: "What is in the chests you have not opened yet, place by place.",
+            when: "Worlds",
+            needs: Needs::Pages,
+        },
+        Added {
+            key: "map-style",
+            label: "Map style",
+            what: "The map can be drawn in the game's own art or as a simple plan.",
+            when: "Map",
+            needs: Needs::Pages,
+        },
+        Added {
+            key: "map-unexplored",
+            label: "Unexplored on the map",
+            what: "In Game art, the map menu can hide unexplored ground. All your playthroughs share what is explored; in widescreen, unexplored ground is kept for each save slot.",
+            when: "Game art",
+            needs: Needs::Pages,
+        },
+        Added {
+            key: "goal",
+            label: "Next goal",
+            what: "Above the map stands what the story wants next, worked out from what you have done so far.",
+            when: "Map",
+            needs: Needs::Pages,
+        },
+        Added {
+            key: "blows",
+            label: "Battle in figures",
+            what: "Where there is room, what each blow takes, both ways, and what enemies cast and resist. Green falls in one round, red can fell you.",
+            when: "Battles",
+            needs: Needs::Pages,
+        },
+        Added {
+            key: "wedding",
+            label: "Before a wedding",
+            what: "The Family panel says who goes on after the wedding, so that you can give them all you want to keep.",
+            when: "Before a wedding",
+            needs: Needs::Pages,
+        },
+        Added {
+            key: "full-bag",
+            label: "Full bag",
+            what: "In a shop, the panel says when a bag is full, before you buy.",
+            when: "Shops",
+            needs: Needs::Pages,
+        },
+        Added {
+            key: "technique-list",
+            label: "Technique forecast",
+            what: "While the game's technique list is open, each of the four is shown against every enemy, or on every member.",
+            when: "Battles",
+            needs: Needs::Pages,
+        },
+        Added {
+            key: "level",
+            label: "Level gained",
+            what: "When someone grows in a battle, their figures before and after, which the game does not show.",
+            when: "After a battle",
+            needs: Needs::Pages,
+        },
+        Added {
+            key: "run",
+            label: "Running away",
+            what: "Where there is room, the battle panel says how likely running is to work, or that there is no running.",
+            when: "Battles",
+            needs: Needs::Pages,
+        },
+        Added {
+            key: "forward",
+            label: "Panels come forward",
+            what: "The Party panel can come forward in a battle, Family when you are asked whom to marry, and the comparison in a shop.",
+            when: "Battles, shops, weddings",
+            needs: Needs::Pages,
+        },
+    ],
+};

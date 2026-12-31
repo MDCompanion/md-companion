@@ -265,9 +265,9 @@ pub fn map<'a>(p: &mut P<'a>, s: Sight<'a>) {
     let usual = if !shown {
         map.why
     } else if can_walk(&s) {
-        "Tap a square, then Walk there; tap it again, or hold it, for a pin."
+        "Tap a square, then Walk there. Tap again or hold for pins."
     } else {
-        "Tap a square for the way there; tap it again, or hold it, for a pin."
+        "Tap a square for directions. Tap again or hold for pins."
     };
     let line = match picked {
         Some(to) if shown => picked_line(map, to, way.as_ref()),

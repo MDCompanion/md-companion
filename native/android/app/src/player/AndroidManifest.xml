@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+<!-- Only the published app can update itself, so only it asks for these permissions. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Check for updates, and the download, both only when the player chooses them. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Lets the app hand its update to Android's installer, which asks the player. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+    <application android:usesCleartextTraffic="false">
+        <receiver android:name="app.mdcompanion.host.UpdateAnswer" android:exported="false" />
+    </application>
+</manifest>

@@ -209,7 +209,13 @@ impl Input {
                 tell(Action::Event(Event::Controller { pad: self.count, name: Some(label) }));
             }
             let mut device = Device { file, name, number: self.count, kind, dropped: false };
-            device.resync(&mut self.pads, tell);
+            if matches!(device.kind, Kind::Pad { .. }) {
+                // What it holds already is no press.
+                device.resync(&mut self.pads, &mut |_| {});
+                tell(Action::Event(Event::LetGo(None)));
+            } else {
+                device.resync(&mut self.pads, tell);
+            }
             self.devices.push(device);
         }
     }
@@ -237,6 +243,7 @@ impl Device {
                 Err(why) if why.kind() == ErrorKind::Interrupted => continue,
                 _ => {
                     if let Some(change) = pads.gone(self.number) {
+                        tell(Action::Event(Event::LetGo(Some(self.number))));
                         change.events().for_each(|event| tell(Action::Event(event)));
                     }
                     if matches!(self.kind, Kind::Pad { .. }) {
@@ -258,7 +265,8 @@ impl Device {
             (EV_SYN, SYN_REPORT) if core::mem::take(&mut self.dropped) => self.resync(pads, tell),
             (EV_SYN, SYN_REPORT) => self.touches(tell),
             _ if self.dropped => {}
-            (EV_KEY, code) => self.key(code, input.value != 0, pads, tell),
+            // 2 is a repeat of a key that is held.
+            (EV_KEY, code) if input.value != 2 => self.key(code, input.value != 0, pads, tell),
             (EV_ABS, code) => self.axis(code, input.value, pads, tell),
             _ => {}
         }

@@ -48,6 +48,8 @@ struct Seen {
     pad: Pad,
     keys: u32,
     axes: u32,
+    /// `axes_unless_held` was called since the controller came, or came back with the focus.
+    moved: bool,
 }
 
 /// The buttons that changed on one controller.
@@ -113,6 +115,16 @@ impl Pads {
             | if axes.triggers[0] > PRESSED { L2 } else { 0 }
             | if axes.triggers[1] > PRESSED { R2 } else { 0 };
         seen.update()
+    }
+
+    /// The same for a system that does not tell what is held when a controller or the focus comes back. A trigger or the right
+    /// stick that is already pushed in a controller's first axes was held before: all of it is taken over, and the answer is
+    /// None, for `Event::LetGo`. A trigger whose key went down since then is a press.
+    pub fn axes_unless_held(&mut self, device: i32, axes: &Axes) -> Option<Change> {
+        let first = !core::mem::replace(&mut self.seen(device).moved, true);
+        let change = self.axes(device, axes);
+        let held = change.down & (L2 | R2 | RIGHT_STICK * 0b1111) != 0;
+        (!first || !held).then_some(change)
     }
 
     /// Releases everything that a disconnected controller held.
@@ -181,6 +193,24 @@ mod tests {
         assert_eq!((out[0].held, out[0].pressed), (0, A));
         pads.take(&mut out);
         assert_eq!(out[0].pressed, 0);
+    }
+
+    #[test]
+    fn a_trigger_held_since_before_the_focus_came_back_is_no_press() {
+        let mut pads = Pads::default();
+        let trigger = Axes { triggers: [1.0, 0.0], ..Axes::default() };
+        let mut out = Vec::new();
+        assert_eq!(pads.axes_unless_held(1, &trigger), None);
+        pads.take(&mut out);
+        assert_eq!(out[0].held, L2, "the program does not wait for its release");
+        assert_eq!(pads.axes_unless_held(1, &Axes::default()), Some(Change { device: 1, down: 0, up: L2 }));
+        assert_eq!(pads.axes_unless_held(1, &trigger), Some(Change { device: 1, down: L2, up: 0 }));
+        // The focus goes and comes back. The key of the trigger went down before its axis, so it is pressed now.
+        while pads.clear().is_some() {}
+        assert_eq!(pads.key(1, L2, true).down, L2);
+        assert_eq!(pads.axes_unless_held(1, &trigger), Some(Change { device: 1, down: 0, up: 0 }));
+        let hat = Axes { hat: [-1.0, 0.0], ..Axes::default() };
+        assert_eq!(pads.axes_unless_held(2, &hat), Some(Change { device: 2, down: LEFT, up: 0 }));
     }
 
     #[test]

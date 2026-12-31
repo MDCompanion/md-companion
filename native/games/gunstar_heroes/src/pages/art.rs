@@ -6,7 +6,9 @@ use crate::wideview::{playing, stage_row};
 use mdpages::artmap::Facts;
 use mdpages::gamestyle::{read_from, Source, StyleFacts};
 use mdpages::ui::{contrast, Look};
-use mdpages::Console;
+use mdpages::{Bytes, Console};
+use shared::scratch;
+use std::rc::Rc;
 
 pub struct Land;
 
@@ -58,19 +60,52 @@ const PROMPT: usize = 0xd5c1e;
 /// The strip's figures and its fill, in video memory.
 const FIGURES: usize = 0x7ed;
 const STRIP: usize = 0x7eb;
+/// Both in the cartridge: the packed block, which begins with the number of its last tile, the tile in video memory that
+/// its first one becomes, and the strip's palette line.
+const BLOCK: usize = 0xd6650;
+const LAST: u8 = 75;
+const FIRST: usize = 0x7b4;
+const LINE_AT: usize = 0xbbecc;
+/// The game's routine that unpacks a block to work RAM. A0 points to the block's address and a word with the place for it.
+const UNPACK: u32 = 0x2374;
+const ORDER: usize = 0xf00;
+const PLACE: usize = 0x1000;
+const STACK: u32 = 0xe000;
+/// It takes 67,000 instructions.
+const STEPS: usize = 200_000;
 /// Colours of the strip's palette line.
 const STRIP_BLUE: usize = 7;
 const QUIET: usize = 14;
 
-/// The two ranges side by side, as the letters are read.
 fn read(c: &Console) -> Option<Look> {
-    let from = |tile: usize, count: usize| &c.vdp.vram[tile * 32..][..count * 32];
+    look_of(c.rom, |tile, count| &c.vdp.vram[tile * 32..][..count * 32], &c.vdp.cram)
+}
+
+/// The strip from the cartridge.
+fn from_rom(rom: &[u8]) -> Option<Look> {
+    if rom.get(BLOCK) != Some(&LAST) {
+        return None;
+    }
+    let mut ram = vec![0; 0x10000];
+    ram[ORDER..][..4].copy_from_slice(&(BLOCK as u32).to_be_bytes());
+    ram[ORDER + 4..][..2].copy_from_slice(&(PLACE as u16).to_be_bytes());
+    let mut registers = [0; 16];
+    registers[8] = 0xffff_0000 | ORDER as u32;
+    let ram = scratch::call(&Rc::from(rom), ram, UNPACK, STACK, &mut registers, STEPS)?;
+    let line = rom.get(LINE_AT..)?.get(..32)?;
+    let cram = std::array::from_fn(|n| if n >= 48 { line.u16((n - 48) * 2) as u16 } else { 0 });
+    let look = look_of(rom, |tile, count| &ram[PLACE + (tile - FIRST) * 32..][..count * 32], &cram)?;
+    (contrast(look.text, look.back) >= 4.5).then_some(look)
+}
+
+/// The two ranges side by side, as the letters are read. `from` gives so many of the strip's tiles.
+fn look_of<'a>(rom: &[u8], from: impl Fn(usize, usize) -> &'a [u8], cram: &[u16; 64]) -> Option<Look> {
     let mut vram = vec![0; 0x10000];
     let mut lay = |tile: usize, dots: &[u8]| vram[tile * 32..][..dots.len()].copy_from_slice(dots);
-    lay(0x5e0, c.rom.get(PROMPT..)?.get(..28 * 32)?);
+    lay(0x5e0, rom.get(PROMPT..)?.get(..28 * 32)?);
     lay(0x5fc, from(FIGURES, 10));
     lay(FILL, from(STRIP, 1));
-    let look = read_from(&FACTS, &Source { vram: &vram, cram: &c.vdp.cram, reg: &[0; 24] })?;
+    let look = read_from(&FACTS, &Source { vram: &vram, cram, reg: &[0; 24] })?;
     Some(calm(look))
 }
 
@@ -86,7 +121,7 @@ fn calm(mut look: Look) -> Look {
 /// Frames from one look at the strip to the next.
 const EVERY: u64 = 20;
 
-/// The look, once two readings one after another are the same.
+/// The cartridge's look, or that of the running game once two readings one after another are the same.
 #[derive(Default)]
 pub struct LookWatch {
     last: Option<Look>,
@@ -94,6 +129,10 @@ pub struct LookWatch {
 }
 
 impl LookWatch {
+    pub fn start_with(&mut self, rom: &[u8]) {
+        self.look = from_rom(rom);
+    }
+
     pub fn look(&self) -> Option<&Look> {
         self.look.as_ref()
     }
@@ -109,5 +148,17 @@ impl LookWatch {
             self.look = look.clone().filter(|l| contrast(l.text, l.back) >= 4.5);
         }
         self.last = look;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_cartridge_without_the_font_gives_no_look() {
+        assert!(super::from_rom(&[]).is_none());
+        assert!(super::from_rom(&vec![0; 0x100000]).is_none());
+        let mut rom = vec![0; 0x100000];
+        rom[super::BLOCK] = super::LAST;
+        assert!(super::from_rom(&rom).is_none());
     }
 }

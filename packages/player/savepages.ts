@@ -30,7 +30,7 @@ export function allStatesPage(id: string, v: PageView): MenuPage {
       detail: when ?? "Empty",
       tag: marks || undefined,
       thumb: slotThumb(n),
-      hint: when ? "Save over it or load it." : "Empty: save to it.",
+      hint: when ? "Load or replace this state." : "Save here.",
     });
   }
   // The Exit state and Autosave under the slots, apart from them.
@@ -43,14 +43,14 @@ export function allStatesPage(id: string, v: PageView): MenuPage {
     tag: exitInfo.other ? OTHER_COPY_TAG : undefined,
     disabled: !exitWhen,
     thumb: !exitWhen ? "none" : exitInfo.thumb ? `/save/exitthumb?t=${exitInfo.savedAt}` : "",
-    hint: "Made when you leave the game, if Auto save state on exit is on.",
+    hint: "Saved when you leave if Auto save state on exit is enabled.",
   });
   items.push({
     id: "autos",
     label: "Autosave",
     kind: "page",
     detail: autos.length ? savedWhen(autos[0].savedAt, new Date()) : "",
-    hint: "A save state made every few minutes (the last 3 are kept). Set how often, or load one.",
+    hint: "Set the interval or load one of the last 3 autosaves.",
   });
   // Leaving and coming back: the Exit state's two settings, then every game's saves in one file.
   items.push(
@@ -59,19 +59,19 @@ export function allStatesPage(id: string, v: PageView): MenuPage {
         "exitsave",
         "Auto save state on exit",
         OFF_ON,
-        "Save an Exit state when you leave the game or the app. The twelve slots are untouched.",
+        "Save when you leave the game or quit the app. Your 12 slots stay separate.",
       ),
-      group: "Leaving and coming back",
+      group: "Exit and resume",
     },
-    choice("exitload", "Auto load state on start", OFF_ON, "Resume from the Exit state when you start this game again."),
+    choice("exitload", "Auto load state on start", OFF_ON, "Resume from the Exit state next time."),
   );
   // The Saves page (packages/standalone/boot.ts): an import with no game running, so nothing writes over it.
   if (v.place.canChangeGame)
     items.push({
       id: "savesio",
-      label: "Export or import saves",
+      label: "Saves",
       kind: "action",
-      hint: "Every game's saves, states and settings in one file, for a backup or another device. Leaves this game: unsaved progress will be lost.",
+      hint: "Closes this game to export or import saves for all games. Save first or you may lose progress.",
     });
   return { id, title: "All states", items };
 }
@@ -90,7 +90,7 @@ export function slotPage(id: string, v: PageView): MenuPage {
         kind: "action",
         detail: when ? `over ${when}` : "",
         thumb: slotThumb(settings.slot),
-        hint: `Save to slot ${settings.slot}${when ? ", over what it holds (Undo save state brings that back)" : ""}.`,
+        hint: when ? "Replaces this state. Undo save state restores it." : "Save in this empty slot.",
       },
       {
         id: "load",
@@ -98,7 +98,7 @@ export function slotPage(id: string, v: PageView): MenuPage {
         kind: "action",
         detail: when ?? "Empty",
         disabled: !when,
-        hint: `Load slot ${settings.slot}. Undo load state takes you back.`,
+        hint: "Undo load state takes you back.",
       },
       { id: "back", label: "Back", kind: "action" },
     ],
@@ -115,7 +115,7 @@ export function autosavesPage(id: string, v: PageView): MenuPage {
     "How often",
     AUTOSAVE_CHOICES,
     autosaveOk
-      ? "How often a save state is made while you play. The last 3 are kept; the twelve slots and the game's own saves are untouched."
+      ? "Keeps the last 3 autosaves separately from your 12 slots and the game's own saves."
       : "How often a save state is made while you play. Off in this test mode (?dev= or ?bg=1): add &autosave=1 to the address to allow it.",
   );
   const items: MenuItem[] = paused ? [] : [often];
@@ -127,7 +127,7 @@ export function autosavesPage(id: string, v: PageView): MenuPage {
       detail: savedWhen(a.savedAt, new Date()),
       tag: a.other ? OTHER_COPY_TAG : undefined,
       thumb: a.thumb ? `/save/autothumb${a.auto}?t=${a.savedAt}` : "",
-      hint: "Load this autosave. Undo load state takes you back.",
+      hint: "Undo load state takes you back.",
     });
   }
   const body = `${paused ? `<p>${OTHER_COPY_PAUSED}</p>` : ""}${autos.length ? "" : "<p>No autosave yet.</p>"}`;

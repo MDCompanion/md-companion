@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! How the pages look. The game's own windows are plain boxes, so the pages wear no look of the game, but for the table at a
-//! trader's stands and at a heart machine.
+//! How the pages look: plain, and in the game's letters on black. The game's own windows are plain boxes; only the table at a
+//! trader's stands and at a heart machine stands in one.
 
 /// Letters and headings of the table, in layout units.
 pub const LETTERS: [f32; 2] = [5.2, 6.4];
@@ -57,4 +57,24 @@ pub const STYLE: &str = "
 .mw4m .mark.chest { background: #ffcf4a; }
 .mw4m .mark.next { background: #7dff8a; }
 .mw4m .mark canvas { width: .8em; height: .8em; }
+";
+
+/// In the game's style the letters and colours are the game's. Its letters are wide, so fewer things stand side by side.
+pub const LOOK: &str = "
+.look .mw4, .look .mw4m { color: var(--gs-text); font-size: var(--gs-body); line-height: 1.35; }
+.look .mw4 strong, .look .mw4m .top b { font-weight: normal; font-size: var(--gs-head); color: var(--gs-gold); }
+.look .mw4 .cards > div { flex: 1 0 44%; background: transparent; padding: .2em 0; }
+.look .mw4 .cards span, .look .mw4 .words b { font-weight: normal; color: var(--gs-sky); }
+.look .mw4 .cards b, .look .mw4 .title { font-weight: normal; }
+.look .mw4 .tell, .look .mw4 .tag { font-weight: normal; color: var(--gs-gold); }
+.look .mw4 .words { grid-template-columns: minmax(0, 1fr); }
+.look .mw4 .things > div { background: transparent; border-color: var(--gs-sky); }
+.look .mw4 .goal, .look .mw4 .goal.done { border-radius: 0; border-color: var(--gs-sky); background: transparent; }
+.look .mw4 .goal.next { border-color: var(--gs-gold); background: transparent; }
+.look .mw4 .goal.done .title { color: var(--gs-text); }
+.look .mw4 .hint { border-color: var(--gs-gold); background: transparent; color: var(--gs-text); }
+.look .mw4 button, .look .mw4m button { font-weight: normal; border-radius: 0; border-color: var(--gs-text); background: var(--gs-back); color: var(--gs-text); white-space: normal; }
+.look .mw4 button.on, .look .mw4m button.on { border-color: var(--gs-green); color: var(--gs-green); background: var(--gs-back); }
+.look .mw4m .room, .look .mw4m .mark { font-weight: normal; }
+.look .mw4m .taps { flex-wrap: wrap; }
 ";

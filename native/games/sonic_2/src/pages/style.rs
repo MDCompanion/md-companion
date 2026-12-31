@@ -51,6 +51,9 @@ pub const LOOK: &str = "
 .look .s2 .tap { border-color: var(--gs-sky); }
 .look .s2 .tap.on { border-color: #5dff8a; }
 .look .s2 .huge { font-size: calc(var(--gs-body) * 3); line-height: 1; }
-.look .s2 .room { font-weight: bold; }
-.look .s2 .key b { font-size: calc(var(--mm) * 4.6); font-weight: bold; }
+/* The wider letters in a narrow column: what does not fit side by side goes on the next line, not off the page. */
+.look .s2 .top, .look .s2 .taps { flex-wrap: wrap; }
+.look .s2 .scores span, .look .s2 .scores b { white-space: normal; }
+.look .s2 .room { font-family: game; font-weight: bold; }
+.look .s2 .key b { font-family: game; font-size: calc(var(--mm) * 4.6); font-weight: bold; }
 ";

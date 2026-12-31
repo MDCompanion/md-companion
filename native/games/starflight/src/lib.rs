@@ -4,6 +4,7 @@
 //!
 //! SPOILERS: the tables name places, people, items and goals.
 
+pub mod added;
 pub mod addresses;
 pub mod amounts;
 pub mod art;

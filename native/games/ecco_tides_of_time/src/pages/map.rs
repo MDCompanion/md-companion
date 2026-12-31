@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! The Map page: the whole level, and on it the glyphs Ecco has met, or all if the player asks for them, where he heard a
-//! message, his last breath while air is low, and the player's mark. Marks are places; no way is shown.
+//! message, his last breath while air is low, the player's mark, and optional "Show the way" objective guidance (off by default).
 //!
 //! The map's key stands beside the map where a narrow level leaves room. Elsewhere a button lays it over the map.
 
 use super::{Ask, Pages, TidesViews};
 use crate::guide::{GuideView, Mark};
+use crate::way;
 use mdpages::map::{At, Follow, Map, Open, Point};
 use mdpages::ui::{when, Colour, Own, Page, Pen};
 use mdpages::{Act, Room};
@@ -13,21 +14,32 @@ use shared::ecco::pages::{self as common};
 
 /// Seconds until the map goes back to Ecco.
 const HOLD: f64 = 4.5;
-/// In layout units: the row under the map with its gap, the least room at the map's side and the least height for the key to
-/// stand there, and the least room under a wide level for the mark's button.
+/// In layout units: the row under the map with its gap, the extra allowance when the objective strip is open, the least
+/// room at the map's side and the least height for the key to stand there, and the least room under a wide level for the
+/// mark's button.
 const FOOT: f32 = 13.2;
+const WAY_BAR: f32 = 23.0;
 const SIDE: f32 = 34.0;
 const SIDE_HIGH: f32 = 80.0;
 const LOW: f32 = 13.0;
 
 pub const STYLE: &str = "
 .tides { position: relative; }
+.tides .stage { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.tides .way { flex: none; display: flex; flex-direction: column; gap: calc(var(--mm) * 0.6); padding: calc(var(--mm) * 1.2) calc(var(--mm) * 1.8); background: #0d1a1f; border: 2px solid #2c5b52; border-radius: calc(var(--mm) * 1.2); }
+.tides .way.plain { background: #141821; border-color: #333a4a; }
+.tides .way .goal { color: #5affb8; font-weight: bold; }
+.tides .way.done .goal { color: #7ad97a; }
+.tides .way.plain .goal { color: #dfe4ec; font-weight: normal; }
+.tides .way .progress { color: #b7c4d6; font-size: calc(var(--mm) * 4.4); }
 .tides .foot { flex: none; height: calc(var(--mm) * 12); display: flex; align-items: center; gap: calc(var(--mm) * 2); }
 .tides .foot .note { flex: 1 1 0; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tides button { flex: none; min-height: calc(var(--mm) * 12); box-sizing: border-box; padding: 0 calc(var(--mm) * 2); background: #1b202b; border: 2px solid #333a4a; border-radius: calc(var(--mm) * 1.5); }
-.tides .side { position: absolute; right: 0; bottom: calc(var(--mm) * 13.2); display: flex; flex-direction: column; box-sizing: border-box; }
+.tides button.on { border-color: #5affb8; color: #5affb8; }
+.tides .actions { display: flex; flex-direction: column; gap: calc(var(--mm) * 1.2); }
+.tides .side { position: absolute; right: 0; bottom: 0; display: flex; flex-direction: column; box-sizing: border-box; }
 .tides .side.open { gap: var(--mm); padding: var(--mm); background: #0b0d12; border: 2px solid #333a4a; }
-.tides .side.beside { left: 0; top: 0; justify-content: space-between; gap: calc(var(--mm) * 2); }
+.tides .side.beside { left: 0; top: 0; bottom: 0; justify-content: space-between; gap: calc(var(--mm) * 2); }
 .tides .key { display: flex; flex-direction: column; gap: calc(var(--mm) * 0.8); min-height: 0; }
 .tides .entry { display: flex; align-items: center; gap: calc(var(--mm) * 1.2); }
 .tides .sign { flex: none; width: calc(var(--mm) * 5); height: calc(var(--mm) * 5); }
@@ -35,7 +47,13 @@ pub const STYLE: &str = "
 
 pub const LOOK: &str = "
 .look .tides button { background: var(--gs-deep); border: 2px solid var(--gs-border); border-radius: 0; }
+.look .tides button.on { border-color: var(--gs-text); color: var(--gs-text); }
 .look .tides .side.open { background: var(--gs-back); border-color: var(--gs-border); }
+.look .tides .way { background: var(--gs-deep); border: 2px solid var(--gs-border); border-radius: 0; }
+.look .tides .way.done { border-color: var(--gs-air); }
+.look .tides .way.plain { background: var(--gs-back); border-color: var(--gs-border); }
+.look .tides .way .goal { color: var(--gs-text); }
+.look .tides .way .progress { color: var(--gs-text); }
 ";
 
 /// Which marks the player wants to see.
@@ -72,6 +90,8 @@ enum Kind {
     Clue,
     Breath,
     Pin,
+    /// Optional "Show the way" destination reticle.
+    Goal,
 }
 
 const KINDS: [Kind; 7] = [Kind::Seen, Kind::Barrier, Kind::Key, Kind::Opened, Kind::Clue, Kind::Breath, Kind::Pin];
@@ -98,6 +118,7 @@ impl Kind {
             Kind::Clue => [0xc9, 0xa2, 0xff, 255],
             Kind::Breath => [0x7f, 0xe3, 0xff, 255],
             Kind::Pin => [0xff, 0x7a, 0xd9, 255],
+            Kind::Goal => [0x5a, 0xff, 0xb8, 255],
         }
     }
 
@@ -111,6 +132,7 @@ impl Kind {
             Kind::Clue => ("Clue heard", "Square:"),
             Kind::Breath => ("Last breath", "Ring:"),
             Kind::Pin => ("Your mark", "Cross:"),
+            Kind::Goal => ("Destination", "Goal:"),
         }
     }
 
@@ -131,6 +153,13 @@ impl Kind {
                     let far = r * 0.7;
                     path(&[[x - far, y - far], [x + far, y + far]], thick);
                     path(&[[x + far, y - far], [x - far, y + far]], thick);
+                }
+                Kind::Goal => {
+                    let (ring, inner, outer) = (r * 0.68, r * 0.82, r * 1.12);
+                    pen.circle(x, y, ring, thick, colour);
+                    for [dx, dy] in [[1.0, 0.0], [-1.0, 0.0], [0.0, 1.0], [0.0, -1.0]] {
+                        pen.line([x + dx * inner, y + dy * inner], [x + dx * outer, y + dy * outer], thick, colour);
+                    }
                 }
                 _ => {
                     let corners = [[x, y - r], [x + r * 0.7, y], [x, y + r], [x - r * 0.7, y], [x, y - r]];
@@ -191,63 +220,146 @@ fn marks(pen: &mut Pen, at: &At, views: &TidesViews, show: Show, room: &Room) {
     guide.pin.iter().for_each(|p| draw(Kind::Pin, p.x, p.y));
 }
 
+/// Draws a directional pointer along the visible map border toward an off-screen destination.
+fn draw_edge_pointer(pen: &mut Pen, ptr: way::EdgePointer, size: f32, thick: f32) {
+    const BLACK: Colour = [0, 0, 0, 255];
+    let [x, y] = ptr.at;
+    let (sin, cos) = ptr.angle.to_radians().sin_cos();
+    let pt = |ahead: f32, side: f32| [x + ahead * cos - side * sin, y + ahead * sin + side * cos];
+    let shape = |grow: f32| {
+        let tip = size * 0.65 + grow * 1.7;
+        let back = -size * 0.45 - grow;
+        let half = size * 0.52 + grow * 1.2;
+        [pt(tip, 0.0), pt(back, half), pt(-size * 0.20 - grow, 0.0), pt(back, -half)]
+    };
+    pen.polygon(&shape(thick * 1.5), BLACK);
+    pen.polygon(&shape(0.0), Kind::Goal.colour());
+}
+
+fn draw_goal_reticle(pen: &mut Pen, at: Point, r: f32, thick: f32, dot: bool) {
+    const BLACK: Colour = [0, 0, 0, 255];
+    Kind::Goal.draw(pen, at, (r * 1.65).max(11.0), thick);
+    if dot {
+        let pip = (r * 0.30).max(2.5);
+        pen.circle(at[0], at[1], pip + thick, 0.0, BLACK);
+        pen.circle(at[0], at[1], pip, 0.0, Kind::Goal.colour());
+    }
+}
+
+fn way_label(show_way: bool) -> &'static str {
+    if show_way { "Hide the way" } else { "Show the way" }
+}
+
 impl Pages {
     pub(super) fn map<'a>(&'a self, p: &mut Page<'a, Act<Ask>>, views: &'a TidesViews, room: Room<'a>) {
         let chart = &views.swim.map;
         let guide = &views.guide;
         let show = self.show;
+        let show_way = self.show_way;
         let air = views.swim.status.as_ref().map_or(1.0, |s| s.air);
-        let high = room.height - FOOT * room.unit;
+        let level = views.swim.status.as_ref().map(|s| (s.level, s.name.as_str()));
+        let number = level.map(|l| l.0);
+        let offered = way::offers(self.known, number, guide);
+        let arrow = way::has_arrow(number.unwrap_or(0));
+        let objective = way::guidance(show_way, self.known, level, guide);
+        let goal_target = objective.as_ref().and_then(|o| o.target);
+        let extra = if objective.is_some() { WAY_BAR } else { 0.0 };
+        let high = (room.height - (FOOT + extra) * room.unit).max(1.0);
         let (wide, tall) = (chart.width as f32, chart.height as f32);
         let scale = (room.width / wide).min(high / tall);
         let (at_side, under) = ((room.width - wide * scale) / 2.0, (high - tall * scale) / 2.0);
         let beside = at_side >= SIDE * room.unit && high >= SIDE_HIGH * room.unit;
         let open = !beside && self.key_open;
         let line = note(guide, air, show);
-        let (kinds, plain) = key(guide, air, show, if beside { line } else { "" });
+        let (mut kinds, plain) = key(guide, air, show, if beside { line } else { "" });
+        if goal_target.is_some() {
+            kinds.push(Kind::Goal);
+        }
         p.el("div", &["eccomap tides"], |p| {
-            p.grip(&["chart"], Act::Do(Ask::Map), move |pen| {
-                let Some((key, land)) = self.sheet.land() else { return };
-                let step = self.sheet.step();
-                let map = Map { follow: Follow::After(HOLD), ..Map::new(key, land, common::target(chart, step), Open::Fit) };
-                self.view.draw(pen, room.now, &map, |pen, at| {
-                    common::screen(pen, at, chart, step, &room);
-                    if show != Show::Off {
-                        marks(pen, at, views, show, &room);
+            if let Some(obj) = &objective {
+                p.el("div", &["way", when(obj.completed, "done"), when(!obj.supported, "plain")], |p| {
+                    p.say("div", &["goal"], &obj.summary);
+                    if let Some(progress) = way::progress_line(number.unwrap_or(0), obj) {
+                        p.say("div", &["progress"], &progress);
                     }
-                    let length = (3.0 * room.unit).max(96.0 / step * at.scale[0]).round();
-                    common::ecco(pen, at, chart, length);
                 });
+            }
+            p.el("div", &["stage"], |p| {
+                p.grip(&["chart"], Act::Do(Ask::Map), move |pen| {
+                    let Some((key, land)) = self.sheet.land() else { return };
+                    let step = self.sheet.step();
+                    let map = Map { follow: Follow::After(HOLD), ..Map::new(key, land, common::target(chart, step), Open::Fit) };
+                    self.view.draw(pen, room.now, &map, |pen, at| {
+                        common::screen(pen, at, chart, step, &room);
+                        let (r, thick) = ((2.4 * room.unit).round().max(6.0), room.ratio.round().max(1.0));
+                        let dest = goal_target.map(|[tx, ty]| {
+                            let square = chart.square as f64;
+                            (tx, ty, at.to([(tx / square) as f32, (ty / square) as f32]))
+                        });
+                        if let Some((tx, ty, pt)) = dest.filter(|&(_, _, pt)| at.inside(pt)) {
+                            let occupied = show != Show::Off
+                                && guide.marks.iter().any(|m| {
+                                    show.has(m) && (f64::from(m.x) - tx).abs() < 16.0 && (f64::from(m.y) - ty).abs() < 16.0
+                                });
+                            draw_goal_reticle(pen, pt, r, thick, !occupied);
+                        }
+                        if show != Show::Off {
+                            marks(pen, at, views, show, &room);
+                        }
+                        let length = (3.0 * room.unit).max(96.0 / step * at.scale[0]).round();
+                        common::ecco(pen, at, chart, length);
+                        if let Some((_, _, pt)) = dest.filter(|&(_, _, pt)| arrow && !at.inside(pt)) {
+                            let origin = at.target.map(|t| at.to(t)).unwrap_or([pen.width * 0.5, pen.height * 0.5]);
+                            let margin = (3.6 * room.unit).round().max(10.0);
+                            if let Some(ptr) = way::edge_pointer(pt, origin, [pen.width, pen.height], margin) {
+                                draw_edge_pointer(pen, ptr, (3.2 * room.unit).round().max(10.0), thick);
+                            }
+                        }
+                    });
+                });
+                if show != Show::Off && (beside || open || under >= LOW * room.unit) {
+                    let own = if beside { Own { width: Some(at_side - room.unit), ..Own::default() } } else { Own::default() };
+                    p.sized("div", &["side", when(beside, "beside"), when(open, "open")], own, |p| {
+                        if beside || open {
+                            p.el("div", &["key"], |p| {
+                                for kind in kinds {
+                                    p.el("div", &["entry"], |p| {
+                                        p.ornament(&["sign"], move |pen| {
+                                            let middle = [pen.width / 2.0, pen.height / 2.0];
+                                            kind.draw(pen, middle, pen.height * 0.4, room.ratio.round().max(1.0));
+                                        });
+                                        p.say("span", &[], kind.words().0);
+                                    });
+                                }
+                                if plain {
+                                    p.el("div", &["entry"], |p| p.say("span", &[], PLAIN));
+                                }
+                            });
+                        }
+                        let (ask, words) = if guide.pin.is_some() { (Ask::Unpin, "Clear mark") } else { (Ask::Pin, "Mark here") };
+                        p.el("div", &["actions"], |p| {
+                            if beside && offered {
+                                p.button(&[when(show_way, "on")], Act::Do(Ask::Way), |p| p.text(way_label(show_way)));
+                            }
+                            p.button(&[], Act::Do(ask), |p| p.text(words));
+                        });
+                    });
+                }
             });
             if show == Show::Off {
-                return p.el("div", &["foot"], |p| p.say("div", &["note"], "Arrow: Ecco; white box: the screen"));
-            }
-            let own = if beside { Own { width: Some(at_side - room.unit), height: Some(high), ..Own::default() } } else { Own::default() };
-            if beside || open || under >= LOW * room.unit {
-                p.sized("div", &["side", when(beside, "beside"), when(open, "open")], own, |p| {
-                    if beside || open {
-                        p.el("div", &["key"], |p| {
-                            for kind in kinds {
-                                p.el("div", &["entry"], |p| {
-                                    p.ornament(&["sign"], move |pen| {
-                                        let middle = [pen.width / 2.0, pen.height / 2.0];
-                                        kind.draw(pen, middle, pen.height * 0.4, room.ratio.round().max(1.0));
-                                    });
-                                    p.say("span", &[], kind.words().0);
-                                });
-                            }
-                            if plain {
-                                p.el("div", &["entry"], |p| p.say("span", &[], PLAIN));
-                            }
-                        });
+                return p.el("div", &["foot"], |p| {
+                    p.say("div", &["note"], "Arrow: Ecco; white box: the screen");
+                    if offered {
+                        p.button(&[when(show_way, "on")], Act::Do(Ask::Way), |p| p.text(way_label(show_way)));
                     }
-                    let (ask, words) = if guide.pin.is_some() { (Ask::Unpin, "Clear mark") } else { (Ask::Pin, "Mark here") };
-                    p.button(&[], Act::Do(ask), |p| p.text(words));
                 });
             }
             p.el("div", &["foot"], |p| {
                 p.say("div", &["note"], line);
                 if !beside {
+                    if offered {
+                        p.button(&[when(show_way, "on")], Act::Do(Ask::Way), |p| p.text(way_label(show_way)));
+                    }
                     p.button(&[], Act::Do(Ask::Key), |p| p.text("Key"));
                 }
             });
@@ -267,5 +379,15 @@ mod tests {
         assert_eq!(note(&guide, 1.0, Show::All), "Red: needs a key song.");
         assert_eq!(key(&guide, 1.0, Show::Met, ""), (vec![Kind::Seen], true));
         assert_eq!(Kind::of(&glyph(true, true), Show::Met), Kind::Opened);
+    }
+
+    #[test]
+    fn goal_marker_is_distinct_from_ordinary_landmarks() {
+        assert_eq!(way_label(false), "Show the way");
+        assert_eq!(way_label(true), "Hide the way");
+        assert_eq!(Kind::Goal.words().0, "Destination");
+        for kind in KINDS {
+            assert_ne!(Kind::Goal.colour(), kind.colour());
+        }
     }
 }

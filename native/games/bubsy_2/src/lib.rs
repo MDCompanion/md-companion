@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Bubsy II (Accolade, 1994). Addresses are those of the US release.
 
+pub mod added;
 mod buttons;
 pub mod game;
+mod look;
 mod map;
 pub mod pages;
 mod resting;
 mod sprites;
 pub mod wideview;
 
-use shared::pages::{Follows, Pages, Squares};
+use shared::pages::{Follows, Pages, Row, Squares, THEME};
 use shared::Module;
 
 pub static MODULE: Module = Module {
@@ -25,10 +27,14 @@ pub static MODULE: Module = Module {
 };
 
 static PAGES: Pages = Pages {
-    rows: &[],
+    rows: &[Row {
+        hint: "Game gives its letters at once. Its colours come with a Next up or score page, its blue box with a wing's menu of floors.",
+        ..THEME
+    }],
     squares: Squares { left: false, top: false },
     open: |with| {
-        let game = pages::Pages::new(&with.kept, with.screen.ratio, with.run);
+        let mut game = pages::Pages::new(&with.kept, with.screen.ratio, with.run).with_rom(with.rom);
+        game.recall(&with.kept);
         with.show(game)
     },
     earlier: Some(pages::earlier),

@@ -22,9 +22,9 @@ export function folderBridge(scope: unknown = globalThis): FolderBridge | null {
 }
 
 const ROWS: { key: FolderKey; label: string; hint: string }[] = [
-  { key: "roms", label: "ROMs", hint: "Where your ROM files are." },
-  { key: "saves", label: "Saves", hint: "Saves, save states, autosaves and panel records." },
-  { key: "settings", label: "Settings", hint: "Settings, window position and layouts." },
+  { key: "roms", label: "ROMs", hint: "Game files." },
+  { key: "saves", label: "Saves", hint: "Saves, states, autosaves and panel records." },
+  { key: "settings", label: "Settings", hint: "Preferences, window position and layouts." },
 ];
 
 export function foldersPage(id: string, _v: PageView): MenuPage {
@@ -39,21 +39,21 @@ export function foldersPage(id: string, _v: PageView): MenuPage {
     disabled: pad,
     hint: pad
       ? `${r.hint} ${at?.[r.key] ?? ""}`
-      : `${r.hint} ${at?.[r.key] ?? ""}. Choose to move it: files are copied to an empty new folder, and the old one keeps its copy.`,
+      : `${r.hint} Choose an empty folder to copy files. The originals stay here. ${at?.[r.key] ?? ""}`,
   }));
   if (!pad)
     items.push({
       id: "folder-cfg",
-      label: "Open the settings file",
+      label: "Open settings file",
       kind: "action",
-      hint: "Edit mdcompanion.cfg (folders and default settings). Changes apply at the next start.",
+      hint: "Edit folders and defaults in mdcompanion.cfg. Restart to apply changes.",
     });
   return {
     id,
     title: "Folders",
     body: pad
-      ? `<p>To change a folder, edit <b>${esc(at?.cfg ?? "mdcompanion.cfg")}</b> on a PC or in desktop mode; it is read at every start.</p>`
-      : `<p>Kept beside the program in <b>${esc(at?.cfg ?? "mdcompanion.cfg")}</b>.</p>`,
+      ? `<p>On a PC or in desktop mode, edit <b>${esc(at?.cfg ?? "mdcompanion.cfg")}</b> and restart the app.</p>`
+      : `<p><b>${esc(at?.cfg ?? "mdcompanion.cfg")}</b></p>`,
     items,
   };
 }
@@ -71,7 +71,7 @@ export function runFolderAction(id: string, say: (text: string) => void, redraw:
   void bridge.changeFolder(key).then((done) => {
     if (!done) return;
     const where = ROWS.find((r) => r.key === key)!.label;
-    const more = key === "roms" ? " Change game to see its games." : key === "settings" ? " Some take effect at the next start." : "";
+    const more = key === "roms" ? " Choose Change game to add games." : key === "settings" ? " Restart to apply all settings." : "";
     say(`${where} folder changed${done.copied ? ", files copied" : ""}.${more}`);
     redraw();
   });

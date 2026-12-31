@@ -25,18 +25,29 @@ pub fn beside(p: &Writer) -> f32 {
     ((p.head() - p.body()) * 1.1).round()
 }
 
-/// Words in columns: the first on the left, the rest ending at their columns' ends. False when they do not fit.
-fn row(p: W, words: &[&str], ends: &[f32], colour: Option<Colour>) -> bool {
+/// Keep the figures aligned. A long name takes its own line instead of running into a price or heart count.
+fn row(p: W, words: [&str; 4], ends: [f32; 4], colours: [Option<Colour>; 4]) -> bool {
+    let gap = p.body() * 0.42;
+    let widths = words.map(|s| p.measure(s));
+    let mut fits = true;
     if p.y + p.line() > p.height() {
         return false;
     }
+    if widths[0] + gap > ends[1] - widths[1] {
+        fits = p.para(words[0], Para { colour: colours[0], ..Para::default() });
+        if p.y + p.line() > p.height() {
+            return false;
+        }
+    } else {
+        p.text(words[0], 0.0, p.y, colours[0]);
+    }
     let y = p.y;
-    p.text(words[0], 0.0, y, colour);
-    for (words, end) in words.iter().zip(ends).skip(1) {
-        p.right(words, *end, y, colour);
+    for i in 1..4 {
+        fits &= ends[i] - widths[i] >= ends[i - 1] + gap;
+        p.right(words[i], ends[i], y, colours[i]);
     }
     p.y += p.line();
-    true
+    fits
 }
 
 /// What is worn, by name.
@@ -46,45 +57,44 @@ fn worn(gear: &GearView) -> String {
 }
 
 pub fn status(p: W, v: &LandViews, room: &RoomView) -> bool {
-    p.heading("Nigel");
+    let mut fits = p.heading("Nigel");
     p.gap(0.3);
     let half = p.width() / 2.0 + p.body() * 0.5;
     let pair = |p: W, x: f32, label: &str, words: &str, colour: Option<Colour>| {
         let y = p.y;
         let at = p.text(&format!("{label} "), x, y, Some(GOLD));
-        p.text(words, at, y, colour);
+        p.text(words, at, y, colour) <= if x == 0.0 { half - p.body() * 0.4 } else { p.width() }
     };
     let low = (room.health * 4 <= room.max).then_some(LOSS);
-    pair(p, 0.0, "Health", &format!("{} / {}", room.health, room.max), low);
-    pair(p, half, "Gold", &thousands(room.gold), None);
+    fits &= pair(p, 0.0, "Health", &format!("{} / {}", room.health, room.max), low);
+    fits &= pair(p, half, "Gold", &thousands(room.gold), None);
     p.y += p.line();
-    pair(p, 0.0, "Room", &room.room.to_string(), None);
-    pair(p, half, "Position", &format!("{}, {}", room.x, room.y), None);
+    fits &= pair(p, 0.0, "Room", &room.room.to_string(), None);
+    fits &= pair(p, half, "Position", &format!("{}, {}", room.x, room.y), None);
     p.y += p.line();
     if let Some(eke) = v.eke {
-        pair(p, 0.0, "EkeEke", &eke.left.to_string(), (eke.left == 0).then_some(LOSS));
+        fits &= pair(p, 0.0, "EkeEke", &eke.left.to_string(), (eke.left == 0).then_some(LOSS));
         let heals = (eke.heals * 10.0 + 0.5).floor() / 10.0;
         let y = p.y;
-        p.text(&format!("Each heals {heals} heart{}", if heals == 1.0 { "" } else { "s" }), half, y, None);
+        fits &= p.text(&format!("{heals} hearts each"), half, y, None) <= p.width();
         p.y += p.line();
     }
-    let mut fits = true;
     if let Some(words) = v.gear.as_ref().map(worn).filter(|w| !w.is_empty()) {
-        fits = p.say(&words);
+        fits &= p.say(&words);
     }
-    if let Some(way) = &room.guide {
+    if let Some(way) = room.guide.as_ref().filter(|_| crate::tables::WAYPOINTS.get(room.room).is_some() || v.guide.is_some_and(|g| g.how)) {
         fits &= p.say_in(&way.hint, SKY);
     }
     if let Some(foes) = v.foes.as_ref().filter(|f| !f.is_empty()) {
         p.gap(0.4);
         let wide = p.width() - p.body() * 0.3;
         let ends = [0.0, wide * 0.6, wide * 0.8, wide];
-        fits &= row(p, &["Foes here", "hearts", "blows", "harm"], &ends, Some(GOLD));
+        fits &= row(p, ["Foes here", "hearts", "blows", "harm"], ends, [Some(GOLD); 4]);
         for FoeRow { name, count, left, blows, harm } in foes {
             let name = if *count > 1 { format!("{name} x{count}") } else { name.to_string() };
-            fits &= row(p, &[&name, left, blows, harm], &ends, None);
+            fits &= row(p, [&name, left, blows, harm], ends, [None; 4]);
         }
-        fits &= p.say("Blows: plain ones, bar not full. Harm: the most one hit takes, in hearts.");
+        fits &= p.say("Blows count hits before the bar fills. Harm is the most hearts one hit can cost you.");
     }
     fits
 }
@@ -149,7 +159,7 @@ pub fn goals(p: W, v: &Story, room: Option<&RoomView>, guide: Guide, less: i32) 
             }
         }
     } else {
-        whole &= say(p, "Tap Show how for the way there and what to do.", None);
+        whole &= say(p, "Show how gives directions to your goal.", None);
     }
     if let Some(maze) = way.whole.as_ref().filter(|_| guide.how && guide.answer) {
         p.gap(0.3);
@@ -162,9 +172,9 @@ pub fn goals(p: W, v: &Story, room: Option<&RoomView>, guide: Guide, less: i32) 
         if guide.how || guide.answer {
             whole &= say(p, &help.help, None);
         } else if answer.is_some() {
-            whole &= say(p, "There is work to do here. Show how gives a hint, Show answer the answer.", None);
+            whole &= say(p, "Try Show how for a hint or Show answer for the solution.", None);
         } else {
-            whole &= say(p, "There is work to do here. Show how gives a hint.", None);
+            whole &= say(p, "Choose Show how for a hint.", None);
         }
         if let Some(answer) = answer.filter(|_| guide.answer) {
             whole &= say(p, answer, Some(GAIN));
@@ -201,6 +211,7 @@ pub fn gear(p: W, v: &GearView, guide: Guide) -> bool {
     let half = p.width() / 2.0 + p.body() * 0.6;
     let wide = p.width() / 2.0 - p.body() * 0.6;
     let mut y = 0.0;
+    let mut fits = true;
     for two in v.groups.chunks(2) {
         let (from, mut foot) = (y, y);
         for (i, group) in two.iter().enumerate() {
@@ -215,7 +226,8 @@ pub fn gear(p: W, v: &GearView, guide: Guide) -> bool {
             y += (p.head() * 1.25).round();
             for r in &group.rows {
                 let colour = if r.worn { Some(GOLD) } else if r.has { None } else { Some(SKY) };
-                p.text(&r.name, x, y, colour);
+                let end = p.text(&r.name, x, y, colour);
+                fits &= end + p.measure(r.figure) + p.body() * 0.4 <= x + wide;
                 let figure = match r.dir {
                     1 if r.has => Some(GAIN),
                     -1 if r.has => Some(LOSS),
@@ -229,7 +241,7 @@ pub fn gear(p: W, v: &GearView, guide: Guide) -> bool {
         y = foot + p.body() * 0.3;
     }
     p.y = y;
-    let mut fits = p.say("Gold: worn. White: in the bag. Blue: not found.");
+    fits &= p.say("Gold is worn. White is in your bag. Blue is still to find.");
     for group in &v.groups {
         let now = group.rows.iter().find(|r| r.worn);
         let best: Option<&GearRow> = group.rows.iter().rfind(|r| r.has && r.dir > 0);
@@ -302,15 +314,13 @@ pub fn shop(p: W, v: &Shop) -> bool {
     p.y = (p.head() * 1.3).round();
     let wide = p.width() - p.body() * 0.3;
     let ends = [0.0, wide * 0.54, wide * 0.72, wide];
-    let mut fits = row(p, &["", "have", "price", "gold after"], &ends, Some(GOLD));
+    let mut fits = row(p, ["", "have", "price", "gold after"], ends, [Some(GOLD); 4]);
+    p.gap(0.16);
     for r in &v.rows {
-        let (y, short) = (p.y, r.after < 0);
-        p.right(&r.held, ends[1], y, None);
-        p.right(&thousands(r.price), ends[2], y, short.then_some(LOSS));
+        let short = r.after < 0;
         let after = if short { format!("{} short", thousands(-r.after)) } else { thousands(r.after) };
-        p.right(&after, wide, y, Some(if short { LOSS } else { GAIN }));
-        p.text(&r.name, 0.0, y, Some(GOLD));
-        p.y += p.line();
+        let colours = [Some(GOLD), None, short.then_some(LOSS), Some(if short { LOSS } else { GAIN })];
+        fits &= row(p, [&r.name, &r.held, &thousands(r.price), &after], ends, colours);
         fits &= p.para(&r.does, Para { x: p.body() * 0.7, ..Para::default() });
         p.gap(0.2);
     }

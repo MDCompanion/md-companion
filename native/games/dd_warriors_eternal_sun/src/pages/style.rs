@@ -8,13 +8,23 @@
 //! space; its wood is colours 4 to 7 of line 0. The frame stays in video memory too, so it is read as it is, with no menu
 //! open. White on the grey-blue is under 3 to 1 without the black edge, which the pages do not draw, so the pages stand on
 //! the line's darker slate (13, in the portraits' boxes).
+//!
+//! The cartridge holds all of it unpacked, so the pages wear it before the game's first frame.
 
-use mdpages::gamestyle::StyleFacts;
+use mdpages::gamestyle::{self, StyleFacts};
+use mdpages::ui::Look;
 use mdpages::Style;
 
 const FONT_TILE: usize = 0x591;
 const LAST_CODE: usize = 0x5a;
 const SPACE: u16 = 0x5b1;
+
+/// In the cartridge: the letters from the space on, the six tiles of the frame ($5A7 to $5AC), and palette line 0.
+const LETTERS_AT: usize = 0x2341e;
+const FRAME_AT: usize = 0x43834;
+const LINE_AT: usize = 0x4da14;
+/// The code whose tile is the frame's first.
+const FRAME_CODE: usize = 0x5a7 - FONT_TILE;
 
 pub const FACTS: StyleFacts = StyleFacts {
     text: 15,
@@ -25,10 +35,21 @@ pub const FACTS: StyleFacts = StyleFacts {
     fill: Some(14),
     // The frame's lightest wood, and the green of the status page's hit-point gauges (tiles $5F3 to $5FB).
     accents: &[("wood", 0, 7), ("green", 0, 9)],
-    // Not a fade's black.
-    accept: |look| look.back != [0, 0, 0, 255],
+    // The menus' own white and slate, not those of a fade or of another picture.
+    accept: |look| look.text == [238, 238, 238, 255] && look.back == [68, 68, 102, 255],
     ..StyleFacts::new(FONT_TILE, LAST_CODE, |code| if code > 0x20 { char::from_u32(code as u32) } else { None })
 };
+
+pub fn from_rom(rom: &[u8]) -> Option<Look> {
+    let part = |at: usize, long: usize| rom.get(at..)?.get(..long);
+    let mut tiles = vec![0; (LAST_CODE + 1) * 32];
+    tiles[FRAME_CODE * 32..][..6 * 32].copy_from_slice(part(FRAME_AT, 6 * 32)?);
+    let letters = &mut tiles[0x20 * 32..];
+    letters.copy_from_slice(part(LETTERS_AT, letters.len())?);
+    let line = tiles.len();
+    tiles.extend(part(LINE_AT, 32)?);
+    gamestyle::from_rom(&FACTS, &tiles, 0, line)
+}
 
 const SHEET: &str = "
 .wotes { display: flex; flex-direction: column; width: 100%; height: 100%; box-sizing: border-box; overflow: auto; font-size: calc(var(--mm) * 5.2); line-height: calc(var(--mm) * 6.4); color: #f1e6ce; }
@@ -98,3 +119,24 @@ const LOOK: &str = "
 ";
 
 pub const STYLE: Style = Style { sheets: &[SHEET], letters: [6.4, 7.6], look: &[LOOK] };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_look_comes_from_the_cartridge() {
+        let mut rom = vec![0; 0x4db00];
+        assert!(from_rom(&rom).is_none());
+        // Every letter is one white pixel in the top left corner of its slate tile.
+        rom[LETTERS_AT..][..(LAST_CODE - 0x1f) * 32].fill(0xdd);
+        (0..=LAST_CODE - 0x20).for_each(|n| rom[LETTERS_AT + n * 32] = 0xfd);
+        rom[FRAME_AT..][..6 * 32].fill(0x77);
+        for (n, word) in [(7, 0x04eeu16), (13, 0x0644), (15, 0x0eee)] {
+            rom[LINE_AT + n * 2..][..2].copy_from_slice(&word.to_be_bytes());
+        }
+        let look = from_rom(&rom).unwrap();
+        assert_eq!(look.letters.iter().find(|l| l.0 == 'A').unwrap().1[..2], [0x80, 0]);
+        assert_eq!((look.frame[0], look.frame[12 * 24 + 12]), (7, 13));
+    }
+}

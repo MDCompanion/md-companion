@@ -5,6 +5,10 @@ edition = "2021"
 license = "GPL-3.0-only"
 publish = false
 
+[features]
+# Accepts cartridges for the 32X. Not a default, or another crate that uses this one would switch it on in every build.
+mars = []
+
 [dependencies]
 crc32fast = "1.5"
 facts = { path = "../tools/convert" }

@@ -38,7 +38,7 @@ export const pagePanels: PagePanels<MapView<Status>> = {
         }
         if (drewAlready(box, view, size)) return;
         if (!view) {
-          box.replaceChildren(el("div", "", "Enter a stage to see your status."));
+          box.replaceChildren(el("div", "", "Enter a stage."));
           return;
         }
         box.replaceChildren(el("b", "", view.stage === 6 ? "Final battle" : "Stage " + view.stage));

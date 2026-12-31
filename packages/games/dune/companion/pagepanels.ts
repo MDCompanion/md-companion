@@ -92,8 +92,7 @@ export const DISPLAY_SETTINGS: readonly PanelDisplaySetting[] = [
       { value: "off", label: "Off" },
     ],
     normal: "on",
-    hint: () =>
-      "On, as the game: the Map panel shows only while the game's radar is on (an Outpost built and enough power). Off: the map at all times.",
+    hint: () => "Off shows the map even when your radar is down.",
     changed: (value) => {
       needsRadarFallback = value;
       keep(RADAR_KEY, value);

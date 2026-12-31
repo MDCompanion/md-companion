@@ -11,9 +11,9 @@ use shared::Bytes;
 use widescreen::{h_scroll, is_dark, v_scroll, Change, Layer, Line, Machine, Margins, Round, Scene, BLACK};
 
 /// The console's picture, and the line its window of four rows begins on.
-const WIDTH: i32 = 320;
+pub(crate) const WIDTH: i32 = 320;
 const HEIGHT: i32 = 224;
-const WINDOW: i32 = 192;
+pub(crate) const WINDOW: i32 = 192;
 /// In the window: the slots on each side that go to the edges, and the stone divider beside them that is repeated.
 const SIDE: usize = 96;
 const DIVIDER: usize = 8;

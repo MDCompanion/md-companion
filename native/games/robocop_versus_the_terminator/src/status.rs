@@ -58,6 +58,9 @@ pub struct Status {
     pub other: Gun,
     /// A gun lying in the picture now.
     pub near: Option<Gun>,
+    pickup_at: Option<i32>,
+    /// Only one pickup in view and three different guns.
+    pub(crate) switch_choice: bool,
 }
 say::fields!(Status { health, full, lives, hand, other, near });
 
@@ -95,25 +98,58 @@ pub fn mark_pixels(rom: &[u8], id: i32) -> Vec<Option<u32>> {
     (0..MARK * MARK).map(pixel).collect()
 }
 
+fn pickup(ram: &[u8], at: i32) -> Option<i32> {
+    let id = ram.u8(at) - FIRST_PICK_UP + 1;
+    let x = ram.u16(at + 2) - ram.u16(CAMERA_X);
+    let y = ram.u16(at + 4) - ram.u16(CAMERA_Y) - 0x100;
+    ((1..KINDS.len() as i32).contains(&id) && x > -16 && x < 320 && y > -32 && y < 224).then_some(id)
+}
+
+impl Seen {
+    /// A paused page can reopen before the next full read. Recheck only the
+    /// recorded pickup and the pair it was compared with, never search for a new one.
+    pub(crate) fn expire_offer(&mut self, ram: &[u8], guns: &[Gun]) {
+        let Some(game) = &mut self.game else { return };
+        let (Some(at), Some(near)) = (game.pickup_at, &game.near) else { return };
+        let hand = ram.u8(HAND);
+        if hand <= 1 {
+            let mine = ram.u8(GUNS + hand);
+            let spare = ram.u8(GUNS + (hand ^ 1));
+            if (mine, spare) != (game.hand.id, game.other.id) {
+                if let (Some(a), Some(b)) = (guns.get(mine as usize), guns.get(spare as usize)) {
+                    game.hand = a.clone();
+                    game.other = b.clone();
+                }
+            } else if pickup(ram, at) == Some(near.id) && (!game.switch_choice || (ram.u8(HEALTH) > 0 && ram.u8(FLIES) == 0)) {
+                return;
+            }
+        }
+        game.near = None;
+        game.switch_choice = false;
+    }
+}
+
 pub fn status(ram: &[u8], rom: &[u8]) -> Option<Status> {
     let (full, health) = (ram.u8(FULL_HEALTH), ram.u8(HEALTH));
     let shown = DISPLAY.iter().zip((SPRITES..).step_by(2)).all(|(&part, at)| ram.u16(at) == part);
     if full == 0 || health > full || !shown {
         return None;
     }
-    let hand = ram.u8(HAND) & 1;
+    let selected = ram.u8(HAND);
+    let hand = selected & 1;
     let (mine, other) = (ram.u8(GUNS + hand), ram.u8(GUNS + (hand ^ 1)));
     let kinds = KINDS.len() as i32;
     if mine >= kinds || other >= kinds {
         return None;
     }
-    let lies = |at: i32| {
-        let id = ram.u8(at) - FIRST_PICK_UP + 1;
-        let x = ram.u16(at + 2) - ram.u16(CAMERA_X);
-        let y = ram.u16(at + 4) - ram.u16(CAMERA_Y) - 0x100;
-        ((1..kinds).contains(&id) && x > -16 && x < 320 && y > -32 && y < 224).then_some(id)
-    };
-    let near = (0..THING_COUNT).filter_map(|i| lies(THINGS + i * THING_SIZE)).last();
+    let mut pickups = (0..THING_COUNT).map(|i| THINGS + i * THING_SIZE).filter_map(|at| Some((at, pickup(ram, at)?)));
+    let (pickup_at, near) = pickups.next_back().unzip();
+    let switch_choice = near.is_some_and(|id| id != mine && id != other)
+        && mine != other
+        && selected == hand
+        && health > 0
+        && ram.u8(FLIES) == 0
+        && pickups.next().is_none();
     Some(Status {
         health,
         full,
@@ -121,13 +157,15 @@ pub fn status(ram: &[u8], rom: &[u8]) -> Option<Status> {
         hand: gun(rom, mine),
         other: gun(rom, other),
         near: near.map(|id| gun(rom, id)),
+        pickup_at,
+        switch_choice,
     })
 }
 
 #[derive(Default)]
 pub struct Reader {
     /// Whether the cartridge is one that is read, once looked at.
-    known: Option<bool>,
+    pub(crate) known: Option<bool>,
 }
 
 impl View for Reader {

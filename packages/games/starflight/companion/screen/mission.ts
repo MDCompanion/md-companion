@@ -131,7 +131,7 @@ function leadsHtml(s: Scene): string {
     ? button(st.doneLeads ? "Hide finished" : `Finished ${finished}`, "doneLeads", {}, { cls: st.doneLeads ? "on" : "" })
     : "";
   if (!shown.length)
-    return `<div class="scroll"><b class="h">No open leads</b><p class="dim">Coordinates named in the game's messages appear here, nearest first.</p></div>${toggle ? `<div class="row acts">${toggle}</div>` : ""}`;
+    return `<div class="scroll"><b class="h">No open leads</b><p class="dim">Coordinates from messages appear nearest first.</p></div>${toggle ? `<div class="row acts">${toggle}</div>` : ""}`;
   return (
     `<div class="label row"><span class="grow">Nearest first</span><span>Away</span></div><div class="scroll gap tight" data-key="leads">${shown
       .map(

@@ -77,6 +77,8 @@ public final class MainActivity extends Activity implements InputManager.InputDe
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         Files.use(this);
+        Updates.use(this);
+        Stopped.use(this);
         DisplayManager displays = getSystemService(DisplayManager.class);
         float[] screens = SecondScreen.list(displays, Collections.emptySet());
         int own = getDisplay() == null ? Display.DEFAULT_DISPLAY : getDisplay().getDisplayId();
@@ -90,7 +92,7 @@ public final class MainActivity extends Activity implements InputManager.InputDe
 
         // Nothing is drawn before the saves of the versions up to 0.70 are copied, which can take some seconds.
         boolean bringing = new File(getDataDir(), "app_webview/Default").isDirectory() && !new File(getFilesDir(), "own/brought-over.kept1").exists();
-        if (state == null && bringing) Toast.makeText(this, "Bringing your saves over from the version before", Toast.LENGTH_LONG).show();
+        if (state == null && bringing) Toast.makeText(this, "Transferring saves from the previous version...", Toast.LENGTH_LONG).show();
 
         here = this;
         setVolumeControlStream(AudioManager.STREAM_MUSIC);
@@ -176,7 +178,8 @@ public final class MainActivity extends Activity implements InputManager.InputDe
         super.onWindowFocusChanged(focused);
         if (second == null) return;
         if (focused) Panel.hideBars(getWindow());
-        else Native.letGo();
+        // Also when the focus is back. The window on the second screen never takes it, so a touch there changes nothing.
+        Native.letGo();
         moved();
     }
 
@@ -204,6 +207,18 @@ public final class MainActivity extends Activity implements InputManager.InputDe
                 return;
         }
         if (here != null) here.follow();
+    }
+
+    /** Opens a page of the system's over the app. False if there is none, or the app is not open. */
+    static boolean show(Intent page) {
+        if (here == null) return false;
+        try {
+            here.startActivity(page);
+            return true;
+        } catch (ActivityNotFoundException | SecurityException e) {
+            Log.e("mdc", "the page was not opened: " + e.getClass().getSimpleName());
+            return false;
+        }
     }
 
     private boolean focusHeld;
@@ -260,6 +275,7 @@ public final class MainActivity extends Activity implements InputManager.InputDe
                 Files.keep(uri, kind == FOLDER_TO_WRITE);
             } catch (SecurityException e) {
                 Log.e("mdc", "the access to the folder was not kept");
+                Toast.makeText(this, "Couldn't keep access to that folder. Your previous selections are unchanged.", Toast.LENGTH_LONG).show();
                 uri = null;
             }
         }
@@ -319,7 +335,7 @@ public final class MainActivity extends Activity implements InputManager.InputDe
         }
         boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
         if (!isTyped(event)) {
-            return Native.key(event.getDeviceId(), event.getKeyCode(), down) || super.dispatchKeyEvent(event);
+            return Native.key(event.getDeviceId(), event.getKeyCode(), down, event.getRepeatCount() > 0) || super.dispatchKeyEvent(event);
         }
         if (typing != null && typing.isOpen()) {
             if (event.getKeyCode() != KeyEvent.KEYCODE_ESCAPE) return super.dispatchKeyEvent(event);

@@ -8,14 +8,15 @@ mod map;
 mod status;
 mod style;
 
-use crate::arms::{hunter_table, weapon_table};
+use crate::arms::{hunter_table, keeps_jewels, weapon_table};
 use crate::map::Reader;
-use art::{Land, LookWatch};
+use crate::sprites::has_sprite_layout;
+use art::Land;
 use mdpages::artmap::{Builder, Pace};
 use mdpages::compare::{draw, Scales};
 use mdpages::map::MapView;
 use mdpages::ui::{when, Gesture, Look, Page};
-use mdpages::{Act, Console, Entry, Game, Kept, Room, Style, Wanted};
+use mdpages::{Act, Console, Entry, Game, Kept, Now, Room, Style, Wanted};
 use shared::comparetable::CompareTable;
 use shared::watched::Watched;
 use shared::View;
@@ -39,10 +40,13 @@ const HOW: &str = "how";
 
 pub struct Pages {
     pub watched: Watched<Reader>,
-    look: LookWatch,
+    look: Option<Look>,
     land: Builder<Land>,
     view: MapView,
     whole: bool,
+    keeps_jewels: bool,
+    /// Whether the copy has the routines the map needs; not known before the first frame.
+    layout: Option<bool>,
     secrets: bool,
     how: bool,
 }
@@ -62,13 +66,21 @@ impl Pages {
     pub fn new(kept: &Kept, ratio: f32, run: u32) -> Pages {
         Pages {
             watched: Watched::new(Reader::default()),
-            look: LookWatch::new(kept),
+            look: None,
             land: Builder::new(Land::default(), Pace { rows: 8, ..Pace::default() }, run),
             view: MapView::new(ratio),
             whole: false,
+            keeps_jewels: false,
+            layout: None,
             secrets: kept.is_on(SECRETS, false),
             how: kept.is_on(HOW, false),
         }
+    }
+
+    /// The game's look from its cartridge, so that already the first words wear it.
+    pub fn with_rom(mut self, rom: &[u8]) -> Pages {
+        self.look = art::look(rom);
+        self
     }
 }
 
@@ -101,14 +113,27 @@ impl Game for Pages {
     const FIRST: &'static str = "map";
 
     fn after_frame(&mut self, c: &Console, _kept: &mut Kept) {
-        self.look.after_frame(c);
+        self.layout.get_or_insert_with(|| has_sprite_layout(c.rom));
         self.land.after_frame(c);
         View::after_frame(&mut self.watched.view, &Machine { rom: c.rom, ram: c.ram, vdp: c.vdp });
-        self.watched.after_frame(c);
+        if self.watched.after_frame(c) {
+            self.keeps_jewels = keeps_jewels(c.rom);
+        }
     }
 
     fn look(&self) -> Option<&Look> {
-        self.look.look()
+        self.look.as_ref()
+    }
+
+    fn added_now(&self, key: &str) -> Now {
+        let chosen = |on: bool| Now::Chosen(if on { "On" } else { "Off" }.into());
+        match key {
+            "panel-map" | "secrets" | "whole-map" | "map-return" if self.layout != Some(true) => Now::Absent,
+            "secrets" => chosen(self.secrets),
+            "how" => chosen(self.how),
+            "whole-map" => chosen(self.whole),
+            _ => Now::Unknown,
+        }
     }
 
     fn entries(&self) -> Vec<Entry> {
@@ -124,9 +149,9 @@ impl Game for Pages {
         let Some(v) = self.watched.seen() else { return };
         match id {
             "map" => self.map(p, v, room),
-            "weapons" if !v.status.on => empty(p, "Your weapon and the special items show as you play a stage."),
+            "weapons" if !v.status.on => empty(p, "Enter a stage to see weapons and special items."),
             "weapons" => p.el("div", &["cv-table"], |p| {
-                table(p, &weapon_table(&v.arms, self.secrets), room);
+                table(p, &weapon_table(&v.arms, self.secrets, self.keeps_jewels), room);
                 p.el("div", &["cv-taps"], |p| secrets_tap(p, self.secrets));
             }),
             "hunters" => p.el("div", &["cv-table"], |p| table(p, &hunter_table(v.hunter), room)),

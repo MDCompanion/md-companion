@@ -172,11 +172,18 @@ impl Reader {
     /// Another moment was loaded: how Asha came in is known only from a door seen as it happened.
     pub fn jumped(&mut self) {
         (self.doors, self.entered, self.left) = (Doors::default(), None, None);
+        self.previous = None;
+        self.last = Views::default();
     }
 
     /// To be called after every frame.
     pub fn watch(&mut self, ram: &[u8]) {
         self.doors.after_frame(ram);
+    }
+
+    /// The door watcher runs every frame, before the next read takes over the hold.
+    pub(crate) fn changing_rooms(&self) -> bool {
+        self.doors.leaving || self.left.is_some()
     }
 
     fn ways(&mut self, rom: &[u8], ram: &[u8], r: &Room) -> Vec<Way> {
@@ -246,7 +253,7 @@ impl Reader {
         self.last.compare = Choice::read(rom, ram, names);
         let room = Room::read(ram);
         if let Some(left) = self.left {
-            if !room.is_some_and(|r| r.playing) && self.last.map.is_some() && frame.saturating_sub(left) <= HOLD {
+            if !room.is_some_and(|r| r.playing) && frame.saturating_sub(left) <= HOLD {
                 self.previous = room.map(|r| r.key);
                 return;
             }

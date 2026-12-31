@@ -4,8 +4,9 @@
 use super::style::{button, Sight, P};
 use super::Ask;
 use crate::art::Art;
-use crate::romdata::{battle_leader, battle_name};
+use crate::romdata::{battle_leader, battle_name, tables_fit};
 use crate::story::{hints_now, recruits_now, step_now};
+use crate::unread;
 
 fn find(p: &mut P, s: &Sight, art: Option<Art>, name: &str, place: &str) {
     p.el("div", &["find"], |p| {
@@ -22,9 +23,6 @@ fn find(p: &mut P, s: &Sight, art: Option<Art>, name: &str, place: &str) {
 }
 
 pub fn goals(p: &mut P, s: &Sight) {
-    if !s.c.playing {
-        return p.say("p", &[], "The way on shows here once a game is under way.");
-    }
     let ram = &s.c.ram;
     let fighting = s.live().battle.as_ref().map(|b| b.index);
     p.el("div", &["goals"], |p| {
@@ -39,10 +37,10 @@ pub fn goals(p: &mut P, s: &Sight) {
                     step.way.iter().for_each(|way| p.say("div", &[], way));
                 }
                 if let Some(battle) = fighting.or(step.battle) {
-                    let won = if battle_leader(s.rom(), battle).is_some() { "their leader falls" } else { "every foe has fallen" };
+                    let leader = battle_leader(s.rom(), battle).is_some();
                     p.el("div", &["card"], |p| {
                         p.say("div", &["gold"], &format!("Battle {battle}: {}", battle_name(battle)));
-                        p.say("div", &[], &format!("Won when {won}, lost when {} falls.", s.member(0)));
+                        p.say("div", &[], &unread::won_and_lost(tables_fit(s.rom()), leader, &s.member(0)));
                     });
                 }
             }

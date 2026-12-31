@@ -91,12 +91,16 @@ fn rom_name(build: &Build, rom: &[u8], thing: usize) -> Option<String> {
 pub fn thing_names(build: &Build, rom: &[u8]) -> Option<Vec<String>> {
     rom_name(build, rom, 0x03)?;
     rom_name(build, rom, 0x2b)?;
-    let plain = |thing: usize| match thing {
+    Some((0..THINGS).map(|thing| rom_name(build, rom, thing).unwrap_or_else(|| plain(thing))).collect())
+}
+
+/// What stands for a name that cannot be read or written.
+pub fn plain(thing: usize) -> String {
+    match thing {
         0..0x20 => format!("{} {}", KINDS[thing >> 3], 8 - (thing & 7)),
         0x20..0x26 => format!("Magic {}", thing - 0x1f),
         _ => format!("Item {thing:X}"),
-    };
-    Some((0..THINGS).map(|thing| rom_name(build, rom, thing).unwrap_or_else(|| plain(thing))).collect())
+    }
 }
 
 /// The cartridge's price of a thing ($1D92: $60 to $65 are $20 to $25's).

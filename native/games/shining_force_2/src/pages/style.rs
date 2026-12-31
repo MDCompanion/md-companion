@@ -13,8 +13,8 @@ use mdpages::{Act, Room, Style};
 
 const SHEET: &str = "
 .sf { width: 100%; height: 100%; display: flex; flex-direction: column; gap: calc(var(--u) * 1.2); color: #eef1f6; font-size: calc(var(--u) * 4.4); line-height: 1.15; }
-.sf .where { flex: none; display: flex; align-items: baseline; justify-content: space-between; gap: calc(var(--u) * 3); min-height: calc(var(--u) * 6); white-space: nowrap; }
-.sf .where b { flex: 1; font-size: calc(var(--u) * 5.4); color: #f2cc6b; }
+.sf .where { flex: none; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 calc(var(--u) * 3); min-height: calc(var(--u) * 6); white-space: nowrap; }
+.sf .where b { flex: 1 1 auto;font-size: calc(var(--u) * 5.4); color: #f2cc6b; }
 .sf .body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: calc(var(--u) * 1.5); position: relative; }
 .sf .t5 { font-size: calc(var(--u) * 5.4); font-weight: 650; }
 .sf .t7 { font-size: calc(var(--u) * 7); font-weight: 700; line-height: 1; }

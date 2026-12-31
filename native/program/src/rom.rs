@@ -2,6 +2,7 @@
 //! Identifies a ROM: which game, which copy of it, and for which console. Any Mega Drive ROM can be played; known copies
 //! also get the game's own features.
 
+use crate::discs;
 use facts::{Cartridge, Game, Listed, Sample, Tweak};
 use sha1::{Digest, Sha1};
 use std::borrow::Cow;
@@ -42,13 +43,13 @@ fn text(rom: &[u8], at: usize, length: usize) -> String {
     text.trim_end().into()
 }
 
-/// False for discs and 32X games, which need hardware the engine does not have.
+/// Whether it is a cartridge for the Mega Drive, with or without a 32X. False for discs, which need hardware the engine does
+/// not have.
 pub fn is_mega_drive(rom: &[u8]) -> bool {
     if !(0x200..=8 << 20).contains(&rom.len()) || [0, 0x10].iter().any(|&at| rom[at..].starts_with(b"SEGADISCSYSTEM")) {
         return false;
     }
-    let system = text(rom, 0x100, 16);
-    system.contains("SEGA") && !system.contains("32X")
+    text(rom, 0x100, 16).contains("SEGA")
 }
 
 pub fn serial(rom: &[u8]) -> String {
@@ -101,16 +102,24 @@ pub struct Facts {
     pub cartridges: &'static [Cartridge],
     pub tweaks: &'static [Tweak],
     pub listed: &'static Listed,
+    /// The versions of its copies that get no widescreen, though the list says the game has it.
+    pub not_wide: &'static [&'static str],
 }
 
 impl Facts {
+    /// Whether the copy of this version has widescreen.
+    pub fn wide(&self, extras: bool, version: &str) -> bool {
+        extras && self.listed.wide && !self.not_wide.contains(&version)
+    }
+
     /// Names of the features for the list, the most valuable first. `extras`: this copy gets the ones that depend on it.
-    pub fn features(&self, extras: bool) -> Vec<&'static str> {
+    pub fn features(&self, extras: bool, version: &str) -> Vec<&'static str> {
         let all = [
-            (extras && self.listed.wide, "Widescreen"),
+            (self.wide(extras, version), "Widescreen"),
             (extras && self.listed.taps, "Touch"),
             (extras && !self.tweaks.is_empty(), "Tweaks"),
-            (!self.game.right_stick.0.is_empty(), "Right stick"),
+            // The tabs are no feature of the game.
+            (self.game.right_stick.0.iter().any(|(_, does)| !does.starts_with("panel")), "Right stick"),
             (extras && self.listed.pages, "Second screen"),
         ];
         all.into_iter().filter(|(has, _)| *has).map(|(_, word)| word).collect()
@@ -138,7 +147,10 @@ impl Console {
             "japan" => Console::Japan,
             _ => listed.unwrap_or_else(|| {
                 let regions: String = text(rom, 0x1f0, 16).chars().filter(char::is_ascii_alphanumeric).collect();
-                if regions == "E" || regions == "8" { Console::Europe } else { Console::Overseas }
+                // The newer form is a digit with a bit for each console: A is 50 Hz at home and overseas. A 32X game with
+                // it refuses to run at 60 Hz.
+                let only_50 = regions == "E" || regions == "8" || regions == "A" && text(rom, 0x100, 8) == "SEGA 32X";
+                if only_50 { Console::Europe } else { Console::Overseas }
             }),
         }
     }
@@ -271,6 +283,10 @@ fn recognise(cartridge: &Cartridge, rom: &[u8], serial: &str, sha: &str) -> Verd
     if let Some((order, (_, version))) = checked.find(|(_, (known, _))| *known == sha) {
         return Verdict::Is { known: Known::Verified, version: version.into(), extras: true, order };
     }
+    // A 32X cartridge needs its own picture. Never select a Mega Drive module from a similar serial.
+    if rom[0x100..].starts_with(b"SEGA 32X") {
+        return Verdict::Other;
+    }
     let ours = cartridge.codes.iter().any(|c| serial.contains(c));
     if !ours && !cartridge.other_codes.iter().any(|c| whole_number(serial, c)) {
         return Verdict::Other;
@@ -298,11 +314,22 @@ fn recognise(cartridge: &Cartridge, rom: &[u8], serial: &str, sha: &str) -> Verd
 }
 
 const NOT_A_GAME: &str = "not a Mega Drive ROM";
+/// Said of a Sega CD BIOS, which is no game, and of one that no disc can use.
+pub const A_BIOS: &str = "a Sega CD BIOS: it is used by itself when a Sega CD game starts";
+pub const A_BAD_BIOS: &str = "a Sega CD BIOS that can't be used: its checksum or region letter is wrong";
+/// Said of a cartridge for the 32X in a build without the feature `mars`.
+pub const A_32X_GAME: &str = "a 32X game, which the app does not play yet";
 
 /// Identifies a ROM, or says why it cannot be played.
 pub fn classify(games: &[Facts], rom: &[u8]) -> Result<Copy, String> {
+    if discs::is_bios(rom) {
+        return Err(if discs::bios(rom).is_some() { A_BIOS } else { A_BAD_BIOS }.into());
+    }
     if !is_mega_drive(rom) {
         return Err(NOT_A_GAME.into());
+    }
+    if cfg!(not(feature = "mars")) && text(rom, 0x100, 16).contains("32X") {
+        return Err(A_32X_GAME.into());
     }
     let (serial, sha) = (serial(rom), sha1(rom));
     // One product code can contain another, so a game that only rejects the ROM yields to one that recognises it.
@@ -361,7 +388,7 @@ fn note(facts: &Facts, version: &str, extras: bool) -> String {
         let word = version.bytes().all(|b| b.is_ascii_alphabetic());
         parts.push(if word { format!("{version} version") } else { version.into() });
     }
-    if !extras && !facts.features(true).is_empty() {
+    if !extras && !facts.features(true, version).is_empty() {
         parts.push("no widescreen or Tweaks".into());
     }
     parts.join(", ")

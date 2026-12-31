@@ -157,7 +157,7 @@ pub fn trail<'a>(pages: &'a Pages, seen: &'a Seen, room: Room<'a>, p: &mut P<'a>
     }
     p.el("div", &["shi"], |p| {
         let Some(camera) = seen.camera else {
-            return p.text("In a round, this page shows the map of the scene and where you went.");
+            return p.text("Start a round to see the map and your path.");
         };
         p.say("strong", &[], "Movement trail");
         p.drawing(&["room"], move |pen| {

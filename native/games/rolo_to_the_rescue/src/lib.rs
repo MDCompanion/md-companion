@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Rolo to the Rescue (Vectordean, 1992). Addresses were measured on the running game or read in its code.
 
+pub mod added;
 pub mod game;
 mod look;
 pub mod pages;

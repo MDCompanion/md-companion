@@ -598,7 +598,9 @@ impl<'a> Now<'a> {
             }
         };
         // The best of the gear for its money, else the most life for its money.
-        let mut gear: Vec<i32> = things.iter().copied().filter(|&id| change(id).is_some_and(|c| c.dir > 0)).collect();
+        // As on a thing's own card: nothing that a piece already owned equals.
+        let have = |id: i32| self.owned(kind_of(id)).iter().any(|&o| self.facts.worth(o) >= self.facts.worth(id));
+        let mut gear: Vec<i32> = things.iter().copied().filter(|&id| change(id).is_some_and(|c| c.dir > 0) && !have(id)).collect();
         gear.sort_by_key(|&id| price(id));
         let per = |id: i32| f64::from(GOODS.get(id).and_then(|g| g.life).unwrap_or(0)) / f64::from(price(id));
         let mut eat: Vec<i32> = things.iter().copied().filter(|&id| per(id) > 0.0).collect();
@@ -1073,6 +1075,18 @@ mod tests {
         assert_eq!((&*attack.now, &*attack.after, attack.dir), ("17", "30", 1));
         assert_eq!(found.table.rows[3].cells[0].after, "8");
         assert_eq!(gains.look(8 + STAYS + 4, &ram, &facts, &names), None);
+    }
+
+    #[test]
+    fn the_shelf_leaves_out_what_an_owned_piece_equals() {
+        let (facts, names) = (facts(), Names::default());
+        let mut ram = vec![0u8; 0x10000];
+        // The second sword is worn and the fourth owned too; the third is weaker than the fourth, the eighth is not.
+        ram[WORN as usize] = 1;
+        ram[OWNED as usize] = 0b1010;
+        let shop = Shop { room: 0, prices: vec![(SWORDS + 2, 100), (SWORDS + 7, 500)], asks: 0, no: 0 };
+        let shelf = Now::new(&ram, &facts, &names).shelf(&shop, &[SWORDS + 2, SWORDS + 7]);
+        assert!(shelf.table.verdict.starts_with(&format!("{} short", money(500))), "{}", shelf.table.verdict);
     }
 
     #[test]

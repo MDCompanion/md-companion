@@ -55,7 +55,7 @@ const map: PagePanel<MapView> = {
       root.replaceChildren(box);
     }
     if (!at || !art) {
-      box.replaceChildren(el("div", "wait", "The map shows here in a stage."));
+      box.replaceChildren(el("div", "wait", "Enter a stage."));
       return;
     }
     const s: Shown = states.get(root) ?? { key: "", loading: "", picture: null, map: null, width: 0 };

@@ -3,6 +3,8 @@
 //! and what each does; and his bag, with a tap to use a thing.
 
 mod draw;
+mod look;
+mod pins;
 
 use crate::memory::{BROTHER, BROTHERS};
 use crate::menu::{COMMAND, USE};
@@ -12,8 +14,8 @@ use mdpages::explored::Rect;
 use mdpages::fog::Fog;
 use mdpages::map::{Follow, Map, MapView, Open};
 use mdpages::sheet::Sheet;
-use mdpages::ui::{Gesture, Land, Own, Page, Unseen};
-use mdpages::{Act, Console, Entry, Game, Kept, Room, Style, Wish};
+use mdpages::ui::{Gesture, Land, Look, Own, Page, Unseen};
+use mdpages::{Act, Console, Entry, Game, Kept, Now, Room, Style, Wish};
 use shared::watched::Watched;
 use shared::Bytes;
 use std::rc::Rc;
@@ -24,7 +26,17 @@ const STYLE: &str = "
 .ft-row { flex: none; }
 .ft-fill { width: 100%; height: 100%; }
 .ft-room { flex: 1; min-height: 0; }
+.ft-bearing { flex: none; display: flex; align-items: center; gap: 0.4em; padding: 0.2em; background: #f4d8b4; color: #2e1200; font-size: calc(var(--mm) * 5.2); line-height: 1.15; }
+.ft-bearing span { flex: 1; min-width: 0; }
+.ft-pins { height: 100%; box-sizing: border-box; overflow-y: auto; display: flex; flex-direction: column; gap: 0.2em; padding: 0.2em; background: #d9ab78; }
+.ft-pins button, .ft-bearing button { flex: none; padding: 0.35em 0.6em; min-height: calc(var(--mm) * 10); border: 2px solid #e0a050; background: #4a2008; color: #fff; font-size: calc(var(--mm) * 5.2); line-height: 1.15; }
 .ft-wait { padding: 1em; font-size: calc(var(--mm) * 5.2); line-height: 1.4; }
+";
+/// In the game's style the letters and colours are the game's. Its letters are wide, so lines may wrap.
+const LOOK: &str = "
+.look .ft, .look .ft-wait { color: var(--gs-text); font-size: var(--gs-body); line-height: 1.4; }
+.look .ft-bearing, .look .ft-pins { background: var(--gs-back); color: var(--gs-text); font-size: var(--gs-body); }
+.look .ft-pins button, .look .ft-bearing button { border-radius: 0; border-color: var(--gs-gold); background: var(--gs-back); color: var(--gs-text); font-size: var(--gs-body); white-space: normal; }
 ";
 /// Pixels of the world across the map to begin with: ten of the game's pictures outside, five under a roof.
 const ACROSS: [f32; 2] = [3200.0, 1600.0];
@@ -46,6 +58,10 @@ pub enum Ask {
     Map,
     /// The button over the map.
     Top,
+    /// Open or close the list of discovered outdoor pins.
+    Pins(bool),
+    /// A place by its stable map id, or no destination.
+    Pin(Option<i32>),
     /// The next part of the bag.
     More,
 }
@@ -68,9 +84,15 @@ pub struct Pages {
     views: [MapView; 2],
     /// While he is under a roof: the player asked for the land.
     land_asked: bool,
+    /// Only for this view. Neither the choice nor the list travels with a save.
+    choosing: bool,
+    destination: Option<i32>,
     turned: usize,
     busy: bool,
     wish: Option<Wish>,
+    look: Option<Look>,
+    /// The cartridge has the tables the pages read.
+    known: bool,
 }
 
 impl Pages {
@@ -87,10 +109,20 @@ impl Pages {
             stale: true,
             next: 0,
             land_asked: false,
+            choosing: false,
+            destination: None,
             turned: 0,
             busy: false,
             wish: None,
+            look: None,
+            known: false,
         }
+    }
+
+    /// Takes the game's letters and colours from the cartridge, so that the pages have them from the first moment.
+    pub fn wear(&mut self, rom: &[u8]) {
+        self.look = look::from_rom(rom);
+        self.known = crate::known(rom);
     }
 
     fn world(&self) -> Option<&Rc<World>> {
@@ -174,21 +206,41 @@ impl Pages {
         let under = self.under(v);
         let which = usize::from(under);
         let Some(land) = &self.lands[which] else { return wait(p, "Unrolling the map…") };
-        let unit = room.unit;
+        let (unit, look) = (room.unit, room.look);
         let view = &self.views[which];
-        let words = if !view.following() {
-            Some("Back to me")
+        let mut pins = self.pins(world, v).peekable();
+        let available = pins.peek().is_some();
+        let choosing = available && self.choosing;
+        let destination = self.destination.and_then(|id| self.pins(world, v).find(|pin| pin.id == id));
+        let selected = destination.as_ref().map(|pin| pin.id);
+        let top = if !view.following() {
+            Some(("Back to me", Ask::Top))
+        } else if v.hero.y >= INSIDE_Y {
+            Some((if self.land_asked { "Indoors" } else { "The land" }, Ask::Top))
         } else {
-            (v.hero.y >= INSIDE_Y).then_some(if self.land_asked { "Indoors" } else { "The land" })
+            (available && !choosing).then_some(("Pins", Ask::Pins(true)))
         };
         let row = |height: i32| Own { height: Some(height as f32), ..Own::default() };
         p.el("div", &["ft"], |p| {
             p.sized("div", &["ft-row"], row(draw::top_high(draw::scale(unit))), |p| {
-                p.board(&["ft-fill"], words.map(|_| Act::Do(Ask::Top)), move |pen| {
-                    draw::top(&mut Sheet::new(pen, draw::PAPER), world, unit, v, words);
+                p.board(&["ft-fill"], top.map(|(_, ask)| Act::Do(ask)), move |pen| {
+                    draw::top(&mut Sheet::dressed(pen, draw::paper(look), look), world, look, unit, v, top, selected.is_some() || choosing);
                 });
             });
+            if choosing {
+                pins::bar(p, "Choose a pin. Distances are in a straight line.", "Cancel", Ask::Pins(false));
+            } else if let Some(pin) = destination {
+                pins::bar(p, &pin.bearing(v.hero), "Clear", Ask::Pin(None));
+            }
             p.el("div", &["ft-room"], |p| {
+                if choosing {
+                    p.el("div", &["ft-pins"], |p| {
+                        for pin in pins {
+                            p.button(&[], Act::Do(Ask::Pin(Some(pin.id))), |p| p.text(&pin.bearing(v.hero)));
+                        }
+                    });
+                    return;
+                }
                 p.grip(&["ft-fill"], Act::Do(Ask::Map), move |pen| {
                     let hero = if under || v.hero.y < INSIDE_Y { Some(v.hero) } else { v.outside };
                     let target = hero.map(|at| [at.x as f32, (at.y - if under { INSIDE_Y } else { 0 }) as f32]);
@@ -198,13 +250,13 @@ impl Pages {
                         unseen: self.unseen[which].as_ref(),
                         ..Map::new(if under { "under" } else { "land" }, land, target, open)
                     };
-                    view.draw(pen, room.now, &map, |pen, at| draw::marks(pen, at, unit, world, v, under));
+                    view.draw(pen, room.now, &map, |pen, at| draw::marks(pen, look, at, unit, world, v, under, selected));
                 });
             });
             p.sized("div", &["ft-row"], row(draw::commands_high(room.width as i32, unit)), |p| {
                 let busy = self.busy;
                 p.board(&["ft-fill"], draw::command_actions().map(Act::Do), move |pen| {
-                    draw::command_buttons(&mut Sheet::new(pen, draw::PAPER), world, unit, busy);
+                    draw::command_buttons(&mut Sheet::dressed(pen, draw::paper(look), look), world, look, unit, busy);
                 });
             });
         });
@@ -218,17 +270,25 @@ fn wait<'a>(p: &mut P<'a>, words: &str) {
 impl Game for Pages {
     type Ask = Ask;
 
-    const STYLE: Style = Style { sheets: &[STYLE], letters: [5.2, 6.0], look: &[] };
+    const STYLE: Style = Style { sheets: &[STYLE], letters: [5.2, 6.0], look: &[LOOK] };
 
     fn after_frame(&mut self, c: &Console, _kept: &mut Kept) {
         // At the title the next game has seen nothing yet.
-        if c.ram.u16(BROTHER) == 0 {
+        let title = c.ram.u16(BROTHER) == 0;
+        if title {
             (self.fog, self.outside, self.stale) = (Fog::default(), None, true);
         }
-        self.stale |= std::mem::replace(&mut self.next, c.frame + 1) != c.frame;
+        let jumped = std::mem::replace(&mut self.next, c.frame + 1) != c.frame;
+        self.stale |= jumped;
+        if jumped || title {
+            (self.choosing, self.destination) = (false, None);
+        }
         self.fog.frame(c.frame, None);
         if self.watched.after_frame(c) {
             self.explore();
+            if !self.watched.seen().is_some_and(pins::outdoors) {
+                self.choosing = false;
+            }
             let Some(world) = self.world().cloned() else { return };
             let found: Vec<Found> = self.reached(&world).map(|(id, at)| Found { id, x: at.x, y: at.y }).collect();
             let outside = self.outside;
@@ -243,6 +303,20 @@ impl Game for Pages {
         self.draw_up();
     }
 
+    fn look(&self) -> Option<&Look> {
+        self.look.as_ref()
+    }
+
+    fn added_now(&self, key: &str) -> Now {
+        match key {
+            // Without the tables every page only says to start a game.
+            _ if !self.known => Now::Absent,
+            "pins" => Now::Chosen(if self.destination.is_some() { "Set" } else { "None" }.into()),
+            "land" => Now::Chosen(if self.land_asked { "On" } else { "Off" }.into()),
+            _ => Now::Unknown,
+        }
+    }
+
     fn entries(&self) -> Vec<Entry> {
         let brother = self.watched.seen().and_then(|v| v.figures.as_ref()).map(|f| f.brother.to_string());
         let brother = brother.filter(|name| BROTHERS.contains(&name.as_str()) && !name.is_empty());
@@ -251,20 +325,20 @@ impl Game for Pages {
 
     fn page<'a>(&'a self, id: &str, room: Room<'a>, p: &mut P<'a>) {
         let started = self.watched.seen().filter(|v| v.on).zip(self.world().map(Rc::as_ref));
-        let Some((v, world)) = started else { return wait(p, "Start a game to see its map, your hero and the bag here.") };
-        let unit = room.unit;
+        let Some((v, world)) = started else { return wait(p, "Start a game.") };
+        let (unit, look) = (room.unit, room.look);
         match id {
             "map" => self.map(p, v, world, room),
             "hero" => {
                 if let Some(figures) = &v.figures {
-                    p.drawing(&["ft-fill"], move |pen| draw::hero(&mut Sheet::new(pen, draw::PAPER), world, unit, figures));
+                    p.drawing(&["ft-fill"], move |pen| draw::hero(&mut Sheet::dressed(pen, draw::paper(look), look), world, look, unit, figures));
                 }
             }
             _ => {
-                let bag = draw::bag_layout(v, room.height as i32, unit, self.turned);
+                let bag = draw::bag_layout(v, room.height as i32, unit, self.turned, room.look.is_some());
                 let actions: Vec<_> = bag.actions().map(Act::Do).collect();
                 let busy = self.busy;
-                p.board(&["ft-fill"], actions, move |pen| draw::bag(&mut Sheet::new(pen, draw::PAPER), world, unit, v, &bag, busy));
+                p.board(&["ft-fill"], actions, move |pen| draw::bag(&mut Sheet::dressed(pen, draw::paper(look), look), world, look, unit, v, &bag, busy));
             }
         }
     }
@@ -273,6 +347,11 @@ impl Game for Pages {
         match ask {
             Ask::Command(choice) => self.wish = Some(Wish::Press { what: COMMAND, numbers: [choice, 0] }),
             Ask::Use(item) => self.wish = Some(Wish::Press { what: USE, numbers: [item, 0] }),
+            Ask::Pins(open) => self.choosing = open,
+            Ask::Pin(id) => {
+                self.destination = id;
+                self.choosing = false;
+            }
             Ask::Top => {
                 let under = self.watched.seen().is_some_and(|v| self.under(v));
                 match &self.views[usize::from(under)] {
@@ -306,6 +385,7 @@ impl Game for Pages {
     }
 
     fn set_state(&mut self, state: &str, frame: u64) {
+        (self.choosing, self.destination) = (false, None);
         let mut parts = state.splitn(3, ' ');
         let [x, y] = [0; 2].map(|_| parts.next().and_then(|n| n.parse().ok()).unwrap_or(0));
         self.outside = (x != 0 || y != 0).then_some(Spot { x, y });

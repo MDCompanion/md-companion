@@ -16,10 +16,10 @@ use crate::reader::{layout_key, HzViews, Reader};
 pub use buy::Tab;
 use mdpages::artmap::{Builder, Facts, Pace};
 use mdpages::console::is_dark;
-use mdpages::gamestyle::{StyleFacts, StyleWatch};
+use mdpages::gamestyle::{self, StyleFacts, StyleWatch};
 use mdpages::map::MapView;
 use mdpages::ui::{Colour, Gesture, Look, Page, Tap};
-use mdpages::{Act, Console, Entry, Game, Kept, Room, Style, Wanted, Wish};
+use mdpages::{Act, Console, Entry, Game, Kept, Now, Room, Style, Wanted, Wish};
 use shared::{Bytes, View};
 use std::cell::Cell;
 
@@ -77,7 +77,7 @@ const BAD: Colour = [0xff, 0x9b, 0x3d, 255];
 /// palette line 1. Capitals are at their ASCII codes in colour 8 with a lit right edge in colour 3; the digits in those
 /// colours are not: "0" is $40, "1" to "8" are $18 to $1F and "9" is $3F. ASCII $30-$39 hold larger digits in colours 13
 /// and 12 (the menu's prices). The menu's own box has rules above and below and no sides, so the frame is the radar box
-/// under it. It shows only while the order menu is open: the look arrives the first time the player opens it.
+/// under it. It shows only while the order menu is open: until then the look is the one from the cartridge, without a frame.
 const LOOK: StyleFacts = StyleFacts {
     text: 8,
     back: 0,
@@ -96,6 +96,10 @@ const LOOK: StyleFacts = StyleFacts {
         _ => None,
     })
 };
+
+/// The same font in the cartridge, from code 0 on, and palette line 1 of a battle; in both editions.
+const LETTERS_AT: usize = 0x1fde0;
+const COLOURS_AT: usize = 0x20a00;
 
 /// The battlefield: one plane, which does not change in a battle.
 #[derive(Default)]
@@ -186,6 +190,17 @@ impl Pages {
         }
     }
 
+    /// The game's letters and colours from the cartridge, worn from the first words on. The frame comes with the game's own
+    /// menu, and from then on it is kept.
+    pub(crate) fn with_letters(mut self, rom: &[u8], kept: &Kept) -> Pages {
+        let facts = StyleFacts { frame_line: Some(1), ..LOOK };
+        if let Some(mut look) = gamestyle::from_rom(&facts, rom, LETTERS_AT, COLOURS_AT) {
+            gamestyle::recall_frame(&mut look, kept);
+            self.style.start_with(look);
+        }
+        self
+    }
+
     pub fn views(&self) -> Option<&HzViews> {
         self.views.as_ref()
     }
@@ -238,6 +253,12 @@ impl Game for Pages {
         if c.frame != self.frame + 1 {
             // The frame number jumped: a saved state was loaded, or the game was rewound.
             self.art.reset();
+            // A refusal from the discarded battle must not contradict the restored balance.
+            // Buyer reports it as text. Clear the cached copy too, even between reads.
+            if c.frame < self.frame && self.note.starts_with("Not enough money for ") {
+                self.note.clear();
+                self.tell();
+            }
             self.noted = c.frame;
         }
         self.frame = c.frame;
@@ -263,14 +284,39 @@ impl Game for Pages {
         self.style.look()
     }
 
+    fn added_now(&self, key: &str) -> Now {
+        let chosen = |on: bool| Now::Chosen(if on { "On" } else { "Off" }.into());
+        let named = |name: &str| Now::Chosen(name.into());
+        match key {
+            "tap-mode" => named(match self.mode {
+                Mode::Fly => "Fly",
+                Mode::Lift => "Lift",
+                Mode::Drop => "Drop",
+                Mode::Look => "Look",
+            }),
+            "tables" => named(match self.desk.tab {
+                Tab::Fight => "Fight",
+                Tab::Drive => "Drive",
+                Tab::Beats => "Beats",
+            }),
+            "explain" => chosen(self.explain),
+            "purse" => chosen(self.purse),
+            _ => Now::Unknown,
+        }
+    }
+
     fn entries(&self) -> Vec<Entry> {
         [("map", "Map"), ("buy", "Buy"), ("status", "Status")].map(|(id, title)| Entry::new(id, title)).into()
     }
 
     /// The order menu open: what the unit and the order under its cursor are.
     fn wanted(&self) -> Option<Wanted> {
+        if self.busy {
+            // An order given on the page is under way.
+            return Some(Wanted::STAY);
+        }
         let menu = self.views.as_ref().is_some_and(|v| v.battle.menu.is_some());
-        (menu && !self.busy).then_some(Wanted { page: "buy", scene: "" })
+        menu.then_some(Wanted { page: "buy", scene: "" })
     }
 
     fn page<'a>(&'a self, id: &str, room: Room<'a>, p: &mut P<'a>) {

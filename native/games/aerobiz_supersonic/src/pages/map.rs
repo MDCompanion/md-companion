@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! The Region page: every airline's routes within a region and the player's slots, on the game's own map.
 
-use super::{picker, plural, Ask, Pages, P};
+use super::{picker, plural, slot_counts, Ask, Pages, P};
 use crate::panels::{cities_of, Views, REGIONS};
 use mdpages::map::{At, Follow, Map, Open, Point};
 use mdpages::ui::{Colour, Pen};
@@ -31,15 +31,16 @@ pub fn region<'a>(p: &mut P<'a>, pages: &'a Pages, v: &'a Views, region: usize, 
             p.say("div", &[class], &line);
         }
     });
-    let note = if picture.is_some() {
-        "Tap a city for its sheet. Figures: your open slots there, as on the game's map."
-    } else {
-        "Tap a city for its sheet. The map shows once the game has shown this region."
-    };
-    p.say("div", &["note"], note);
+    if let Some(me) = v.player() {
+        let mut note = format!("Numbers show unused slots {} holds. Tap a city for details.", me.name);
+        if picture.is_none() {
+            note.push_str(" The map appears when the game shows this region.");
+        }
+        p.say("div", &["note"], &note);
+    }
 }
 
-/// Routes with both ends in the region, the cities, and the player's open slots. Lengths are the map's own dots.
+/// Routes with both ends in the region, the cities, and the player's unused slots. Lengths are the map's own dots.
 fn marks(pen: &mut Pen, at: &At, v: &Views, region: usize) {
     let dot = at.scale[0];
     let cities: Vec<i32> = cities_of(region).collect();
@@ -63,8 +64,11 @@ fn marks(pen: &mut Pen, at: &At, v: &Views, region: usize) {
         pen.circle(x, y, radius + dot / 2.0, 0.0, BLACK);
         pen.circle(x, y, radius - dot / 2.0, 0.0, home.map_or(CITY, |n| AIRLINE_COLOURS[n]));
         // The game's own map marks a city with the slots the player holds there and has not used.
-        let Some(mine) = v.airlines.get(me).and_then(|a| a.slots.iter().find(|s| s.city == c)) else { continue };
-        let (words, size) = ((mine.held - mine.used).to_string(), 8.0 * dot);
+        let Some((held, unused)) = v.airlines.get(me).and_then(|a| slot_counts(a, c)) else { continue };
+        if held == 0 {
+            continue;
+        }
+        let (words, size) = (unused.to_string(), 8.0 * dot);
         let wide = pen.width_of(&words, size);
         let (left, base) = (x - wide / 2.0, y + 11.0 * dot);
         pen.fill(left - dot, base - size * 0.8, wide + 2.0 * dot, size, BLACK);

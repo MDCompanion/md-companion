@@ -2,6 +2,7 @@
 //! Monster World IV (Westone, 1994). Addresses are the same in all fifteen known copies: the Japanese original, the official
 //! English releases and the fan translations.
 
+pub mod added;
 pub mod compare;
 pub mod door;
 pub mod doors;
@@ -16,7 +17,7 @@ pub mod status;
 pub mod view;
 pub mod wideview;
 
-use shared::pages::{Follows, Pages, Squares, HELPER};
+use shared::pages::{Follows, Pages, Squares, HELPER, THEME};
 use shared::Module;
 
 pub static MODULE: Module = Module {
@@ -32,10 +33,10 @@ pub static MODULE: Module = Module {
 };
 
 static PAGES: Pages = Pages {
-    rows: &[HELPER],
+    rows: &[THEME, HELPER],
     squares: Squares { left: false, top: false },
     open: |with| {
-        let game = pages::Pages::new(&with.kept, with.screen.ratio, with.run);
+        let game = pages::Pages::new(&with.kept, with.rom, with.screen.ratio, with.run);
         with.show(game)
     },
     earlier: Some(pages::earlier),

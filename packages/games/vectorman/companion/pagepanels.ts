@@ -150,7 +150,7 @@ function wordPage(id: string, title: string, key: (v: View) => unknown, draw: (p
       }
       const s = v.status;
       if (!s) {
-        if (!box.querySelector(".wait")) box.replaceChildren(el("div", "wait", "This page fills in once a day starts."));
+        if (!box.querySelector(".wait")) box.replaceChildren(el("div", "wait", "Start a day."));
         delete box.dataset.drawn;
         return;
       }
@@ -205,7 +205,7 @@ const mapPanel: PagePanel<View> = {
       }
     }
     if (!s || !key || !state.picture || state.key !== key) {
-      box.replaceChildren(el("div", "wait", s ? "Drawing the day" : "The map shows here once a day starts."));
+      box.replaceChildren(el("div", "wait", s ? "Drawing the day" : "Start a day to see the map."));
       state.map = null;
       return;
     }

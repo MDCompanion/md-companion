@@ -52,8 +52,8 @@ fn figures(p: &mut P, s: &StatusView) -> usize {
 pub fn status<'a, G: Of>(p: &mut P<'a>, s: Sight<'a, G>) {
     let legend = s.views.map.legend.as_deref().unwrap_or_default();
     p.el("div", &["strike list"], |p| match s.pages.line.and_then(|n| Some((n, legend.get(n)?))) {
-        Some((n, line)) => detail(p, s, n, line),
-        None => list(p, s),
+        Some((n, line)) if !line.is_hidden() => detail(p, s, n, line),
+        _ => list(p, s),
     });
 }
 

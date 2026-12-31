@@ -2,13 +2,15 @@
 //! The Race page: the whole track in the game's own art with every car on it, and the race and the challenge in words.
 //! Between the races it shows how the challenge stands.
 
-use crate::status::{Car, Reader, Seen, Status, LAST_RACE};
+use crate::look;
+use crate::status::{qualifying_place, Car, Reader, Seen, Status, LAST_RACE};
 use crate::track::{known_cartridge, road, track_entry, track_key, Road, RACING, TRACK, VEHICLE};
 use mdpages::artmap::{Builder, Facts, Pace, Picture};
 use mdpages::map::{At, Follow, Map, MapView, Open};
 use mdpages::nav::Wanted;
-use mdpages::ui::{small_width, Colour, Gesture, Own, Page, Pen, SMALL_HIGH};
-use mdpages::{Act, Console, Entry, Game, Kept, Room, Style};
+use mdpages::sheet::Sheet;
+use mdpages::ui::{contrast, Colour, Gesture, Look, Own, Page, Pen, SMALL_HIGH};
+use mdpages::{Act, Console, Entry, Game, Kept, Now, Room, Style};
 use shared::watched::Watched;
 use shared::Bytes;
 
@@ -40,8 +42,18 @@ const SOFT: Colour = rgb(0xdfe8ff);
 const GOLD: Colour = rgb(0xffd84a);
 const OUT: Colour = rgb(0xff9a8a);
 
+/// A colour of the look for what stands out; the words' own until the menu has shown it.
+fn stands(look: &Look, entry: usize) -> Colour {
+    Some(look.palette[entry]).filter(|c| c[3] != 0).unwrap_or(look.text)
+}
+
+/// A colour as a sheet takes it.
+fn hex(c: Colour) -> u32 {
+    u32::from_be_bytes([0, c[0], c[1], c[2]])
+}
+
 /// A disc in a car's colour with its place in the race on it; the player's has a white rim and is bigger.
-fn mark(pen: &mut Pen, x: f32, y: f32, r: f32, colour: i32, place: usize, yours: bool) {
+fn mark(pen: &mut Pen, look: Option<&Look>, x: f32, y: f32, r: f32, colour: i32, place: usize, yours: bool) {
     let (x, y) = (x.round(), y.round());
     let r = if yours { r * 1.2 } else { r }.round();
     let rim = (r * 0.16).round().max(1.0);
@@ -50,10 +62,11 @@ fn mark(pen: &mut Pen, x: f32, y: f32, r: f32, colour: i32, place: usize, yours:
         pen.circle(x, y, r + rim, 0.0, WHITE);
     }
     pen.circle(x, y, r - if yours { rim } else { 0.0 }, 0.0, CAR_COLOURS[colour as usize & 3]);
-    let k = (r * 1.25 / SMALL_HIGH as f32).floor().max(1.0);
+    let k = (r * 1.25 / SMALL_HIGH as f32).floor().max(1.0) as i32;
     let figure = place.to_string();
-    let wide = small_width(&figure) as f32 * k;
-    pen.small(&figure, x - (wide / 2.0).floor(), y - (3.5 * k).floor(), k, INK);
+    let mut s = Sheet::dressed_over(pen, look);
+    let wide = s.width(&figure, k);
+    s.text(&figure, x as i32 - wide / 2, y as i32 - 7 * k / 2, k, hex(INK));
 }
 
 /// An arrow head on the road, white with a dark rim. `turn` in radians, 0 to the right.
@@ -86,7 +99,7 @@ fn start_line(pen: &mut Pen, x: f32, y: f32, half: f32, turn: f32) {
 }
 
 /// Everything over the track's picture.
-fn marks(pen: &mut Pen, at: &At, seen: &Seen, unit: f32) {
+fn marks(pen: &mut Pen, look: Option<&Look>, at: &At, seen: &Seen, unit: f32) {
     let (Some(game), Some(corner)) = (&seen.game, seen.at) else { return };
     let scale = at.scale[0];
     for (i, arrow_at) in seen.arrows.iter().enumerate() {
@@ -103,20 +116,8 @@ fn marks(pen: &mut Pen, at: &At, seen: &Seen, unit: f32) {
     cars.sort_by_key(|(_, car)| car.car == 0);
     for (place, car) in cars {
         let [x, y] = at.to([(car.x - corner.x) as f32, (car.y - corner.y) as f32]);
-        mark(pen, x, y, 1.9 * unit, car.colour, place, car.car == 0);
+        mark(pen, look, x, y, 1.9 * unit, car.colour, place, car.car == 0);
     }
-}
-
-/// A line of words broken where it is too wide.
-fn broken(text: &str, wide: f32, k: f32) -> Vec<String> {
-    let mut lines: Vec<String> = Vec::new();
-    for word in text.split(' ') {
-        match lines.last_mut() {
-            Some(last) if small_width(&format!("{last} {word}")) as f32 * k <= wide => *last = format!("{last} {word}"),
-            _ => lines.push(word.into()),
-        }
-    }
-    lines
 }
 
 /// The title over the page: which race, and its name.
@@ -125,7 +126,7 @@ fn title(game: &Status) -> (String, String) {
     match (game.kind, game.race) {
         ("pair", _) => pair("Head to head", "Points, of 8"),
         ("bonus", _) => pair("Bonus race", "Beat the clock for a life"),
-        (_, 0) => pair("Qualifying race", "Come first to get in"),
+        (_, 0) => pair("Qualifying race", "Finish a lap in first place"),
         (_, LAST_RACE) => pair("The last race", "Win it to be champion"),
         (_, race) => (format!("Race {race} of {LAST_RACE}"), game.name.clone()),
     }
@@ -157,106 +158,143 @@ fn names(game: &Status, standing: &str) -> String {
         .join(", ")
 }
 
-/// Words one below the other from the top of the page.
+/// Words one below the other from the top of the page, in the look's letters if the page wears one.
 struct Column<'p, 'a> {
     pen: &'p mut Pen<'a>,
-    x: f32,
-    y: f32,
-    wide: f32,
-    gap: f32,
+    look: Option<&'p Look>,
+    x: i32,
+    y: i32,
+    wide: i32,
+    gap: i32,
     /// The dots of the letters, for words and for headings and figures.
-    word: f32,
-    head: f32,
+    word: i32,
+    head: i32,
+    /// The colours of words, quiet words, what stands out and who is out.
+    white: u32,
+    soft: u32,
+    gold: u32,
+    out: u32,
 }
 
 impl<'p, 'a> Column<'p, 'a> {
-    fn new(pen: &'p mut Pen<'a>, unit: f32, pad: f32) -> Self {
-        let wide = pen.width - pad * 2.0;
-        pen.fill(0.0, 0.0, pen.width, pen.height, BACK);
-        let (word, head) = ((unit * 0.56).round().max(1.0), (unit * 0.8).round().max(1.0));
-        Column { pen, x: pad, y: pad, wide, gap: (unit * 0.55).round(), word, head }
+    fn new(pen: &'p mut Pen<'a>, look: Option<&'p Look>, unit: f32, pad: f32) -> Self {
+        let wide = (pen.width - pad * 2.0) as i32;
+        pen.fill(0.0, 0.0, pen.width, pen.height, look.map_or(BACK, |l| l.back));
+        let (word, head) = ((unit * 0.56).round().max(1.0) as i32, (unit * 0.8).round().max(1.0) as i32);
+        let [white, soft, gold, out] = look.map_or([WHITE, SOFT, GOLD, OUT], |l| [l.text, l.text, stands(l, look::GOLD), stands(l, look::RED)]).map(hex);
+        let gap = (unit * 0.55).round() as i32;
+        Column { pen, look, x: pad as i32, y: pad as i32, wide, gap, word, head, white, soft, gold, out }
     }
-    fn space(&mut self, n: f32) {
+    fn sheet(&mut self) -> Sheet<'_, 'a> {
+        Sheet::dressed_over(self.pen, self.look)
+    }
+    fn space(&mut self, n: i32) {
         self.y += self.gap * n;
     }
-    fn words(&mut self, text: &str, k: f32, colour: Colour) {
-        for line in broken(text, self.wide, k) {
-            self.pen.small(&line, self.x, self.y, k, colour);
-            self.y += SMALL_HIGH as f32 * k + self.gap * 2.0;
+    fn words(&mut self, text: &str, k: i32, colour: u32) {
+        let (x, wide, step) = (self.x, self.wide, SMALL_HIGH * k + self.gap * 2);
+        let mut y = self.y;
+        let mut s = self.sheet();
+        for line in s.lines(text, k, wide) {
+            s.say(&line, x, y, wide, k, colour);
+            y += step;
         }
+        self.y = y;
     }
     /// Words with a figure in the headings' size at the right.
     fn figure(&mut self, text: &str, value: &str) {
-        let high = SMALL_HIGH as f32;
-        self.pen.small(text, self.x, self.y + (self.head - self.word) * high, self.word, SOFT);
-        self.pen.small(value, self.x + self.wide - small_width(value) as f32 * self.head, self.y, self.head, WHITE);
-        self.y += high * self.head + self.gap * 2.0;
+        let (x, y, wide, word, head, soft, white) = (self.x, self.y, self.wide, self.word, self.head, self.soft, self.white);
+        let mut s = self.sheet();
+        let across = s.width(value, head);
+        s.say(text, x, y + (head - word) * SMALL_HIGH, wide - across, word, soft);
+        s.say(value, x + wide - across, y, across, head, white);
+        self.y += SMALL_HIGH * head + self.gap * 2;
     }
 }
 
 /// The words beside the track during a race: the race, laps to go, the cars in their order, lives and what comes next.
-fn draw_race(pen: &mut Pen, game: &Status, unit: f32) {
+fn draw_race(pen: &mut Pen, look: Option<&Look>, game: &Status, unit: f32, place: Option<usize>) {
     let pad = (unit * 1.2).round();
-    let mut c = Column::new(pen, unit, pad);
-    let (word, head) = (c.word, c.head);
+    let mut c = Column::new(pen, look, unit, pad);
+    let (word, head, white, soft, gold) = (c.word, c.head, c.white, c.soft, c.gold);
     let (first, second) = title(game);
-    let size = if broken(&first, c.wide, head).len() > 1 { word } else { head };
-    c.words(&first, size, WHITE);
+    let wide = c.wide;
+    let size = if c.sheet().lines(&first, head, wide).len() > 1 { word } else { head };
+    c.words(&first, size, white);
     if !second.is_empty() {
-        c.words(&second, word, GOLD);
+        c.words(&second, word, gold);
     }
-    c.space(2.0);
+    c.space(2);
     if game.kind != "bonus" {
-        if game.kind != "pair" {
-            c.figure("Laps to go", &game.laps.to_string());
+        // Keep the player's place in one spot under the qualifying rule, even as the standings move.
+        if game.kind == "challenge" && game.race == 0 {
+            let line = match place {
+                Some(1) => "You lead",
+                Some(2) => "In 2nd",
+                Some(3) => "In 3rd",
+                Some(4) => "In 4th",
+                _ => "", // Leave the row clear until the standings catch up.
+            };
+            c.words(line, head, if place == Some(1) { gold } else { white });
+        } else if game.kind == "challenge" {
+            if game.laps == 1 {
+                c.words("Final lap", head, gold);
+            } else if game.laps > 1 {
+                c.figure("Laps to go", &game.laps.to_string());
+            }
         }
-        c.space(2.0);
+        c.space(2);
         let r = (unit * 1.9).round();
-        let high = (SMALL_HIGH as f32 * head + unit * 1.6).round();
-        let letters = (SMALL_HIGH as f32 * head / 2.0).floor();
+        let high = (SMALL_HIGH as f32 * head as f32 + unit * 1.6).round() as i32;
+        let letters = SMALL_HIGH * head / 2;
         for (i, car) in game.cars.iter().enumerate() {
-            let y = c.y + (high / 2.0).floor();
-            mark(c.pen, pad + (r * 1.5).round(), y, r, car.colour, i + 1, car.car == 0);
+            let y = c.y + high / 2;
+            mark(c.pen, c.look, pad + (r * 1.5).round(), y as f32, r, car.colour, i + 1, car.car == 0);
             let name = if car.name.is_empty() { CAR_WORDS[car.colour as usize & 3] } else { car.name };
-            c.pen.small(name, pad + (r * 3.6).round(), y - letters, head, if car.car == 0 { GOLD } else { WHITE });
+            let (left, right) = ((pad + (r * 3.6).round()) as i32, c.x + c.wide);
+            let mut s = c.sheet();
+            let mut end = right;
             if game.kind == "pair" {
                 let points = car.points.to_string();
-                c.pen.small(&points, c.pen.width - pad - small_width(&points) as f32 * head, y - letters, head, WHITE);
+                end -= s.width(&points, head);
+                s.say(&points, end, y - letters, right - end, head, white);
+                end -= head;
             }
+            s.say(name, left, y - letters, end - left, head, if car.car == 0 { gold } else { white });
             c.y += high;
         }
-        c.space(2.0);
+        c.space(2);
     }
     if game.kind != "pair" {
         c.figure("Lives", &game.lives.to_string());
     }
-    c.space(2.0);
+    c.space(2);
     for line in next(game) {
-        c.words(&line, word, SOFT);
+        c.words(&line, word, soft);
     }
 }
 
 /// Between the races: the state of the challenge and all eleven drivers.
-fn draw_challenge(pen: &mut Pen, game: &Status, unit: f32) {
-    let mut c = Column::new(pen, unit, (unit * 2.5).round());
-    let (word, head) = (c.word, c.head);
+fn draw_challenge(pen: &mut Pen, look: Option<&Look>, game: &Status, unit: f32) {
+    let mut c = Column::new(pen, look, unit, (unit * 2.5).round());
+    let (word, head, white, soft, gold, out) = (c.word, c.head, c.white, c.soft, c.gold, c.out);
     let (first, second) = title(game);
-    c.words(&first, head, WHITE);
+    c.words(&first, head, white);
     if !second.is_empty() {
-        c.words(&second, word, GOLD);
+        c.words(&second, word, gold);
     }
-    c.space(3.0);
-    c.words(&format!("Lives {}", game.lives), head, WHITE);
+    c.space(3);
+    c.words(&format!("Lives {}", game.lives), head, white);
     for line in next(game) {
-        c.words(&line, word, SOFT);
+        c.words(&line, word, soft);
     }
-    c.space(3.0);
-    for (label, standing, colour) in [("In the race", "racing", WHITE), ("Still to come", "waiting", WHITE), ("Out", "out", OUT)] {
+    c.space(3);
+    for (label, standing, colour) in [("In the race", "racing", white), ("Still to come", "waiting", white), ("Out", "out", out)] {
         let list = names(game, standing);
         if !list.is_empty() {
-            c.words(label, word, GOLD);
+            c.words(label, word, gold);
             c.words(&list, head, colour);
-            c.space(2.0);
+            c.space(2);
         }
     }
 }
@@ -307,8 +345,10 @@ pub struct RacePages {
     land: Builder<Ground>,
     view: MapView,
     known: bool,
-    /// The track that is up.
+    look: Option<Look>,
+    /// The track that matches both the current race and the last reading of the cars and arrows.
     up: String,
+    place: Option<usize>,
 }
 
 impl RacePages {
@@ -318,7 +358,26 @@ impl RacePages {
             land: Builder::new(Ground::default(), Pace::default(), run),
             view: MapView::new(ratio),
             known: known_cartridge(rom),
+            look: None,
             up: String::new(),
+            place: None,
+        }
+    }
+
+    /// With the game's own letters from the cartridge, before the first page shows.
+    pub fn with_rom(mut self, rom: &[u8]) -> Self {
+        self.look = look::read(rom);
+        self
+    }
+
+    /// Opens the page with the colours for what stands out that the menu showed the last time.
+    pub(crate) fn recall(&mut self, kept: &Kept) {
+        let Some((own, last)) = self.look.as_mut().zip(kept.get("look").and_then(Look::read)) else { return };
+        // An entry still clear has no contrast to speak of and stays as it is.
+        for entry in [look::GOLD, look::RED] {
+            if last.palette[entry][3] != 0 && contrast(last.palette[entry], own.back) >= 4.5 {
+                own.palette[entry] = last.palette[entry];
+            }
         }
     }
 
@@ -348,11 +407,11 @@ impl RacePages {
                     let target = yours.map(|car| [(car.x - corner[0]) as f32, (car.y - corner[1]) as f32]);
                     let mut map = Map::new(&made.key, &made.land, target, Open::Fit);
                     map.follow = Follow::After(3.0);
-                    self.view.draw(pen, room.now, &map, |pen, at| marks(pen, at, seen, unit));
+                    self.view.draw(pen, room.now, &map, |pen, at| marks(pen, room.look, at, seen, unit));
                 });
             });
             p.sized("div", &[if tall { "track" } else { "words" }], words, |p| {
-                p.drawing(&["fill"], move |pen| draw_race(pen, game, unit));
+                p.drawing(&["fill"], move |pen| draw_race(pen, room.look, game, unit, self.place));
             });
         });
     }
@@ -361,14 +420,36 @@ impl RacePages {
 impl Game for RacePages {
     type Ask = Ask;
 
-    const STYLE: Style = Style { sheets: &[STYLE], letters: [5.2, 6.4], look: &[] };
+    const STYLE: Style = Style { sheets: &[STYLE], letters: [5.2, 6.4], look: &[look::STYLE] };
+
+    fn look(&self) -> Option<&Look> {
+        self.look.as_ref()
+    }
 
     fn after_frame(&mut self, c: &Console, _kept: &mut Kept) {
+        let fresh = self.watched.after_frame(c);
         if self.known {
+            if let Some(own) = self.look.as_mut().filter(|_| c.frame % 30 == 0) {
+                look::ink(c.vdp, c.rom, own);
+            }
             self.land.after_frame(c);
-            self.up = track_key(c.ram);
+            let key = track_key(c.ram);
+            if c.ram.u8(RACING) == 0 || (!fresh && self.up != key) {
+                self.up.clear();
+            } else if fresh {
+                self.up = key;
+            }
+            self.place = if self.up.is_empty() {
+                None
+            } else {
+                self.seen().and_then(|s| s.game.as_ref()).and_then(|game| qualifying_place(game, c.ram))
+            };
         }
-        self.watched.after_frame(c);
+    }
+
+    fn added_now(&self, _key: &str) -> Now {
+        // Every entry is drawn from the known cartridge only.
+        if self.known { Now::Unknown } else { Now::Absent }
     }
 
     fn entries(&self) -> Vec<Entry> {
@@ -387,7 +468,7 @@ impl Game for RacePages {
         };
         if !game.racing {
             let unit = room.unit;
-            return p.el("div", &["machines"], |p| p.drawing(&["fill"], move |pen| draw_challenge(pen, game, unit)));
+            return p.el("div", &["machines"], |p| p.drawing(&["fill"], move |pen| draw_challenge(pen, room.look, game, unit)));
         }
         let own = self.land.picture().and_then(|made| made.key.split('#').next().map(|key| (key, made)));
         match own {
@@ -406,6 +487,8 @@ impl Game for RacePages {
 
     fn set_state(&mut self, _state: &str, _frame: u64) {
         self.land.reset();
+        self.up.clear();
+        self.place = None;
     }
 
     fn moving(&self, now: f64) -> bool {

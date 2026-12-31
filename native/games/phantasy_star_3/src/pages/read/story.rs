@@ -163,7 +163,7 @@ pub struct Worlds {
 }
 say::fields!(Worlds { here, tunnels, palaces, air, chests });
 
-/// The way to this world goes by bridges, missing in the first two generations.
+/// The bridges to this world are missing for Rhys and Ayn.
 const ELYSIUM: i32 = 5;
 
 /// `here`: the world the party was last known to be in.
@@ -171,11 +171,20 @@ pub fn worlds(rom: &[u8], ram: &[u8], cart: &Cart, here: i32) -> Option<Worlds> 
     if !event(ram, BEGUN) {
         return None;
     }
-    let bridges = ram.u16(GENERATION) >= 2;
+    let generation = ram.u16(GENERATION);
     let tunnel = |&(a, b, flag, what): &(i32, i32, i32, &'static str)| {
         let open = match flag {
-            0 => b != ELYSIUM || bridges,
+            0 => b != ELYSIUM || generation >= 2,
             _ => flag > 0 && opened(ram, flag),
+        };
+        // Name the source only on a route where the party can find it.
+        let what = match (flag, generation) {
+            (0x03, 0) => "Lyle's chest in the Island Cave holds the Sapphire.",
+            (0x5c, 1) => "Thea wears the Twins' Ruby.",
+            (0x5c, 2) => "Ryan wears the Twins' Ruby.",
+            (0x56, 1) => "Lyle's chest in Wren's cave holds the Dragon's Tear.",
+            (0x5d, 2 | 3 | 4 | 6) => "Laya wears the Mystery Star when she joins.",
+            _ => what,
         };
         Tunnel { a, b, open, what }
     };

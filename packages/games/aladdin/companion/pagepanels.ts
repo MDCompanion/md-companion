@@ -153,7 +153,7 @@ export const foesPanel: PagePanel<AladdinPanelView> = {
     if (!foes.length) {
       box.replaceChildren(
         el("h3", "", "No foe near"),
-        el("p", "", "When foes are near, this page says how many swings of the sword and how many apples each one takes."),
+        el("p", "", "See how many sword hits or apples each nearby foe takes."),
         el("p", "good", "Strike a thrown knife with the sword: it flies back at them."),
       );
       return;
@@ -179,7 +179,7 @@ export const guardianPanel: PagePanel<AladdinPanelView> = {
     const box = page(root, [g, shown.how], size);
     if (!box) return;
     if (!g) {
-      box.replaceChildren(el("p", "", "A guardian’s hits show here while you fight one."), el("span"));
+      box.replaceChildren(el("p", "", "Hits appear during guardian fights."), el("span"));
       return;
     }
     const pips = el("div", "al-pips");
@@ -238,7 +238,7 @@ export const pedlarPanel: PagePanel<AladdinPanelView> = {
     const box = page(root, t, size);
     if (!box) return;
     if (!t) {
-      box.replaceChildren(el("p", "", "The pedlar’s prices and the Genie’s bonus show here while you play."), el("span"));
+      box.replaceChildren(el("p", "", "Play to see the pedlar’s prices and the Genie’s bonus."), el("span"));
       return;
     }
     const cell = (text: string, cls = "") => el("b", cls, text);

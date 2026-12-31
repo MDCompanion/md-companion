@@ -5,6 +5,7 @@
 
 pub mod app;
 mod beside;
+mod bios;
 mod buttons;
 mod carrying;
 mod clock;
@@ -16,6 +17,7 @@ pub mod games;
 mod marks;
 mod notes;
 mod over;
+mod ownsize;
 pub mod older;
 mod pads;
 mod page;
@@ -26,6 +28,7 @@ mod record;
 mod roms;
 mod tree;
 mod tweaks;
+mod update;
 
 pub use panels::screen;
 

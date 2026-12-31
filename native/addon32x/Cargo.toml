@@ -1,0 +1,14 @@
+[package]
+name = "md32x"
+version = "0.1.0"
+edition = "2021"
+description = "The 32X add-on for the console in ../engine"
+license = "GPL-3.0-only"
+publish = false
+
+[dependencies]
+mdengine = { path = "../engine" }
+widescreen = { path = "../widescreen" }
+
+[dev-dependencies]
+mdstate = { path = "../state" }

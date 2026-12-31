@@ -18,9 +18,9 @@
 //! - No variable says which menu is open. The game's menus are nested calls, so the return addresses on the 68000's
 //!   stack in work RAM say which one is waiting, and a pointer beside the return address leads to the selected row.
 
-use crate::flags::TEMPLE_DONATIONS;
+use crate::flags::{MEMBERS, TEMPLE_DONATIONS};
 use crate::foes::{place_of, Foe, Item, Odds, Tables};
-use crate::panels::{bonus_of, skills_in, MemberView, CLASSES, PARTY, RECORD_BYTES};
+use crate::panels::{bonus_of, skills_in, MemberView, CLASSES, PARTY, PLACE_IN_PARTY, RECORD_BYTES};
 use crate::places::place_name;
 use crate::prices::{alignment_price, gold, healing_price, level_gain, training_price, PriceTables, TOWNS};
 use crate::spells::{caster_of, learnable, spell_at, spell_name, spell_tag};
@@ -423,7 +423,10 @@ fn cursor(ram: &[u8], x: i32) -> (i32, u32) {
 pub fn focus_of(ram: &[u8], members: i32, known: Option<Focus>) -> Option<Focus> {
     let before = known.map(|k| k.at);
     if ram.u32(0xcb0e) == 0x71ae && ram.u32(0xcaca) == 0x23d54 {
-        let member = ram.u8(0xcd38).min(members - 1);
+        let member = ram.u8(0xcd38);
+        if member >= members {
+            return None;
+        }
         // The row of the list beside the menu; None while another menu waits.
         let row = |x: i32, wait: u32| {
             (ram.u32(x) == wait).then(|| cursor(ram, x)).map(|(row, column)| if column == 15 { row - 20 } else { -1 })
@@ -436,12 +439,13 @@ pub fn focus_of(ram: &[u8], members: i32, known: Option<Focus>) -> Option<Focus>
                     Some(at @ At::Smith { .. }) if !(1..=6).contains(&mode) => at,
                     _ if !(1..=6).contains(&mode) => return None,
                     _ => {
-                        let was = match before {
-                            Some(At::Smith { mode: was, row }) if was == mode => row,
-                            _ => 0,
+                        // The menu beside the list can keep a known choice from this list.
+                        let row = match (row(0xca86, 0x18a50), before) {
+                            (Some(r @ 0..=5), _) => r,
+                            (None | Some(-1), Some(At::Smith { mode: was, row })) if was == mode => row,
+                            _ => return None,
                         };
-                        // On the menu beside the list (the next buyer, gather gold) the item stays the one looked at last.
-                        At::Smith { mode, row: row(0xca86, 0x18a50).filter(|r| (0..=5).contains(r)).unwrap_or(was) }
+                        At::Smith { mode, row }
                     }
                 }
             }
@@ -470,7 +474,7 @@ pub fn focus_of(ram: &[u8], members: i32, known: Option<Focus>) -> Option<Focus>
         }
         return match known {
             Some(Focus { member, at: At::Sheet { slot, worn, doing, .. } })
-                if ram.u32(0xbe5e) == 0xbe12 && ram.u32(0xbe18) == 0xc64e =>
+                if doing == "Trade" && ram.u32(0xbe5e) == 0xbe12 && ram.u32(0xbe18) == 0xc64e =>
             {
                 let to = cursor(ram, 0xbe18).0 - (15 - (members + 1) / 2);
                 let to = if (0..members).contains(&to) { to } else { -1 };
@@ -498,6 +502,8 @@ pub struct GearSource<'a> {
     pub ram: &'a [u8],
     pub town: i32,
     pub day: i32,
+    /// Item compare shows the party's worn gear and backpacks.
+    pub inventory_visible: bool,
     /// Show the bonuses and curses that the game does not reveal; the player switches this by tapping the table.
     pub told: bool,
 }
@@ -597,27 +603,34 @@ pub fn item_rows(tables: &Tables, alignments: &[i32], who: &[Wearer], thing: Thi
     ItemRows { heads: shown.iter().map(|f| f.head().to_string()).collect(), rows, fits, notes }
 }
 
-/// Who gains most by the item, in one line, and its tone: 1 good, 0 neutral, -1 bad.
-fn best_line(who: &[Wearer], fits: &[Fit], item: &Item) -> (String, i32) {
+/// Rank only the primary figure. An item can change other statistics too.
+fn best_line(who: &[Wearer], fits: &[Fit], item: &Item, hidden: bool) -> (String, i32) {
+    if !item.wearable {
+        return ("This item can't be equipped.".into(), 0);
+    }
+    if hidden {
+        return ("Hidden effects may change these figures.".into(), 0);
+    }
     let place = place_of(item.kind);
-    let figure = match place {
-        "hand" => Figure::Damage,
-        "missile" => Figure::Shot,
-        _ => Figure::Armour,
+    let (figure, stat) = match place {
+        "hand" => (Figure::Damage, "melee damage"),
+        "missile" => (Figure::Shot, "shot damage"),
+        _ => (Figure::Armour, "armour class"),
     };
     let can: Vec<_> = who.iter().zip(fits).filter(|(_, x)| x.no.is_empty()).map(|(w, x)| (&w.name[..], figure.worth(&x.after) - figure.worth(w))).collect();
     let names = |all: Vec<&str>| all.join(", ");
     let Some(best) = can.iter().map(|c| c.1).max() else {
-        return (if item.wearable { "Nobody in the party can wear it." } else { "Not worn: it works from the backpack." }.into(), 0);
+        return ("Nobody in the party can wear it.".into(), 0);
     };
     if place.is_empty() {
         (format!("Can wear it: {}.", names(can.iter().map(|c| c.0).collect())), 0)
     } else if best <= 0 {
-        ("Nobody gains by it.".into(), -1)
+        (format!("No increase in {stat}."), 0)
     } else if can.len() > 1 && can.iter().all(|c| c.1 == best) {
-        ("Everybody who can use it gains.".into(), 1)
+        (format!("Higher {stat} for everyone who can equip it."), 1)
     } else {
-        (format!("Gains most: {}.", names(can.iter().filter(|c| c.1 == best).map(|c| c.0).collect())), 1)
+        let best_names = names(can.iter().filter(|c| c.1 == best).map(|c| c.0).collect());
+        (format!("Biggest gain in {stat} for {best_names}."), 1)
     }
 }
 
@@ -638,7 +651,7 @@ fn smith_table(s: &GearSource, member: i32, mode: i32, row: i32, who: &[Wearer])
     if item.kind == "missile weapon" && who.iter().any(|w| w.job == ARCHER) {
         said.push("An Archer's shot takes its damage from the weapon in hand and the level, not from the bow.".into());
     }
-    let (verdict, tone) = best_line(who, &fits, item);
+    let (verdict, tone) = best_line(who, &fits, item, selling && !s.told);
     let table = CompareTable {
         title: with_plus(&item.name, plus),
         sub: item_words(item, plus),
@@ -711,37 +724,85 @@ fn secret_line(s: &GearSource, flags: i32) -> String {
     format!("{bonus}{only} Tap here to keep it secret.")
 }
 
+// A partial party can shift the recipient row and hide a second copy.
+fn inventory_known(s: &GearSource) -> bool {
+    s.inventory_visible
+        && s.ram.u8(MEMBERS) == s.party.len() as i32
+        && s.party.iter().enumerate().all(|(i, m)| {
+            !m.name.is_empty() && s.ram.u8(PARTY + i as i32 * RECORD_BYTES + PLACE_IN_PARTY) == i as i32
+        })
+}
+
+/// Count the base item, never a hidden bonus or curse.
+fn only_copy(s: &GearSource, item: &Item) -> bool {
+    if !inventory_known(s) {
+        return false;
+    }
+    let mut copies = 0;
+    for m in s.party {
+        for &id in m.pack.iter().chain(&m.worn) {
+            let Some(other) = s.tables.item(id) else { return false };
+            if id == item.index {
+                copies += 1;
+            } else if other.name.is_empty() || other.name.eq_ignore_ascii_case(&item.name) {
+                return false;
+            }
+        }
+    }
+    copies == 1
+}
+
 fn sheet_table(s: &GearSource, member: i32, at: (i32, bool, i32, &str), who: &[Wearer]) -> Option<MmCompare> {
     let (slot, worn, to, doing) = at;
     let owner = &who[member as usize];
-    let thing = if worn { owner.worn } else { owner.pack }[slot as usize];
+    let slots = if worn { &owner.worn } else { &owner.pack };
+    let &thing = slots.get(slot as usize)?;
     let item = s.tables.item(thing.id).filter(|_| thing.id != 0)?;
+    let discard = doing == "Discard";
+    if discard && (owner.name.is_empty() || item.name.is_empty()) {
+        return None;
+    }
     // The bonus of a worn item already shows in the member's figures.
     let flags = if worn || s.told { thing.flags } else { 0 };
     let marked = if to >= 0 { to } else { member };
     let ItemRows { heads, rows, fits, mut notes } =
         item_rows(s.tables, &s.counters.alignments, who, Thing { flags, ..thing }, marked, worn);
     let plus = plus_of(flags);
-    let whose = &who[marked as usize];
+    let whose = who.get(marked as usize)?;
     let no = &fits[marked as usize].no;
     let (verdict, tone) = if worn {
         (format!("{} takes it off.", owner.name), 0)
-    } else if no.is_empty() {
-        best_line(who, &fits, item)
-    } else if item.wearable {
+    } else if item.wearable && !no.is_empty() {
         (format!("{}: {no}.", whose.name), -1)
     } else {
-        ("Not worn: it works from the backpack.".into(), 0)
+        best_line(who, &fits, item, !s.told)
     };
     notes.push(use_words(item, s.spell_names));
     if !worn {
         notes.push(secret_line(s, thing.flags));
     }
+    let mut sub = item_words(item, plus);
+    let purse = if discard {
+        if only_copy(s, item) {
+            sub.insert_str(0, "Only copy in the party. ");
+        }
+        format!("{}. {}, pack slot {}", member + 1, owner.name, slot + 1)
+    } else {
+        format!("{} {} it", owner.name, if worn { "wears" } else { "carries" })
+    };
+    let price = if to < 0 {
+        doing.into()
+    } else if doing == "Trade" && !worn && to != member && !item.name.trim().is_empty() && inventory_known(s) {
+        let used = whose.pack.iter().filter(|p| p.id != 0).count();
+        format!("to {}. {}, pack {used}/{}", to + 1, whose.name, whose.pack.len())
+    } else {
+        format!("to {}", whose.name)
+    };
     let table = CompareTable {
         title: with_plus(&item.name, plus),
-        sub: item_words(item, plus),
-        price: if to >= 0 { format!("to {}", whose.name) } else { doing.into() },
-        purse: format!("{} {} it", owner.name, if worn { "wears" } else { "carries" }),
+        sub,
+        price,
+        purse,
         layout: "many",
         heads,
         rows,

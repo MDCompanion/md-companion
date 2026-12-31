@@ -6,6 +6,7 @@ mod map;
 mod sheets;
 
 use crate::art::{Ground, Portraits};
+use crate::cart::POWER;
 use crate::look::Watch;
 use crate::shop::{Compare, Kind, Place};
 use crate::view::{Guide, Reader, Views};
@@ -13,11 +14,12 @@ use mdpages::artmap::{Builder, Pace};
 use mdpages::beside::{Helper, Note, Rect};
 use mdpages::map::MapView;
 use mdpages::ui::{Gesture, Look, Page};
-use mdpages::{Act, Console, Entry, Game, Kept, Room, Style, Wanted};
+use mdpages::{Act, Console, Entry, Game, Kept, Now, Room, Style, Wanted};
 use shared::opened::Opened;
 use shared::pages::Follows;
 use shared::watched::Watched;
 use shared::writer::{Letters, Writer};
+use shared::Bytes;
 
 /// What can be pressed.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -47,6 +49,7 @@ const STYLE: &str = "
 .ys .list { display: grid; grid-template-columns: 1fr 1fr; gap: calc(var(--mm) * 0.7) 1em; }
 .ys .entry { display: flex; gap: 0.3em; }
 .ys .way { color: #ffe25b; }
+.ys .shut { color: #ff8a7a; }
 .ys .chest, .ys .next { color: #5dff8a; }
 .ys .bar { display: flex; gap: calc(var(--mm) * 1.5); }
 .ys button { min-height: calc(var(--mm) * 12); padding: 0 calc(var(--mm) * 2); align-items: center; justify-content: center; color: #ffffff; background: #0b3a2c; border: 2px solid #ffffff; border-radius: calc(var(--mm) * 1); white-space: nowrap; }
@@ -98,6 +101,12 @@ impl Pages {
         }
     }
 
+    /// The game's look from its cartridge, so that already the first words wear it.
+    pub fn with_rom(mut self, rom: &[u8]) -> Pages {
+        self.style.start_with(rom);
+        self
+    }
+
     pub fn watched(&self) -> &Watched<Reader> {
         &self.watched
     }
@@ -122,7 +131,7 @@ fn note(p: &mut P, words: &str) {
 }
 
 fn status<'a>(p: &mut P<'a>, v: &'a Views) {
-    let Some(status) = &v.status else { return note(p, "Start a game to see Adol’s status.") };
+    let Some(status) = &v.status else { return note(p, "Start a game.") };
     p.el("div", &["ys status"], |p| {
         p.say("div", &["name"], &format!("Adol, level {}", status.level));
         let next = v.to_next.map(|to_next| (format!("To level {}", status.level + 1), to_next.to_string()));
@@ -185,7 +194,16 @@ impl Game for Pages {
             self.drawn = picture.key.clone();
             self.differs = true;
         }
-        if self.watched.after_frame(c) && self.last.as_ref() != self.watched.seen() {
+        let mut read = self.watched.after_frame(c);
+        let guardian = self.watched.seen().and_then(|v| v.foes.as_ref()?.guardian.as_ref());
+        if !read && guardian.is_some_and(|g| g.at_zero.is_some()) && c.ram.u16(POWER) == 0 {
+            let foes = self.watched.view.current_foes(c.ram);
+            if let Some(v) = self.watched.seen_mut() {
+                v.foes = foes;
+                read = true;
+            }
+        }
+        if read && self.last.as_ref() != self.watched.seen() {
             self.last = self.watched.seen().cloned();
             self.differs = true;
         }
@@ -193,6 +211,23 @@ impl Game for Pages {
 
     fn look(&self) -> Option<&Look> {
         self.style.look.as_ref()
+    }
+
+    fn added_now(&self, key: &str) -> Now {
+        // All but Status is drawn from the tables of a known cartridge.
+        if key != "panel-status" && !self.watched.view.knows() {
+            return Now::Absent;
+        }
+        let guide = self.watched.view.guide;
+        let chosen = |on: bool| Now::Chosen(if on { "On" } else { "Off" }.into());
+        match key {
+            "marks" => chosen(guide.marks),
+            "whole" => chosen(guide.whole),
+            "how" => chosen(guide.how),
+            "missed" => chosen(guide.missed),
+            "all-rings" => chosen(guide.rings),
+            _ => Now::Unknown,
+        }
     }
 
     fn entries(&self) -> Vec<Entry> {
@@ -235,9 +270,11 @@ impl Game for Pages {
             ("compare", Some(offer)) => compare(p, s, offer),
             ("status", _) => status(p, v),
             ("map", _) => map::map(p, s),
-            ("foes", _) => match &v.foes {
-                Some(foes) => written(p, s, &[], move |w| sheets::foes(w, foes, &self.portraits)),
-                None => note(p, sheets::START),
+            ("foes", _) => match (&v.foes, &v.rings) {
+                (Some(foes), Some(rings)) => {
+                    written(p, s, &[], move |w| sheets::foes(w, foes, rings.power, &self.portraits))
+                }
+                _ => note(p, sheets::START),
             },
             ("rings", _) => match &v.rings {
                 Some(rings) => {

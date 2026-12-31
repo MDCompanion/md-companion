@@ -15,7 +15,7 @@ pub struct Stretch {
     pub name: &'static str,
     /// The steps that lead to the battle.
     pub way: &'static [&'static str],
-    /// What helps in it, and another way through.
+    /// Tactical advice, separate from the victory conditions.
     pub fight: &'static [&'static str],
 }
 
@@ -60,20 +60,26 @@ static LEADERS: Table<i32, &[i32]> = Table(&[
     (29, &[0]),
     (30, &[0, 1, 2]),
 ]);
-/// Who that is, in words.
-static WHO: Table<i32, &str> = Table(&[
+/// Include the alternative route only where Max can finish without clearing the field.
+static VICTORY: Table<i32, &str> = Table(&[
     (1, "the Rune Knight"),
+    (2, "every foe or bring Max into Guardiana"),
+    (3, "every foe or bring Max into Alterone"),
+    (5, "every foe or bring Max into Manarina"),
     (6, "the Skeleton"),
     (7, "the Marionette"),
     (9, "the Master Mage"),
+    (10, "every foe or bring Max onto the bridge"),
     (11, "the Silver Knight"),
     (12, "Elliott"),
-    (13, "the Hellhound and the Artillery at the doors"),
+    (13, "both the Hellhound and the Artillery at the doors"),
     (14, "Balbazak"),
     (16, "the Master Mage"),
-    (18, "the Durahan"),
+    (18, "the Durahan or bring Max into Dragonia"),
     (19, "Kane"),
+    (20, "every foe or bring Max to the Demon Castle"),
     (21, "Mishaela"),
+    (22, "every foe or bring Max into the tower"),
     (23, "the Demon Master"),
     (24, "Chaos"),
     (25, "the Armed Skeleton at the gate"),
@@ -105,12 +111,12 @@ pub static BATTLES: &[Stretch] = &[
     Stretch {
         name: "The road home",
         way: &["Leave the gate by the south road."],
-        fight: &["The south road is broken: go north around the mountains, then west.", "Or bring Max into Guardiana."],
+        fight: &["The south road is broken. Go north around the mountains, then west."],
     },
     Stretch {
         name: "The road to Alterone",
         way: &["In Guardiana go north into the castle.", "Leave by the south gate and turn to Alterone in the north."],
-        fight: &["Meet the bats first: they come ahead of the rest.", "Or bring Max into Alterone."],
+        fight: &["Meet the bats first. They come ahead of the rest."],
     },
     Stretch {
         name: "Alterone",
@@ -124,7 +130,7 @@ pub static BATTLES: &[Stretch] = &[
     Stretch {
         name: "To Manarina",
         way: &["In Rindo see the mayor in the north of town, then leave by the south."],
-        fight: &["Stand apart against the mages and strike the zombies first.", "Or bring Max into Manarina."],
+        fight: &["Stand apart against the mages and strike the zombies first."],
     },
     Stretch {
         name: "The Cavern of Darkness",
@@ -160,7 +166,7 @@ pub static BATTLES: &[Stretch] = &[
             "Take the Moon Stone from the quarry's cave to the first house back in Bustoke. It becomes the Lunar Dew.",
             "Leave town by the stairs near the entrance, east and northeast.",
         ],
-        fight: &["Fell the Dark Priests early: they heal.", "Or bring Max onto the bridge."],
+        fight: &["Fell the Dark Priests early. They heal."],
     },
     Stretch {
         name: "The Laser Eye",
@@ -175,7 +181,7 @@ pub static BATTLES: &[Stretch] = &[
     Stretch {
         name: "Uranbatol's gate",
         way: &["Go into Pao again and see the queen's wagon in the east.", "Follow the road to Uranbatol."],
-        fight: &["Two foes hold the doors: the Hellhound and the Artillery beside them."],
+        fight: &[],
     },
     Stretch {
         name: "Uranbatol's dock",
@@ -207,7 +213,7 @@ pub static BATTLES: &[Stretch] = &[
     Stretch {
         name: "To Dragonia",
         way: &["In Rudo talk to Karin in the north house.", "The boy by the two boulders lets you out."],
-        fight: &["Or bring Max into Dragonia."],
+        fight: &[],
     },
     Stretch {
         name: "Dragonia",
@@ -220,7 +226,7 @@ pub static BATTLES: &[Stretch] = &[
             "Open the shrine in Dragonia and go down.",
             "In Rudo talk to Karin, then to Krin in the house on the left, then to Karin again.",
         ],
-        fight: &["Or bring Max to the Demon Castle."],
+        fight: &[],
     },
     Stretch {
         name: "The Demon Castle",
@@ -234,7 +240,7 @@ pub static BATTLES: &[Stretch] = &[
             "In the cell search the bars and talk to Boken.",
             "See the king, then the man in bed, and leave town by the east.",
         ],
-        fight: &["Or bring Max into the tower."],
+        fight: &[],
     },
     Stretch {
         name: "The Tower of the Ancients",
@@ -391,7 +397,7 @@ pub fn leaders_of(battle: i32) -> &'static [i32] {
 }
 
 pub fn win_words(battle: i32) -> String {
-    format!("Win: defeat {}.", WHO.get(battle).copied().unwrap_or("every foe"))
+    format!("To win, defeat {}.", VICTORY.get(battle).copied().unwrap_or("every foe"))
 }
 
 /// The next step in the first chapter, where the game leaves the player to find it.
@@ -418,7 +424,7 @@ pub fn next_step(ram: &[u8]) -> Option<&'static str> {
 pub fn objective(ram: &[u8]) -> Option<&'static str> {
     match [0, 1, 3].map(|i| ram.u8(CHAPTER + i)) {
         [1, 1, 0] => Some("Defeat the Rune Knight at the gate."),
-        [1, 0, 1] => Some("Go north around the mountains, then west to Guardiana."),
+        [1, 0, 1] => Some("Take Max north around the mountains, then west into Guardiana, or defeat every foe."),
         _ => None,
     }
 }

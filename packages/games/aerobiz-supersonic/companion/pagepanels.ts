@@ -46,7 +46,7 @@ const STYLE = `
   .aero .key { display: flex; flex-direction: column; }
 `;
 
-const WAITING = "Start or continue a game to see the airlines.";
+const WAITING = "Start or continue a game.";
 
 function box(root: HTMLElement, kind: string): HTMLElement {
   let b = root.querySelector<HTMLElement>(`.aero.${kind}`);
@@ -410,8 +410,8 @@ const regionPanel: PagePanel<AeroPanelViews> = {
       key.append(item);
     });
     const note = picture
-      ? "Tap a city for its sheet. Figures: your open slots there, as on the game's map."
-      : "Tap a city for its sheet. The map shows once the game has shown this region.";
+      ? "Numbers show your open slots. Tap a city for details."
+      : "Tap a city for details. View this region in the game to see its map.";
     b.replaceChildren(pick, canvas, key, el("div", "note", note));
   },
 };

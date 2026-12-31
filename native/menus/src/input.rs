@@ -23,6 +23,23 @@ fn on(button: &str, does: impl Into<String>) -> Control {
     (vec![button.into()], does.into())
 }
 
+/// The controller legends with the letters printed on a Retroid Pocket Duo; see `keys::pad_name`.
+pub fn printed(mut controls: Vec<Control>, duo_letters: bool) -> Vec<Control> {
+    if duo_letters {
+        for button in controls.iter_mut().flat_map(|(buttons, _)| buttons) {
+            let other = match button.as_str() {
+                "A" => "B",
+                "B" => "A",
+                "X" => "Y",
+                "Y" => "X",
+                _ => continue,
+            };
+            *button = other.into();
+        }
+    }
+    controls
+}
+
 fn say(words: impl Into<String>) -> Control {
     (Vec::new(), words.into())
 }
@@ -50,7 +67,7 @@ pub fn menu_controls(menu: &Menu, page: &Page, input: InputMethod) -> Vec<Contro
     }
     let go = either("Enter", "A");
     let sides = |does: &str| if keys { (vec!["←".into(), "→".into()], does.to_string()) } else { on("‹ ›", does) };
-    let back = on(&either("Esc", "B"), if menu.at_tab().is_some() { "Back to the game" } else { "Back" });
+    let back = on(&either("Esc", "B"), if menu.at_tab().is_some() { "Resume" } else { "Back" });
     let row = menu.focused(page).map(|n| &page.rows[n]);
     match menu.zone() {
         Zone::Tabs => vec![sides("Tabs"), on(&go, "Open"), back],
@@ -81,28 +98,28 @@ pub fn list_controls(list: &GameList, input: InputMethod) -> Vec<Control> {
     let by_name = list.sort() == "title";
     let mut out = Vec::new();
     match input {
-        InputMethod::Finger if some => out.extend([say("Tap a game to play"), say("Hold a game to remove it")]),
+        InputMethod::Finger if some => out.push(say("Hold a game to remove it")),
         InputMethod::Finger => {}
         InputMethod::Keys | InputMethod::Mouse => {
             let plays = some.then(|| say("Enter plays"));
             match list.mode {
-                Mode::Letters => return vec![say("Arrows move"), say("Enter types the letter"), say("Esc closes the search")],
+                Mode::Letters => return vec![say("Arrows move"), say("Enter to type"), say("Esc closes search")],
                 Mode::Found => {
                     out.extend(plays);
-                    out.push(say("Esc goes back to the letters"));
+                    out.push(say("Esc returns to letters"));
                 }
                 Mode::Typing => {
                     out.extend(plays);
                     out.extend(some.then(|| say("Right-click removes")));
-                    out.push(say("Esc closes the search"));
+                    out.push(say("Esc closes search"));
                 }
                 Mode::List => {
                     out.extend((games > 0).then(|| say("Type to search")));
                     out.extend(plays);
                     out.extend(some.then(|| say("Delete or right-click removes")));
-                    out.push(say("Esc opens the menu"));
-                    out.extend((list.categories().len() > 1).then(|| say("Left and Right change category")));
-                    out.extend((list.rows().len() > list.page).then(|| say("Page Up and Page Down jump a page")));
+                    out.push(say("Esc opens menu"));
+                    out.extend((list.categories().len() > 1).then(|| say("Left/right changes category")));
+                    out.extend((list.rows().len() > list.page).then(|| say("PgUp/PgDn scroll")));
                 }
             }
         }
@@ -113,7 +130,7 @@ pub fn list_controls(list: &GameList, input: InputMethod) -> Vec<Control> {
                 Mode::Letters => {
                     let types = if letter_key(list.key.0, list.key.1) == "Delete" { "Delete" } else { "Type" };
                     out.extend([on("D-pad", "Move"), on("A", types)]);
-                    out.extend(some.then(|| on("Start", "To the games")));
+                    out.extend(some.then(|| on("Start", "Games")));
                     out.push(on("B", "Close"));
                 }
                 Mode::Found => out.extend(play.into_iter().chain(remove).chain([on("B", "Letters")])),
@@ -137,9 +154,9 @@ pub fn sheet_controls(form: &Form, sheet: &Sheet, at: usize, letters: Option<&Ga
     if let Some(letters) = letters {
         let types = if letter_key(letters.key.0, letters.key.1) == "Delete" { "Delete" } else { "Type" };
         return match input {
-            InputMethod::Pad => vec![on("D-pad", "Move"), on("A", types), on("Start", "To the files"), on("B", "Close")],
-            InputMethod::Finger => vec![say("Tap a letter")],
-            _ => vec![say("Type to narrow the list"), say("Esc closes the letters")],
+            InputMethod::Pad => vec![on("D-pad", "Move"), on("A", types), on("Start", "Files"), on("B", "Close")],
+            InputMethod::Finger => Vec::new(),
+            _ => vec![say("Type to filter"), say("Esc closes letters")],
         };
     }
     let line = sheet.line(at);
@@ -156,16 +173,16 @@ pub fn sheet_controls(form: &Form, sheet: &Sheet, at: usize, letters: Option<&Ga
     let mut out = Vec::new();
     match input {
         InputMethod::Finger if reads => out.push(say("Drag to scroll")),
-        InputMethod::Finger => out.push(say(if ticks.is_some() { "Tap a line to tick it" } else { "Tap a line to choose it" })),
+        InputMethod::Finger => {}
         InputMethod::Keys | InputMethod::Mouse => {
             out.extend(reads.then(|| say("Up and Down scroll")));
             out.extend((stops > 1).then(|| say("Up and Down move")));
             out.push(match line.map(|l| &l.does) {
-                Some(Does::Box) => say("Type to narrow the list"),
+                Some(Does::Box) => say("Type to filter"),
                 _ if does == "Stop adding" => say("Enter: Stop adding"),
                 _ => say(format!("Enter {}s", does.to_lowercase())),
             });
-            out.extend((stops > FAR).then(|| say(format!("Page Up and Page Down move {FAR} rows"))));
+            out.extend((stops > FAR).then(|| say(format!("PgUp/PgDn move {FAR} rows"))));
             out.extend(sheet.back.map(|back| if back == "Back" { say("Esc goes back") } else { say(format!("Esc {}s", back.to_lowercase())) }));
         }
         InputMethod::Pad => {

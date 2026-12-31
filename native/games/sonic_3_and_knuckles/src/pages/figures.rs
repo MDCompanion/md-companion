@@ -108,7 +108,7 @@ const SHIELDS: [[&str; 4]; 3] = [
 
 pub fn moves(p: &mut P, who: Option<&Hero>, jump: &str) {
     p.el("div", &["s3 moves"], |p| {
-        p.say("h2", &[], "In the air press jump again");
+        p.say("h2", &[], "Press Jump again in the air");
         p.say("p", &[], &format!("Jump: {jump}"));
         p.el("div", &["heroes"], |p| {
             for (n, hero) in HEROES.iter().enumerate() {

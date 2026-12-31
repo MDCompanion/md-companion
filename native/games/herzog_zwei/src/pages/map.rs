@@ -10,7 +10,8 @@ use crate::figures::{short_of, unit_kind, Short, INFANTRY, MEN};
 use crate::panels::{order_name, unit_name, Unit, SQUARE_PIXELS, VIEW};
 use crate::reader::HzViews;
 use mdpages::map::{At, Follow, Map, Open, Point};
-use mdpages::ui::{small_width, when, Colour, Own, Pen, SMALL_HIGH};
+use mdpages::sheet::Sheet;
+use mdpages::ui::{small_width, when, Colour, Look, Own, Pen, SMALL_HIGH};
 use mdpages::{Act, Room};
 
 pub const STYLE: &str = "
@@ -35,6 +36,7 @@ pub const LOOK: &str = "
 .look .hz { color: var(--gs-text); }
 .look .hz button { background: var(--gs-back); color: var(--gs-text); border-color: transparent; border-radius: 0; frame: var(--gs-button-fw); }
 .look .hz button.lit { color: var(--gs-figure); }
+.look .hz .sign { width: calc(var(--u) * 5); height: calc(var(--u) * 5); }
 ";
 
 const WHITE: Colour = [255; 4];
@@ -74,18 +76,32 @@ fn unit_lines(views: &HzViews, u: &Unit) -> Vec<String> {
     lines
 }
 
-/// Letters on black, `dot` pixels to each of theirs, `gap` to the right of a place, or to its left where the page's edge
-/// would cut them.
-fn sign(pen: &mut Pen, words: &str, [x, y]: Point, gap: f32, dot: f32, colour: Colour) {
-    let wide = (small_width(words) + 2) as f32 * dot;
+fn rgb([r, g, b, _]: Colour) -> u32 {
+    u32::from_be_bytes([0, r, g, b])
+}
+
+/// The largest scale of the game's letters at which a mark's letter, `width` pixels wide at each scale, has a dot of room
+/// all round in a box of `w` by `h`.
+fn room_for(width: impl Fn(i32) -> i32, w: i32, h: i32) -> Option<i32> {
+    (1..=h / (SMALL_HIGH + 2)).rev().find(|&k| width(k) + 2 * k <= w)
+}
+
+/// Letters on a ground, `dot` pixels to each of theirs, `gap` to the right of a place, or to its left where the page's
+/// edge would cut them. In the game's look they are its own letters on its ground.
+fn sign(pen: &mut Pen, words: &str, [x, y]: Point, gap: f32, dot: f32, colour: Colour, look: Option<&Look>) {
+    let k = dot as i32;
+    let wide = Sheet::dressed_over(pen, look).width(words, k) as f32 + 2.0 * dot;
     let x = if x + gap + wide > pen.width { x - gap - wide } else { x + gap };
     let y = y - (SMALL_HIGH as f32 * dot / 2.0).round();
-    pen.fill(x, y - dot, wide, (SMALL_HIGH + 2) as f32 * dot, BLACK);
-    pen.small(words, x + dot, y, dot, colour);
+    pen.fill(x, y - dot, wide, (SMALL_HIGH + 2) as f32 * dot, look.map_or(BLACK, |l| l.back));
+    match look {
+        Some(_) => Sheet::dressed_over(pen, look).text(words, (x + dot).round() as i32, y.round() as i32, k, rgb(colour)),
+        None => pen.small(words, x + dot, y, dot, colour),
+    }
 }
 
 /// Bases, units, both mechs and the console's view, sized in layout units until the map is so large that they grow with it.
-fn marks(pen: &mut Pen, at: &At, views: &HzViews, unit: f32, named: Option<i32>) {
+fn marks(pen: &mut Pen, at: &At, views: &HzViews, unit: f32, named: Option<i32>, look: Option<&Look>) {
     let battle = &views.battle;
     let square = SQUARE_PIXELS as f32 * at.scale[0];
     let size = |least: f32, share: f32| (least * unit).max(square * share).round();
@@ -108,7 +124,7 @@ fn marks(pen: &mut Pen, at: &At, views: &HzViews, unit: f32, named: Option<i32>)
             _ => (MEN - p.men[0], WHITE),
         };
         if men > 0 {
-            sign(pen, &men.to_string(), [x, y], n / 2.0 + rim, dot, colour);
+            sign(pen, &men.to_string(), [x, y], n / 2.0 + rim, dot, colour, look);
         }
     }
     let spot = size(1.1, 0.35);
@@ -122,7 +138,7 @@ fn marks(pen: &mut Pen, at: &At, views: &HzViews, unit: f32, named: Option<i32>)
         let (fuel, shots) = figures.map_or_else(Default::default, |f| short_of(f, u));
         let letters: String = [(fuel, 'F'), (shots, 'A')].into_iter().filter(|s| s.0 != Short::No).map(|s| s.1).collect();
         if !letters.is_empty() {
-            sign(pen, &letters, to, spot, dot, if [fuel, shots].contains(&Short::Empty) { BAD } else { WARN });
+            sign(pen, &letters, to, spot, dot, if [fuel, shots].contains(&Short::Empty) { BAD } else { WARN }, look);
         }
     }
     let mech = size(2.4, 0.7) / 2.0;
@@ -138,12 +154,12 @@ fn marks(pen: &mut Pen, at: &At, views: &HzViews, unit: f32, named: Option<i32>)
 }
 
 /// The colours of the map: a square filled, an empty one, or a letter.
-fn key(p: &mut P) {
+fn key<'a>(p: &mut P<'a>, look: Option<&'a Look>) {
     let rows = [
         ("Yours", SIDES[1], ""),
         ("Other side", SIDES[2], ""),
         ("Free base", SIDES[0], ""),
-        ("Top screen", WHITE, "frame"),
+        ("Original view", WHITE, "frame"),
         ("Attacked", WARN, "frame"),
         ("Low fuel", WARN, "F"),
         ("Few shots", WARN, "A"),
@@ -157,8 +173,16 @@ fn key(p: &mut P) {
                     "" => pen.fill(0.0, 0.0, w, h, colour),
                     "frame" => pen.edge(0.0, 0.0, w, h, (w / 9.0).round().max(1.0), colour),
                     letter => {
+                        let ground = look.map_or(BLACK, |l| l.back);
+                        pen.fill(0.0, 0.0, w, h, ground);
+                        if look.is_some() {
+                            let mut sheet = Sheet::dressed_over(pen, look);
+                            if let Some(k) = room_for(|k| sheet.width(letter, k), w as i32, h as i32) {
+                                let x = (w as i32 - sheet.width(letter, k)) / 2;
+                                return sheet.text(letter, x, (h as i32 - SMALL_HIGH * k) / 2, k, rgb(colour));
+                            }
+                        }
                         let dot = (h / SMALL_HIGH as f32).floor().max(1.0);
-                        pen.fill(0.0, 0.0, w, h, BLACK);
                         pen.small(letter, ((w - small_width(letter) as f32 * dot) / 2.0).floor(), 0.0, dot, colour);
                     }
                 }
@@ -186,7 +210,7 @@ pub fn map<'a>(p: &mut P<'a>, pages: &'a Pages, views: &'a HzViews, room: Room<'
                 let map = Map { follow: Follow::After(HOLD), ..Map::new(&picture.key, &picture.land, target, Open::Fit) };
                 pages.view.draw(pen, room.now, &map, |pen, at| {
                     pages.finger.set(FINGER * room.unit / at.scale[0]);
-                    marks(pen, at, views, room.unit, named.map(|u| u.slot));
+                    marks(pen, at, views, room.unit, named.map(|u| u.slot), room.look);
                 });
             });
         });
@@ -206,10 +230,26 @@ pub fn map<'a>(p: &mut P<'a>, pages: &'a Pages, views: &'a HzViews, room: Room<'
                 (Mode::Fly, None) => Some(views.note.clone()).filter(|n| !n.is_empty()).into_iter().collect(),
             };
             if lines.is_empty() {
-                p.el("div", &["key"], key);
+                p.el("div", &["key"], |p| key(p, room.look));
             } else {
                 p.el("div", &["note"], |p| lines.iter().for_each(|line| p.say("div", &[], line)));
             }
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_mark_s_letter_keeps_a_dot_of_room_or_stays_the_app_s() {
+        // A made-up letter of 8 dots.
+        let wide = |k| 8 * k;
+        assert_eq!(room_for(wide, 40, 40), Some(4));
+        assert_eq!(room_for(wide, 39, 40), Some(3));
+        assert_eq!(room_for(wide, 40, 35), Some(3));
+        assert_eq!(room_for(wide, 9, 40), None);
+        assert_eq!(room_for(wide, 40, 8), None);
+    }
 }

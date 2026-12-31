@@ -583,6 +583,7 @@ impl Orders {
 
 #[derive(Default)]
 struct Squad {
+    phase: Option<i32>,
     /// What was asked by touch, and the throw of the controller's button.
     touch: Orders,
     throwing: Orders,
@@ -628,6 +629,19 @@ fn chest(leader: Place) -> At {
 }
 
 impl Squad {
+    // A tap can arrive before the first frame of a new phase.
+    fn follow_phase(&mut self, ram: &[u8]) {
+        let phase = current_phase(ram);
+        if self.phase.is_some() && self.phase != phase {
+            self.cancel();
+            self.last = None;
+            self.said.clear();
+            self.touch.note = None;
+            self.throwing.note = None;
+        }
+        self.phase = phase;
+    }
+
     fn say(&mut self, line: impl Into<String>) {
         self.said.push_back(line.into());
     }
@@ -810,6 +824,7 @@ impl Squad {
 impl Hand for Squad {
     fn touch(&mut self, now: &Moment, touch: Touch) -> bool {
         let ram = &now.m.ram[..];
+        self.follow_phase(ram);
         match touch {
             Touch::Tap(spot) => self.tap(ram, spot),
             Touch::Rests(spot) => spot.x >= BAR_W && self.fire(ram, spot),
@@ -854,6 +869,7 @@ impl Hand for Squad {
 
     fn frame(&mut self, now: &Moment, held: u32, _changes: &mut Vec<Change>) -> u32 {
         let ram = &now.m.ram[..];
+        self.follow_phase(ram);
         self.frames += 1;
         let press = held & X != 0;
         let pressed = press && !self.threw;
@@ -923,7 +939,8 @@ impl Hand for Squad {
         })
     }
 
-    fn typed(&mut self, _now: &Moment, text: &str) -> String {
+    fn typed(&mut self, now: &Moment, text: &str) -> String {
+        self.follow_phase(&now.m.ram[..]);
         let letters: Vec<u8> = text.to_ascii_uppercase().bytes().filter(u8::is_ascii_uppercase).collect();
         match <[u8; 5]>::try_from(letters) {
             Ok(code) => self.touch.ask(Order::Code(code)),

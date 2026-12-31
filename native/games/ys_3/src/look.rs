@@ -1,13 +1,26 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! The game's own letters, box and colours, from the running console. One 8 by 8 alphabet stays in video memory from
-//! tile $780, in colour 2 of palette line 0 with a dark shade on black; the capitals stand on the seventh row of their
-//! tile and the small letters on the eighth. Every box is the corner, top and side tiles $7CA to $7CC, mirrored.
+//! The game's own letters, box and colours. One 8 by 8 alphabet stays in video memory from tile $780, in colour 2 of
+//! palette line 0 with a dark shade on black; the capitals stand on the seventh row of their tile and the small letters on
+//! the eighth. Every box is the corner, top and side tiles $7CA to $7CC, mirrored. In the cartridge the tiles are packed,
+//! and the game's own routine unpacks them; a cartridge that keeps them elsewhere is read from the running console.
 
 use mdpages::gamestyle::{read_from, Source, StyleFacts};
 use mdpages::ui::{contrast, Look};
 use mdpages::Console;
+use shared::{scratch, Bytes};
+use std::rc::Rc;
 
 const LIVE: usize = 0x780;
+/// Where the program names the packed block that it puts there, then the call that unpacks it: from A1 to A0.
+const LOAD: i32 = 0x1ea2;
+const LOADS: [u32; 5] = [0x41f9_00ff, 0x0000_4eb8, 0x0a7a_2abc, 0x7000_0003, 0x303c_03ff];
+const UNPACK: u32 = 0xa7a;
+const SIZE: usize = 0x1000;
+/// Palette line 0 of play. The game clears its first colour.
+const COLOURS: i32 = 0x1fbc;
+const STACK: u32 = 0xf000;
+/// The routine makes 8 KB of the block, in some 100,000 instructions.
+const STEPS: usize = 400_000;
 const FONT: usize = 0x100;
 const LOWER: usize = 0x80;
 const FILL: usize = 0x2f0;
@@ -100,16 +113,37 @@ fn fits(look: &Look) -> bool {
     look.back == [0, 0, 0, 255] && contrast(look.text, look.back) >= 10.0
 }
 
+fn from_rom(rom: &[u8]) -> Option<Look> {
+    if rom.u16(LOAD) != 0x43f9 || (0..5).any(|i| rom.u32(LOAD + 6 + 4 * i) != LOADS[i as usize]) {
+        return None;
+    }
+    let mut registers = [0; 16];
+    registers[8] = 0xffff_0000;
+    registers[9] = rom.u32(LOAD + 2);
+    let ram = scratch::call(&Rc::from(rom), vec![0; 0x10000], UNPACK, STACK, &mut registers, STEPS)?;
+    let mut vram = vec![0; 0x10000];
+    vram[LIVE * 32..][..SIZE].copy_from_slice(&ram[..SIZE]);
+    let cram = std::array::from_fn(|i| if i < 16 { rom.u16(COLOURS + 2 * i as i32) as u16 } else { 0 });
+    read_from(&FACTS, &Source { vram: &tiles(&vram), cram: &cram, reg: &[0; 24] }).filter(fits)
+}
+
 #[derive(Default)]
 pub struct Watch {
     colours: [u16; 16],
     pub look: Option<Look>,
+    /// The look is the cartridge's: the game never changes these tiles and colours.
+    settled: bool,
 }
 
 impl Watch {
+    pub fn start_with(&mut self, rom: &[u8]) {
+        self.look = from_rom(rom);
+        self.settled = self.look.is_some();
+    }
+
     /// Looks every half second, once the colours hold still. True when the look is another.
     pub fn after_frame(&mut self, c: &Console) -> bool {
-        if c.frame % 30 != 0 {
+        if self.settled || c.frame % 30 != 0 {
             return false;
         }
         let colours: [u16; 16] = std::array::from_fn(|i| c.vdp.cram[i]);
@@ -120,5 +154,14 @@ impl Watch {
         let source = Source { vram: &vram, cram: &c.vdp.cram, reg: &c.vdp.reg[..] };
         let Some(look) = read_from(&FACTS, &source).filter(fits) else { return false };
         std::mem::replace(&mut self.look, Some(look)) != self.look
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_cartridge_without_the_font_gives_no_look() {
+        assert!(super::from_rom(&[]).is_none());
+        assert!(super::from_rom(&vec![0; 0x100000]).is_none());
     }
 }

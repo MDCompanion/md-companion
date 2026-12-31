@@ -9,9 +9,9 @@ use crate::parts::{about, power_ups, thing_name, LONG_REACH, REACH};
 use crate::status::{Reader, Seen, Shown, Status};
 use art::{Figures, Land, LookWatch};
 use mdpages::artmap::{Builder, Pace, Picture};
-use mdpages::map::{At, Fold, Folding, Follow, Map, MapView, Open, Point};
+use mdpages::map::{At, Fold, Folding, Follow, Map, MapView, Open, Point, UNSEEN};
 use mdpages::ui::{when, Colour, Gesture, Look, Page, Pen};
-use mdpages::{Act, Console, Entry, Game, Kept, Room, Shelf, Style};
+use mdpages::{Act, Console, Entry, Game, Kept, Now, Room, Shelf, Style};
 use shared::watched::Watched;
 use shared::View;
 use widescreen::Machine;
@@ -131,7 +131,7 @@ fn foes(p: &mut P, v: &Status, how: bool, narrow: bool) {
 /// `narrow`: a bar beside the picture, where nothing can be pressed.
 fn status(p: &mut P, v: Option<&Status>, how: bool, narrow: bool) {
     p.el("div", &["page info"], |p| {
-        let Some(v) = v else { return p.say("h3", &[], "Start a game to see this.") };
+        let Some(v) = v else { return p.say("h3", &[], "Start a game.") };
         let gear = &v.gear;
         p.say("h3", &[], &format!("Stage {}-{}", v.stage, v.phase));
         p.el("div", &["bars life"], |p| {
@@ -194,6 +194,12 @@ impl Pages {
         }
     }
 
+    /// The game's look from its cartridge, so that already the first words wear it.
+    pub fn with_rom(mut self, rom: &[u8]) -> Pages {
+        self.look.start_with(rom);
+        self
+    }
+
     /// The picture of the part being played.
     fn picture(&self, v: &Status) -> Option<&Picture> {
         // Its key ends with the banks it was made from; any of a part's pictures is that part's.
@@ -202,7 +208,7 @@ impl Pages {
 
     fn powers(&self, p: &mut P, v: Option<&Status>, room: &Room) {
         p.el("div", &["page powers"], |p| {
-            let Some(v) = v else { return p.say("div", &[], "Start a game to see what each pick-up gives.") };
+            let Some(v) = v else { return p.say("div", &[], "Start a game to see pick-up effects.") };
             p.el("div", &["now"], |p| {
                 for (words, class) in now_lines(v).iter().zip(["", "right"].into_iter().cycle()) {
                     p.say("span", &[class], words);
@@ -231,7 +237,7 @@ impl Pages {
     }
 
     fn map<'a>(&'a self, p: &mut P<'a>, seen: &'a Seen, room: Room<'a>) {
-        let Some(v) = &seen.status else { return note(p, "Start a game to see this.") };
+        let Some(v) = &seen.status else { return note(p, "Start a game.") };
         let Some(made) = self.picture(v) else { return note(p, "Drawing the stage\u{2026}") };
         let size = [made.land.width() as f32, made.land.height() as f32];
         let near = room.width / ACROSS;
@@ -240,9 +246,14 @@ impl Pages {
         p.el("div", &["page"], |p| {
             p.grip(&["map"], Act::Do(Ask::Map), move |pen| {
                 let open = if whole { Open::Fit } else { Open::At(near) };
-                let here = [v.x as f32, v.y as f32];
-                let map = Map { follow: Follow::After(HOLD), fold: Folding::Far, ..Map::new(&made.key, &made.land, Some(here), open) };
-                self.view.draw(pen, room.now, &map, |pen, at| draw_marks(pen, at, v, marks, &room));
+                let [x, y] = [v.x as f32, v.y as f32];
+                let here = ((0.0..size[0]).contains(&x) && (0.0..size[1]).contains(&y)).then_some([x, y]);
+                // More art can arrive for the same part without changing the player's zoom.
+                let map = Map { follow: Follow::After(HOLD), fold: Folding::Far, ..Map::new(&v.key, &made.land, here, open) };
+                self.view.draw(pen, room.now, &map, |pen, at| {
+                    shade_crossing(pen, at, &map, size);
+                    draw_marks(pen, at, v, here, marks, &room);
+                });
             });
             p.el("div", &["words"], |p| {
                 p.el("div", &["taps"], |p| {
@@ -283,26 +294,49 @@ fn key(p: &mut P, v: &Status) {
     }
 }
 
-fn draw_marks(pen: &mut Pen, at: &At, v: &Status, marks: bool, room: &Room) {
+/// The overview lights the camera's row. At a fold Hiryu can already be on the next
+/// row while the camera glides. Swap the shading before drawing the frame and marks.
+fn shade_crossing(pen: &mut Pen, at: &At, map: &Map, [w, h]: Point) {
+    let (Some([x, _]), Some([camera, _])) = (map.target, at.target) else { return };
+    // Strider uses untrimmed horizontal rows. In a continuous view both tops coincide.
+    let [screen_x, top] = at.to([x, 0.0]);
+    let old = at.to([camera, 0.0])[1];
+    if old == top {
+        return;
+    }
+    let rows = at.parts([0.0, 0.0, w, h]);
+    let row = |y| rows.iter().copied().find(|r| r[1] == y);
+    let (Some(current), Some([a, b, width, height])) = (row(top), row(old)) else { return };
+    let [sx, sy] = at.scale;
+    // Rows start on whole game pixels. Match the original land origin even at fractional zoom.
+    let start = (x - (screen_x - current[0]) / sx).round();
+    pen.within(current, |pen| {
+        pen.fill(current[0], current[1], current[2], current[3], UNSEEN);
+        pen.land(map.land, map.unseen, [current[0] - start * sx, top, w * sx, h * sy], UNSEEN);
+    });
+    pen.fill(a, b, width, height, [UNSEEN[0], UNSEEN[1], UNSEEN[2], 64]);
+}
+
+fn draw_marks(pen: &mut Pen, at: &At, v: &Status, here: Option<Point>, marks: bool, room: &Room) {
     let ratio = room.ratio;
     // The console's picture.
     at.frame(pen, [v.screen_x as f32, v.screen_y as f32, 320.0, 224.0], 1.5 * ratio, WHITE);
-    // Hiryu: a ring, so that he shows on dark and light land and does not hide it.
-    if let Some([x, y]) = at.target.map(|t| at.to(t)) {
+    if marks {
+        let letter = (LETTER * room.unit).round();
+        for t in told(v) {
+            let [x, y] = at.mark(t.at, 0.75 * letter);
+            pen.circle(x, y, 0.72 * letter + 2.0 * ratio, 0.0, BLACK);
+            pen.circle(x, y, 0.72 * letter, 0.0, colour_of(t.class));
+            let wide = pen.width_of(&t.letter, letter);
+            pen.text(&t.letter, x - wide / 2.0, y + letter * 0.36, letter, BLACK);
+        }
+    }
+    // The camera can still be gliding along the previous row when Hiryu crosses a fold.
+    if let Some(here) = here {
+        let [x, y] = at.mark(here, 18.0 * ratio);
         for (colour, thick) in [(BLACK, 8.0 * ratio), (HERE, 4.0 * ratio)] {
             pen.circle(x, y, 14.0 * ratio + thick / 2.0, thick, colour);
         }
-    }
-    if !marks {
-        return;
-    }
-    let letter = (LETTER * room.unit).round();
-    for t in told(v) {
-        let [x, y] = at.mark(t.at, 0.75 * letter);
-        pen.circle(x, y, 0.72 * letter + 2.0 * ratio, 0.0, BLACK);
-        pen.circle(x, y, 0.72 * letter, 0.0, colour_of(t.class));
-        let wide = pen.width_of(&t.letter, letter);
-        pen.text(&t.letter, x - wide / 2.0, y + letter * 0.36, letter, BLACK);
     }
 }
 
@@ -321,14 +355,26 @@ impl Game for Pages {
         self.figures.after_frame(c);
         View::after_frame(&mut self.watched.view, &Machine { rom: c.rom, ram: c.ram, vdp: c.vdp });
         let part = |pages: &Pages| Some(pages.watched.seen()?.status.as_ref()?.key.clone());
-        let before = part(self);
-        if self.watched.after_frame(c) && part(self) != before {
+        let before = if self.whole { part(self) } else { None };
+        if self.watched.after_frame(c) && self.whole && part(self) != before {
             self.whole = false;
+            self.view.zoom_to(false);
         }
     }
 
     fn look(&self) -> Option<&Look> {
         self.look.look()
+    }
+
+    fn added_now(&self, key: &str) -> Now {
+        let shown = self.watched.view.shown;
+        let chosen = |on: bool| Now::Chosen(if on { "On" } else { "Off" }.into());
+        match key {
+            "marks" => chosen(shown.marks),
+            "how" => chosen(shown.how),
+            "whole-map" => chosen(self.whole),
+            _ => Now::Unknown,
+        }
     }
 
     fn entries(&self) -> Vec<Entry> {

@@ -19,7 +19,7 @@ const STYLE = `
   .lemmings .note { display: flex; align-items: center; justify-content: center; height: 100%; text-align: center; font-size: calc(var(--mm) * 5.2); line-height: 1.4; }
   .lemmings [hidden] { display: none !important; }
 `;
-const NOTE = "The level shows here while you play a one-player level.";
+const NOTE = "Start a one-player level.";
 
 interface State {
   box: HTMLElement;

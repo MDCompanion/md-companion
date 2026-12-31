@@ -131,7 +131,7 @@ fn ores(p: &mut P, s: &Sight) {
                 return left_out(p);
             }
             p.say("b", &["h"], "No planet scanned yet");
-            p.say("p", &["dim"], "In orbit, Scan and then Analyse: the planet's ore and what it sells for show here.");
+            p.say("p", &["dim"], "In orbit, choose Scan then Analyse to see ore and sale prices.");
         });
     }
     let letter = [1.0, 1.3, 1.6][s.options.size as usize];

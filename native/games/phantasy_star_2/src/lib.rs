@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Phantasy Star II (Sega, 1989). Addresses are those of revision 02 for the US and Europe.
 
+pub mod added;
 pub mod game;
 mod land;
 pub mod pages;
@@ -38,7 +39,7 @@ static PAGES: Pages = Pages {
     ],
     squares: Squares { left: false, top: false },
     open: |with| {
-        let game = pages::Pages::new(&with.kept, with.screen.ratio, with.run);
+        let game = pages::Pages::new(&with.kept, with.screen.ratio, with.run).with_rom(with.rom);
         with.show(game)
     },
     earlier: Some(pages::earlier),

@@ -21,6 +21,11 @@ pub struct Asked {
     pub seen_height: i32,
     /// Status displays move to the edges of the bigger picture.
     pub displays_at_edges: bool,
+    /// The parts of the game's status display that a second screen shows now, a bit each as `Scene::status_pieces`
+    /// has them: they are left out of the picture. 0: nothing is.
+    pub status_below: u8,
+    /// The program draws `Picture::own_sizes` itself. Without it they stay in the picture.
+    pub own_sizes: bool,
     /// The console's own picture keeps the console's limit, as in `Renderer::set_sprite_limit`. A bigger one never
     /// does.
     pub sprite_limit: bool,
@@ -29,7 +34,16 @@ pub struct Asked {
 impl Default for Asked {
     /// The console's picture alone.
     fn default() -> Self {
-        Asked { width: 0, height: 0, seen_width: i32::MAX, seen_height: i32::MAX, displays_at_edges: true, sprite_limit: true }
+        Asked {
+            width: 0,
+            height: 0,
+            seen_width: i32::MAX,
+            seen_height: i32::MAX,
+            displays_at_edges: true,
+            status_below: 0,
+            own_sizes: false,
+            sprite_limit: true,
+        }
     }
 }
 
@@ -132,6 +146,8 @@ pub enum Place {
     /// Shown like this everywhere, in front of `Scene::cover`: a status display moved to the edge of the bigger
     /// picture.
     Moved(Sprite),
+    /// Not shown in this picture: it is part of an `OwnPiece`.
+    OwnSize,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -162,6 +178,8 @@ pub struct Round {
     pub sprites: [Place; 80],
     /// How far each moved sprite is shifted inwards because of what the screen cuts off.
     pub(crate) shift: [(i32, i32); 80],
+    /// What `Scene::status_pieces` gave for this picture.
+    pub(crate) left_out: Vec<[i32; 4]>,
     /// Sprites the game left out, the first in front. Shown only around the console's picture, behind the VDP's.
     pub extras: Vec<Sprite>,
     /// Pieces shown everywhere like moved sprites, in front of the VDP's, the first in front: a status display that is
@@ -220,6 +238,7 @@ impl Default for Round {
             primary: 0,
             sprites: [Place::Game; 80],
             shift: [(0, 0); 80],
+            left_out: Vec::new(),
             extras: Vec::new(),
             overlay: Vec::new(),
             bank: Bank::default(),

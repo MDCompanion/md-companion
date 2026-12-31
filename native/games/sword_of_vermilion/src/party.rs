@@ -2,7 +2,7 @@
 //! The hero's figures, kit and spells, and a word on the opening visit.
 
 use crate::atlas::cave_name;
-use crate::automap::{is_playing, MapView, CAVE_ROOM, FIRST_PERSON, LIGHT, STATE};
+use crate::automap::{is_playing, MapView, FIRST_PERSON, LIGHT, STATE};
 use crate::kit::*;
 use crate::world::World;
 use shared::Bytes;
@@ -153,14 +153,14 @@ impl Travel {
 
 fn cave_hint(ram: &[u8], map: &MapView) -> String {
     let is_lit = ram.u8(LIGHT) != 0;
-    if ram.u16(CAVE_ROOM) != 0 {
+    if map.room != Some(0) || map.hero.is_none() {
         return if is_lit { "The cave is lit." } else { "Dark. Use a candle or lantern." }.into();
     }
     // Peak Cave.
     let goal = match () {
         _ if ram.u8(WISDOM) != 0 => "Return to Wyclif.",
-        _ if map.revealed != 0 => "Find the old man northwest.",
-        _ => "Left at the fork. Open, then Take the map.",
+        _ if map.revealed != 0 => "The old man is in the northwest.",
+        _ => "Open the map chest, then choose Take.",
     };
     format!("{}{goal}", if is_lit { "" } else { "Dark. Use a candle or lantern. " })
 }

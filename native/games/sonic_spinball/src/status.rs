@@ -40,7 +40,9 @@ say::fields!(Emerald { x, y, taken });
 
 pub struct Status {
     pub table: i32,
+    turn: i32,
     pub name: &'static str,
+    /// Empty off the table or while the player's flags and count disagree.
     pub emeralds: Vec<Emerald>,
     pub taken: i32,
     /// None while something else than the table is played: a bonus stage or the multi-ball stage.
@@ -50,6 +52,49 @@ pub struct Status {
     pub rings_at_first: i32,
 }
 say::fields!(Status { table, name, emeralds, taken, sonic, rings, rings_at_first });
+
+impl Status {
+    // Two players can have the same count but different emeralds on the same table.
+    pub(crate) fn markers_current(&self, ram: &[u8]) -> bool {
+        ram.u16(PLAYER) == self.turn && ram.u16(TABLE) == self.table && matches!(ram.u16(MODE), 1 | 2)
+    }
+
+    /// Whose centre emerald is still sealed. In Toxic Caves the pickup at $E6BEE checks
+    /// the tank separately from the gem. The cork below it can already be gone ($E6538).
+    pub(crate) fn cork_hint(&self, rom: &[u8], ram: &[u8]) -> Option<i32> {
+        let turn = ram.u16(PLAYER);
+        if self.table != 0 || ram.u16(TABLE) != 0 || ram.u32(MODE - 2) != 2 || turn > 3 {
+            return None;
+        }
+        if !has_cork(rom) {
+            return None;
+        }
+        let player = PLAYERS + turn * RECORD;
+        let [centre, _, _] = self.emeralds.as_slice() else { return None };
+        if centre.taken || (centre.x, centre.y) != (640, 1348) || ram.u8(player + TAKEN_COUNT) != self.taken {
+            return None;
+        }
+        if self.emeralds.iter().zip(0..).any(|(e, n)| e.taken != (ram.u32(player + TAKEN + n * 4) != 0)) {
+            return None;
+        }
+        // The table loader copies each object's kind, slot, number and position to +$E.
+        let intact = |slot, kind, y| {
+            let at = 0x784c + slot * 34;
+            ram.u8(at + 8) == 0
+                && ram.u8(at + 0xe) == kind
+                && ram.u8(at + 0xf) == slot
+                && ram.u16(at + 0x10) == 0
+                && ram.u16(at + 0x12) == 640
+                && ram.u16(at + 0x14) == y
+        };
+        (intact(97, EMERALD, 1348) && intact(132, 22, 1300) && intact(133, 12, 1386)).then_some(turn)
+    }
+}
+
+/// The US pickup routine refers to the centre gem of Toxic Caves and its gate where the hint expects them.
+pub(crate) fn has_cork(rom: &[u8]) -> bool {
+    rom.u32(0xe6bf0) == 0xff852e && rom.u32(0xe6bf8) == 0xff89dc
+}
 
 pub struct Views {
     /// None outside a game.
@@ -76,16 +121,26 @@ fn status(rom: &[u8], ram: &[u8]) -> Option<Status> {
     if places.len() as i32 != rom.u8(WANTED + table) {
         return None;
     }
-    let player = PLAYERS + (ram.u16(PLAYER) & 3) * RECORD;
-    let on_table = mode <= 2;
+    let turn = ram.u16(PLAYER);
+    let player = PLAYERS + (turn & 3) * RECORD;
+    let on_table = mode <= 2 && turn <= 3;
     let count = ram.u8(RING_COUNT).min(81);
     let rings = (0..count).map(|n| RINGS + n * 8).filter(|&at| ram.u8(at + 6) == 0);
-    let marks = places.iter().zip(0..).map(|(p, n)| Emerald { x: p.x, y: p.y, taken: ram.u32(player + TAKEN + n * 4) != 0 });
+    let taken = ram.u8(player + TAKEN_COUNT);
+    let mut marks: Vec<Emerald> = Vec::new();
+    if on_table {
+        let flags = places.iter().zip(0..).map(|(p, n)| Emerald { x: p.x, y: p.y, taken: ram.u32(player + TAKEN + n * 4) != 0 });
+        marks = flags.collect();
+        if marks.iter().filter(|e| e.taken).count() as i32 != taken {
+            marks.clear();
+        }
+    }
     Some(Status {
         table,
+        turn,
         name,
-        taken: ram.u8(player + TAKEN_COUNT).min(places.len() as i32),
-        emeralds: marks.collect(),
+        taken,
+        emeralds: marks,
         sonic: on_table.then(|| Place { x: ram.u16(player + X), y: ram.u16(player + Y) }),
         rings: on_table.then(|| rings.flat_map(|at| [ram.u16(at + 2), ram.u16(at + 4) - 8]).collect()),
         rings_at_first: count,

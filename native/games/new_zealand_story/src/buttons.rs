@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Fire again and again on X, the lower right shoulder. The game fires once a press, on either of its two fire buttons, and
+//! Fire again and again on X, the top face button. The game fires once a press, on either of its two fire buttons, and
 //! reads a three-button pad, so holding X presses C for the player, about seven times a second.
 
 use shared::touch::{Change, Hand, Hands, Moment, Touch};

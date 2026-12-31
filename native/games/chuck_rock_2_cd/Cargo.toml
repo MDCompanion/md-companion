@@ -1,0 +1,14 @@
+[package]
+name = "chuck_rock_2_cd"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+
+[dependencies]
+chuck_rock_2 = { path = "../chuck_rock_2" }
+mdcd = { path = "../../addoncd" }
+mdengine = { path = "../../engine" }
+mdpages = { path = "../../pages" }
+shared = { path = "../shared" }
+widescreen = { path = "../../widescreen" }

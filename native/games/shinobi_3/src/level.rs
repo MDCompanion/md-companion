@@ -36,6 +36,7 @@ const DEMO: u32 = 0x7c90;
 const SHOWING: (i32, i32) = (8, 0x10);
 /// The pause, and the ninjitsu, which stop the rest of the scene.
 const OVER: [u32; 3] = [0xb4d2, 0x229d8, 0x22a96];
+const LOADING: u32 = 0x115c0;
 const LINE: i32 = 32;
 const LINES: i32 = 256;
 
@@ -52,6 +53,13 @@ const CODE: [(i32, u32); 7] = [
 
 pub fn same_code(rom: &[u8]) -> bool {
     rom.len() >= 0x100000 && CODE.iter().all(|&(at, code)| rom.u32(at) == code)
+}
+
+/// The title's demo is on the screen: nobody is playing. It may be paused, in a ninjitsu or loading.
+pub fn demo(ram: &[u8]) -> bool {
+    let routine = ram.u32(ROUTINE);
+    let under = if OVER.contains(&routine) || routine == LOADING { ram.u32(UNDER) } else { routine };
+    under == DEMO
 }
 
 /// The scene as one number: (round - 1) * 64 + (section - 1) * 8 + part, both counted from 1. None on the title, a card

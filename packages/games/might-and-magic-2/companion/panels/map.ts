@@ -248,8 +248,8 @@ export function drawMap(root: HTMLElement, v: PageViews, size: PanelSize, act: P
     parts.picked.textContent = target
       ? pickedLine(map, target, way)
       : canWalk(v)
-        ? "Tap a square, then Walk there; tap it again, or hold it, for a pin."
-        : "Tap a square for the way there; tap it again, or hold it, for a pin.";
+        ? "Tap a square, then Walk there. Tap again or hold for pins."
+        : "Tap a square for directions. Tap again or hold for pins.";
   } else {
     parts.picked.textContent = map.why;
   }

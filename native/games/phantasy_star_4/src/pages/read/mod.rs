@@ -7,6 +7,7 @@ pub mod camp;
 pub mod doors;
 pub mod gear;
 pub mod hits;
+pub mod japanese;
 pub mod land;
 pub mod ram;
 pub mod rom;
@@ -92,11 +93,35 @@ pub struct Card {
 }
 say::fields!(Card { id, name, hp, hp_max, tp, tp_max, down });
 
+fn card(ram: &[u8], id: i32, name: String) -> Card {
+    let base = ram::record(id);
+    let hp = ram.s16(base + ram::HP).max(0);
+    Card {
+        id,
+        name,
+        hp,
+        hp_max: ram.u16(base + ram::HP_MAX),
+        tp: ram.u16(base + ram::TP),
+        tp_max: ram.u16(base + ram::TP_MAX),
+        down: hp == 0 || ram.u8(base + ram::STATUS) & ram::DOWN != 0,
+    }
+}
+
 /// Why combinations are shown in a battle.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum CombosBy {
     Tap,
     Setting,
+}
+
+impl CombosBy {
+    /// `tapped`: the player asked for them in this battle.
+    pub fn of(abilities: Abilities, tapped: bool) -> Option<CombosBy> {
+        match abilities {
+            Abilities::Learned => tapped.then_some(CombosBy::Tap),
+            _ => Some(CombosBy::Setting),
+        }
+    }
 }
 
 impl say::Say for CombosBy {
@@ -163,9 +188,11 @@ pub struct Views {
     pub shop: Option<Shop>,
     /// None with a cartridge whose tables are not the ones known.
     pub more: Option<More>,
+    /// With a Japanese copy, which has no `more`.
+    pub japanese: Option<japanese::Japanese>,
     pub art: Art,
 }
-say::fields!(Views { area, scene, loading, goal, shop, more, art });
+say::fields!(Views { area, scene, loading, goal, shop, more, japanese, art });
 
 /// Reads the views; what takes long to work out is kept between two looks.
 #[derive(Default)]
@@ -216,7 +243,7 @@ impl Reader {
             hits.after_frame(c.rom, c.ram, jumped, |fact| fog.learn(fact));
         }
         if matches!(slot, Some(Slot::Saved(_))) {
-            kept.set(SAVES, &self.fog.keep());
+            kept.set(SAVES, &self.fog.keep(&in_cartridge(c.battery)));
         }
     }
 
@@ -250,6 +277,7 @@ impl Reader {
                 if quiet { Shop { effect: "", ..shop } } else { shop }
             }),
             more: rom::tables_fit(rom).then(|| self.more(rom, ram, &area, help, goal, combos, scale)),
+            japanese: japanese::is_japanese(rom).then(|| japanese::view(ram)),
             art: self.art(ram, &area, help, picture, PictureShown::of(kept)),
             area: if help.guide { area } else { Area { chest_count: None, ..area } },
             scene,
@@ -270,10 +298,7 @@ impl Reader {
         let guide = help.guide;
         let fighting = ram::in_battle(ram);
         let all = help.abilities == Abilities::All;
-        let combos_by = match help.abilities {
-            Abilities::Learned => tapped.then_some(CombosBy::Tap),
-            _ => Some(CombosBy::Setting),
-        };
+        let combos_by = CombosBy::of(help.abilities, tapped && fighting);
         let mut combos = if combos_by.is_some() { sheets::combos(rom, ram) } else { Vec::new() };
         combos.retain(|c| all || c.ready);
         let explored = self.fog.explored();
@@ -288,24 +313,11 @@ impl Reader {
         if !all {
             sheets.iter_mut().for_each(|s| s.learns.clear());
         }
-        let card = |id: i32| {
-            let base = ram::record(id);
-            let hp = ram.s16(base + ram::HP).max(0);
-            Card {
-                id,
-                name: rom::titled(&sheets::member_name(ram, id)),
-                hp,
-                hp_max: ram.u16(base + ram::HP_MAX),
-                tp: ram.u16(base + ram::TP),
-                tp_max: ram.u16(base + ram::TP_MAX),
-                down: hp == 0 || ram.u8(base + ram::STATUS) & ram::DOWN != 0,
-            }
-        };
         More {
             goal: goal.and_then(|goal| GOALS.get(goal)).copied(),
             before: goal.filter(|_| guide).map_or(Vec::new(), story::goals_before),
             doors,
-            party: ram::party(ram).into_iter().map(card).collect(),
+            party: ram::party(ram).into_iter().map(|id| card(ram, id, rom::titled(&sheets::member_name(ram, id)))).collect(),
             camp: if fighting { None } else { camp::camp(rom, ram, guide) },
             battle,
             combos,
@@ -375,5 +387,58 @@ impl Saves {
         }
         let slot = if written { Slot::Saved } else { Slot::Loaded };
         (self.same && !was).then(|| slot(fnv(bytes.iter().copied())))
+    }
+}
+
+/// The checksums of the saves in the cartridge now. That of an empty slot belongs to no record.
+fn in_cartridge(battery: &[u8]) -> Vec<u32> {
+    let slots = battery.get(FIRST_SLOT..).unwrap_or_default();
+    slots.chunks_exact(SLOT_BYTES).take(SLOTS).map(|slot| fnv(slot.iter().copied())).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mdengine::vdp::Vdp;
+
+    fn save(n: u8) -> Vec<u8> {
+        let mut bytes = vec![n; SLOT_BYTES];
+        bytes[0] = !n;
+        bytes
+    }
+
+    /// Whether a cell of map 3 is known in the second slot, loaded after 33 saves in the first one, and how many records
+    /// there are then. `record` is what was kept for the second slot.
+    fn second_slot(record: &str) -> (Option<bool>, usize) {
+        let vdp = Vdp::new(false);
+        let (mut ram, mut battery) = (vec![0u8; 0x10000], vec![0u8; 0x2000]);
+        battery[FIRST_SLOT + SLOT_BYTES..][..SLOT_BYTES].copy_from_slice(&save(200));
+        let mut kept = Kept::default();
+        kept.set(SAVES, &format!("{:08x} {record}\n", fnv(save(200))));
+        let mut reader = Reader::default();
+        reader.start(&kept);
+        let mut frame = 0;
+        let mut step = |ram: &[u8], battery: &[u8]| {
+            frame += 1;
+            reader.after_frame(&Console { rom: &[], ram, more: &[], vdp: &vdp, battery, frame }, &mut kept);
+        };
+        ram[ram::MODE + 1] = ram::MODE_MAP as u8;
+        for n in 1..=33 {
+            ram[IN_RAM..][..SLOT_BYTES].copy_from_slice(&save(n));
+            step(&ram, &battery);
+            battery[FIRST_SLOT..][..SLOT_BYTES].copy_from_slice(&save(n));
+            step(&ram, &battery);
+        }
+        ram[SLOT + 1] = 1;
+        step(&ram, &battery);
+        ram[IN_RAM..][..SLOT_BYTES].copy_from_slice(&save(200));
+        step(&ram, &battery);
+        (reader.fog.explored().map(3).map(|cells| cells.has(3, 0)), kept.get(SAVES).unwrap_or("").lines().count())
+    }
+
+    #[test]
+    fn a_slot_keeps_its_map_while_another_is_saved_to() {
+        assert_eq!(second_slot("1;3:4:4:3,2"), (Some(true), 32));
+        assert_eq!(second_slot("rubbish"), (None, 32), "a damaged record tells nothing");
     }
 }

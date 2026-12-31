@@ -11,6 +11,7 @@ use crate::nav::{Entry, Kind, Nav, Wanted};
 use crate::textbox::{self, Key, Question, TextBox};
 use mdui::{when, Album, Colour, Did, Gesture, List, Look, Page, PictureId, Screen, SheetError, Tap, Ui};
 use std::collections::HashMap;
+use std::sync::OnceLock;
 
 /// What pressing something asks for.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -46,6 +47,18 @@ pub struct Style {
     pub look: &'static [&'static str],
 }
 
+/// What the pages can say now of something a game does by itself.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Now {
+    /// Only when it happens can be told.
+    #[default]
+    Unknown,
+    /// This copy does not have it.
+    Absent,
+    /// What is chosen, from the field that the page draws by.
+    Chosen(String),
+}
+
 pub trait Game {
     /// What can be pressed on them.
     type Ask: Clone + PartialEq;
@@ -65,12 +78,34 @@ pub trait Game {
     /// Called after every frame.
     fn after_frame(&mut self, console: &Console, kept: &mut Kept);
 
+    /// Called before `after_frame` with what that very frame's picture shows in widescreen: how many columns to the left
+    /// and to the right of the console's own picture hold a scene, 0 for black and wherever it is not known, and the
+    /// figures drawn, by the addresses of the game's records in work RAM.
+    fn beside(&mut self, _sides: [i32; 2], _figures: &[i32]) {}
+
     /// Called before `after_frame` when the game wrote to its battery RAM in that frame.
     fn save_written(&mut self) {}
+
+    /// The player changed a choice of the pages while no frame is played; `console` is as it stands. Nothing may be taken
+    /// as played or loaded. True when what the pages show was made anew.
+    fn choices_changed(&mut self, _console: &Console, _kept: &mut Kept) -> bool {
+        false
+    }
 
     /// What the player has seen of the map that is up, in cells of 8 pixels; None: nothing yet.
     fn seen(&self) -> Option<&Cells> {
         None
+    }
+
+    /// The parts of the game's own status display that page `id` shows now, with values just read: a bit each, as the
+    /// game's picture numbers them. While they stand on a second screen, the picture leaves them out. In doubt 0.
+    fn status_shown(&self, _id: &str) -> u8 {
+        0
+    }
+
+    /// Of the entry `key` in the game's list of what it does by itself.
+    fn added_now(&self, _key: &str) -> Now {
+        Now::Unknown
     }
 
     /// The game's own look, once it has shown it. It may change at any time.
@@ -210,6 +245,13 @@ pub struct Room<'a> {
 }
 
 impl Room<'_> {
+    /// A whole screen as the room of a page, without a look and without pictures.
+    pub fn plain(screen: Screen, now: f64) -> Room<'static> {
+        static NONE: OnceLock<HashMap<String, PictureId>> = OnceLock::new();
+        let Screen { width, height, unit, ratio } = screen;
+        Room { width, height, unit, ratio, now, look: None, pictures: NONE.get_or_init(HashMap::new) }
+    }
+
     /// Layout units across.
     pub fn units(&self) -> f32 {
         self.width / self.unit
@@ -251,6 +293,8 @@ const STYLE: &str = "
 
 /// The same in a game's own look, for all games.
 const LOOK: &str = "
+.pp-strip { width: 100%; height: 100%; overflow: hidden; padding: 0; frame: none; background: transparent; }
+.pp-strip > * { background: var(--gs-back); }
 .themed, .themed .pp-nav { background: var(--gs-back); color: var(--gs-text); font-family: game; }
 .themed .pp-nav *, .themed .pp-list * { font-weight: normal; }
 .themed .pp-nav .pp-name { font-size: var(--gs-body); background: var(--gs-back); color: var(--gs-text); border-color: transparent; border-radius: 0; frame: var(--gs-button-fw); }
@@ -276,6 +320,8 @@ pub struct Surface<G: Game> {
     ui: Ui<Act<G::Ask>>,
     screen: Screen,
     look: Option<Look>,
+    /// The look worn by this surface before the player chose Standard.
+    previous_look: Option<Look>,
     pictures: HashMap<String, PictureId>,
     extras: Extras,
     /// The pictures of `Extra` have to be made again.
@@ -294,6 +340,7 @@ pub struct Surface<G: Game> {
     cleared: &'static str,
     /// The page `Game::STRIP`, once it was shown.
     pub(crate) strip: Option<Drawn<G>>,
+    strip_look: Option<Look>,
 }
 
 pub type Drawn<G> = Ui<Act<<G as Game>::Ask>>;
@@ -302,7 +349,8 @@ fn ui<G: Game>(screen: Screen, look: Option<&Look>, extras: &Extras) -> Result<D
     let style = G::STYLE;
     let sheets: Vec<&str> = [STYLE, textbox::STYLE, extras.sheet].iter().chain(style.sheets).copied().collect();
     let [body, head] = style.letters;
-    Ui::new(screen, look.cloned(), &sheets, (body, head, &format!("{LOOK}{}{}", extras.look, style.look.concat())))
+    let dress = format!("{LOOK}{}{}\n.pp-strip {{ fit-word: {}dot; }}", extras.look, style.look.concat(), screen.width);
+    Ui::new(screen, look.cloned(), &sheets, (body, head, &dress))
 }
 
 impl<G: Game> Surface<G> {
@@ -323,6 +371,7 @@ impl<G: Game> Surface<G> {
             nav,
             screen,
             look,
+            previous_look: None,
             pictures: HashMap::new(),
             extras,
             anew: true,
@@ -333,6 +382,7 @@ impl<G: Game> Surface<G> {
             system: (false, false),
             cleared: "",
             strip: None,
+            strip_look: None,
         })
     }
 
@@ -343,6 +393,11 @@ impl<G: Game> Surface<G> {
 
     fn dress(&mut self, look: Option<Look>) -> Result<(), SheetError> {
         self.ui = ui::<G>(self.screen, look.as_ref(), &self.extras)?;
+        if look.is_some() {
+            self.previous_look = None;
+        } else if self.look.is_some() {
+            self.previous_look = self.look.take();
+        }
         self.look = look;
         self.pictures.clear();
         self.anew = true;
@@ -357,10 +412,24 @@ impl<G: Game> Surface<G> {
         }
     }
 
+    /// As `Game::choices_changed`; the pages that can be opened follow at once.
+    pub fn choices_changed(&mut self, console: &Console, now: f64) {
+        if self.game.choices_changed(console, &mut self.kept) {
+            self.update_nav(now);
+        }
+    }
+
     /// Whether the page may look different since this was asked last.
     pub fn changed(&mut self) -> bool {
         let page = (self.nav.shown(), self.nav.list);
         self.game.changed() | (std::mem::replace(&mut self.asked, page) != page)
+    }
+
+    /// `Game::status_shown` of the page that is up; 0 under the list of all, the text box and a page every game has.
+    pub fn status_shown(&self) -> u8 {
+        let id = self.nav.shown();
+        let covered = self.nav.list || self.writing.is_some() || self.extras.entries.iter().any(|e| e.id == id);
+        if covered { 0 } else { self.game.status_shown(id) }
     }
 
     /// Updates which pages there are, and which one the game calls for.
@@ -376,16 +445,20 @@ impl<G: Game> Surface<G> {
     /// Takes over the look the game has now. A style that cannot be read leaves the page as it was.
     fn refresh(&mut self) {
         let wanted = self.kept.is_on(THEME, true);
-        let new = match self.game.look() {
-            _ if !wanted => self.look.is_some().then_some(None),
-            Some(look) => (self.look.as_ref() != Some(look)).then(|| Some(look.clone())),
-            None => None,
-        };
-        let Some(look) = new else { return };
-        if let Some(look) = &look {
-            self.kept.set(LAST_LOOK, &gamestyle::write(look));
+        match self.game.look() {
+            _ if !wanted && self.look.is_some() => {
+                let _ = self.dress(None);
+            }
+            Some(look) if wanted && self.look.as_ref() != Some(look) => {
+                self.kept.set(LAST_LOOK, &gamestyle::write(look));
+                let _ = self.dress(Some(look.clone()));
+            }
+            // The game may not have shown a window yet. Restore only what this surface wore.
+            None if wanted && self.previous_look.is_some() => {
+                let _ = self.dress(self.previous_look.clone());
+            }
+            _ => {}
         }
-        let _ = self.dress(look);
     }
 
     /// Describes and lays out the page as it is now.
@@ -458,14 +531,27 @@ impl<G: Game> Surface<G> {
     /// Lays out `Game::STRIP` in this much room, with a font size of `em` pixels.
     pub fn strip(&mut self, [width, height]: [f32; 2], em: f32, now: f64) {
         let screen = Screen { width, height, unit: em / G::STYLE.letters[0], ratio: self.screen.ratio };
-        let same = |ui: &Drawn<G>| (ui.screen().width, ui.screen().height, ui.screen().unit) == (width, height, screen.unit);
-        if !self.strip.as_ref().is_some_and(same) {
-            self.strip = ui::<G>(screen, None, &self.extras).ok();
+        // The strip can be visible before the player ever opens a page. Keep its atlas independent.
+        let look = self.game.look().or(self.look.as_ref()).or(self.previous_look.as_ref()).filter(|_| self.kept.is_on(THEME, true));
+        let same = |ui: &Drawn<G>| {
+            let old = ui.screen();
+            (old.width, old.height, old.unit, old.ratio) == (width, height, screen.unit, screen.ratio)
+        };
+        if self.strip_look.as_ref() != look || !self.strip.as_ref().is_some_and(same) {
+            self.strip = ui::<G>(screen, look, &self.extras).ok();
+            self.strip_look = look.cloned();
         }
         let Some(ui) = &mut self.strip else { return };
         let pictures = HashMap::new();
-        let room = Room { width, height, unit: screen.unit, ratio: screen.ratio, now, look: None, pictures: &pictures };
-        ui.show(|p| self.game.page(G::STRIP, room, p));
+        let room = Room { width, height, unit: screen.unit, ratio: screen.ratio, now, look, pictures: &pictures };
+        ui.show(|p| {
+            // The narrow space beside the picture has no allowance for the full page's frame.
+            if look.is_some() {
+                p.el("div", &["look", "pp-strip"], |p| self.game.page(G::STRIP, room, p));
+            } else {
+                self.game.page(G::STRIP, room, p);
+            }
+        });
     }
 
     pub fn ui(&mut self) -> &mut Ui<Act<G::Ask>> {

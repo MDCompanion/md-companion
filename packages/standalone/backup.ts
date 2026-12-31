@@ -103,19 +103,20 @@ export function readBackup(text: string): Backup {
   try {
     v = JSON.parse(text);
   } catch {
-    throw new Error("That file is not a saves file made by this app.");
+    throw new Error("This is not a saves file. Choose a backup from MD Companion.");
   }
   const b = v as Partial<Backup> | null;
-  if (!b || typeof b !== "object" || b.format !== BACKUP_FORMAT) throw new Error("That file is not a saves file made by this app.");
+  if (!b || typeof b !== "object" || b.format !== BACKUP_FORMAT)
+    throw new Error("This is not a saves file. Choose a backup from MD Companion.");
   if (typeof b.version !== "number" || b.version > BACKUP_VERSION)
-    throw new Error("That saves file was made by a newer version of the app: update this one first.");
+    throw new Error("This backup needs a newer version. Update MD Companion first.");
   const { files, settings } = b;
   if (!files || typeof files !== "object" || Array.isArray(files) || !settings || typeof settings !== "object" || Array.isArray(settings))
-    throw new Error("That saves file is damaged.");
+    throw new Error("This backup is damaged. Try another copy.");
   for (const [key, f] of Object.entries(files)) {
-    if (!validEntry(key, f)) throw new Error(`That saves file is damaged (${key}).`);
+    if (!validEntry(key, f)) throw new Error(`This backup is damaged (${key}). Try another copy.`);
   }
-  for (const value of Object.values(settings)) if (typeof value !== "string") throw new Error("That saves file is damaged (a setting).");
+  for (const value of Object.values(settings)) if (typeof value !== "string") throw new Error("A setting is damaged. Try another backup.");
   return { format: BACKUP_FORMAT, version: b.version, made: String(b.made ?? ""), files, settings };
 }
 

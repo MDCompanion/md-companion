@@ -19,16 +19,25 @@ pub struct Look {
     pub accents: Vec<(String, Colour)>,
     /// Rows of each letter, the highest bit on the left: eight, with the baseline under the seventh.
     pub letters: Vec<(char, [u8; 16])>,
-    /// The letters have sixteen rows, and their baseline is under the eighth.
+    /// Alternative two-by-two tile font. Each row starts at bit 15. The baseline is below row 16.
+    /// Keep the game's advance (1 to 16 pixels), including for a blank space. Use with tall set and letters empty.
+    /// A letter wider than 16 pixels has a second entry right after its first, whose advance is then 16: the columns that follow.
+    pub wide: Vec<(char, [u16; 16], u8)>,
+    /// The letters have sixteen rows. In the eight-column format their baseline is under the eighth.
     pub tall: bool,
+    /// For letters that lean: how far each of the eight rows stands to the right of its place in `letters`. The next letter
+    /// follows as if they stood upright, two pixels on instead of one.
+    pub slant: [u8; 8],
 }
 
 impl Look {
     /// Parses the text form: `text #rrggbb`, `back #rrggbb`, `palette` with sixteen colours, `frame` with hexadecimal
-    /// palette indexes, `accent name #rrggbb` and `letter code rows`. Other lines are ignored.
+    /// palette indexes, `accent name #rrggbb`, `letter code rows`, `wide code advance rows` and `slant rows`. Other lines are ignored.
     pub fn read(text: &str) -> Option<Look> {
-        let mut look =
-            Look { text: [255; 4], back: [0, 0, 0, 255], palette: [[0; 4]; 16], frame: Vec::new(), accents: Vec::new(), letters: Vec::new(), tall: false };
+        let mut look = Look {
+            text: [255; 4], back: [0, 0, 0, 255], palette: [[0; 4]; 16], frame: Vec::new(), accents: Vec::new(),
+            letters: Vec::new(), wide: Vec::new(), tall: false, slant: [0; 8],
+        };
         for line in text.lines() {
             let mut words = line.split_ascii_whitespace();
             match words.next() {
@@ -41,6 +50,19 @@ impl Look {
                 }
                 Some("frame") => look.frame = bytes(words.next()?)?,
                 Some("accent") => look.accents.push((words.next()?.to_string(), colour(words.next()?)?)),
+                Some("slant") => look.slant = bytes(words.next()?)?.try_into().ok()?,
+                Some("wide") => {
+                    let code = char::from_u32(words.next()?.parse().ok()?)?;
+                    let advance = words.next()?.parse::<u8>().ok()?;
+                    let hex = words.next()?;
+                    if !(1..=16).contains(&advance) || hex.len() != 64 || words.next().is_some() {
+                        return None;
+                    }
+                    let raw = bytes(hex)?;
+                    let rows = std::array::from_fn(|i| u16::from_be_bytes([raw[2 * i], raw[2 * i + 1]]));
+                    look.wide.push((code, rows, advance));
+                    look.tall = true;
+                }
                 Some("letter") => {
                     let code = char::from_u32(words.next()?.parse().ok()?)?;
                     let mut rows = bytes(words.next()?)?;
@@ -50,6 +72,9 @@ impl Look {
                 }
                 _ => {}
             }
+        }
+        if !look.wide.is_empty() && (!look.letters.is_empty() || look.slant != [0; 8]) {
+            return None;
         }
         (look.frame.len() == FRAME * FRAME && look.frame.iter().all(|&n| n < 16)).then_some(look)
     }
@@ -123,8 +148,22 @@ impl Look {
             ("--gs-button-fw".into(), dots(8.0 * button)),
             ("--gs-pad".into(), dots(8.0 * head)),
         ];
+        // For buttons and slots that must be seen without a frame too: a thin edge, and the chosen one the other way round.
+        let [fw, edge, go_text, go_back, go_words] = if self.blank() {
+            ["0dot", "var(--gs-text)", "var(--gs-back)", "var(--gs-text)", "var(--gs-back)"]
+        } else {
+            ["var(--gs-button-fw)", "transparent", "var(--gs-light)", "var(--gs-back)", "var(--gs-text)"]
+        };
+        for (name, value) in [("fw", fw), ("edge", edge), ("go-text", go_text), ("go-back", go_back), ("go-words", go_words)] {
+            vars.push((format!("--gs-shelf-{name}"), value.into()));
+        }
         vars.extend(self.accents.iter().map(|(name, c)| (format!("--gs-{name}"), shade(*c))));
         vars
+    }
+
+    /// Whether no pixel of the frame can be told from the window's ground.
+    fn blank(&self) -> bool {
+        (0..FRAME * FRAME).all(|n| self.at(n % FRAME, n / FRAME) == self.back)
     }
 
     /// The lightest colour of the frame that is neither the window's nor the letters'.
@@ -162,6 +201,23 @@ pub fn contrast(a: Colour, b: Colour) -> f32 {
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 
+/// A colour with a meaning, named for a dark page, as it reads on a look's `ground`: the nearest shade of the same hue
+/// towards the side of the look's `words` with a contrast of 4.5, or `words` when none has it. Greys, see-through colours
+/// and colours that read already stay.
+pub fn readable(c: Colour, ground: Colour, words: Colour) -> Colour {
+    let hue = c[..3].iter().max().unwrap() - c[..3].iter().min().unwrap();
+    if hue < 64 || c[3] < 255 || contrast(c, ground) >= 4.5 {
+        return c;
+    }
+    let black = [0, 0, 0, 255];
+    let end = if contrast(words, black) > contrast(ground, black) { 255 } else { 0 };
+    let shade = |step: i32| {
+        let part = |n: u8| (n as i32 + (end - n as i32) * step / 32) as u8;
+        [part(c[0]), part(c[1]), part(c[2]), 255]
+    };
+    (1..32).map(shade).find(|&s| contrast(s, ground) >= 4.5).unwrap_or(words)
+}
+
 fn bytes(hex: &str) -> Option<Vec<u8>> {
     let hex = hex.as_bytes();
     let digit = |c: u8| (c as char).to_digit(16).map(|d| d as u8);
@@ -169,4 +225,25 @@ fn bytes(hex: &str) -> Option<Vec<u8>> {
         return None;
     }
     hex.chunks(2).map(|two| Some(digit(two[0])? << 4 | digit(two[1])?)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_look_without_a_frame_gets_an_edge_and_the_chosen_slot_the_other_way_round() {
+        // Made-up looks: every pixel of the frame is the one palette entry named.
+        let vars = |entry: &str| {
+            let text = format!("text #ffffff\nback #000000\npalette - #000000 #808080\nframe {}", entry.repeat(FRAME * FRAME));
+            let all = Look::read(&text).unwrap().vars(4.0, 5.0, 5.0);
+            ["fw", "edge", "go-text", "go-back", "go-words"].map(|name| {
+                all.iter().find(|(n, _)| *n == format!("--gs-shelf-{name}")).unwrap().1.clone()
+            })
+        };
+        let blank = ["0dot", "var(--gs-text)", "var(--gs-back)", "var(--gs-text)", "var(--gs-back)"];
+        assert_eq!(vars("00"), blank);
+        assert_eq!(vars("01"), blank);
+        assert_eq!(vars("02"), ["var(--gs-button-fw)", "transparent", "var(--gs-light)", "var(--gs-back)", "var(--gs-text)"]);
+    }
 }

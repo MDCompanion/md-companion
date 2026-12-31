@@ -16,6 +16,7 @@ use crate::travel::{self, System};
 use serde_json::{json, Value};
 use shared::follow::Notes;
 use std::collections::HashSet;
+use std::rc::Rc;
 
 const CHUNK: usize = 256;
 /// How long after a change, in milliseconds, it is written.
@@ -54,6 +55,38 @@ impl Meta {
     }
 }
 
+/// One message of the game: its run of lines.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Message {
+    pub number: i64,
+    pub stardate: Option<String>,
+    pub galaxy: Option<Point>,
+    pub lines: Vec<String>,
+    /// The numbers of its first and last event.
+    pub first: i32,
+    pub last: i32,
+}
+
+/// Adds a line of text to the message it goes on, or as a new one.
+fn hear(messages: &mut Vec<Rc<Message>>, e: &Event) {
+    let Body::TextLine { message, text, .. } = &e.body else { return };
+    match messages.last_mut().filter(|m| m.number == *message && m.stardate == e.at.stardate && *message != 0) {
+        Some(m) => {
+            let m = Rc::make_mut(m);
+            m.lines.push(text.clone());
+            m.last = e.seq;
+        }
+        None => messages.push(Rc::new(Message {
+            number: *message,
+            stardate: e.at.stardate.clone(),
+            galaxy: e.at.galaxy,
+            lines: vec![text.clone()],
+            first: e.seq,
+            last: e.seq,
+        })),
+    }
+}
+
 /// Worked out when it is asked for, until an event changes it.
 struct Fresh<T>(Option<T>);
 
@@ -68,6 +101,8 @@ pub struct Log {
     /// It did not exist before this session.
     pub is_new: bool,
     pub events: Vec<Event>,
+    /// Every message in them, oldest first. It grows with each line, so that a long log is not read again for it.
+    pub messages: Vec<Rc<Message>>,
     /// Raised by every event.
     pub serial: u32,
     ids: HashSet<String>,
@@ -111,6 +146,7 @@ impl Log {
             meta,
             is_new,
             events: Vec::new(),
+            messages: Vec::new(),
             serial: 0,
             ids: HashSet::new(),
             last: 0,
@@ -137,6 +173,7 @@ impl Log {
                 log.last = log.last.max(event.seq);
                 log.ids.extend(event.id().map(String::from));
                 log.objectives.push(&event);
+                hear(&mut log.messages, &event);
                 log.events.push(event);
             }
         }
@@ -164,6 +201,7 @@ impl Log {
         self.unwritten = true;
         self.serial += 1;
         self.objectives.push(&event);
+        hear(&mut self.messages, &event);
         if event.body.is_for_leads() {
             self.leads.0 = None;
         }

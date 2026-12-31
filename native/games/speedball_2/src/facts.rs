@@ -59,11 +59,14 @@ pub const GYM_SQUAD: i32 = 0xea;
 const PURSE: i32 = 0xfa;
 const PICKED: i32 = 0xfe;
 const POOL: i32 = 0x106;
+pub const FOR_SALE: i32 = 0xd5c;
 pub const BUTTON: i32 = 0xd94;
 pub const KEY: i32 = 0xda2;
 pub const WHO: i32 = 0xdae;
 pub const ROW: i32 = 0xdb0;
 pub const COLUMN: i32 = 0xdb2;
+/// The slot committed on leaving the squad picker ($59BA). The cursor can move independently.
+pub const TRADE_SLOT: i32 = 0xdb4;
 pub const WHO_KIND: i32 = 0xdbc;
 const POWER: i32 = 0xdc1;
 const TAKER: i32 = 0xdc2;

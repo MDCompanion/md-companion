@@ -40,7 +40,7 @@ const STYLE = `
   .sf1 button.on { border-color: #6af; background: #182a44; color: #fff; }
 `;
 
-const WAITING = "Start or continue a game to see the Force.";
+const WAITING = "Start or continue your campaign.";
 
 function box(root: HTMLElement, kind: string): HTMLElement {
   let b = root.querySelector<HTMLElement>(`.sf1.${kind}`);
@@ -447,7 +447,7 @@ const shopPanel: PagePanel<SfViews> = {
     const shown = itemShown.get(b);
     if (drewAlready(b, views.on ? [kind, shown, views.members, views.gold, views.items !== null] : null, size)) return;
     if (!views.on || !views.items || !views.classes || !views.spells) {
-      b.replaceChildren(el("div", "note", views.on ? "This copy of the game has no item table where the panel reads it." : WAITING));
+      b.replaceChildren(el("div", "note", views.on ? "Can't read items from this version." : WAITING));
       return;
     }
     const open = (item: number | null) => {
@@ -492,9 +492,9 @@ const shopPanel: PagePanel<SfViews> = {
         return card;
       });
     b.replaceChildren(
-      el("div", "note", `${views.gold} coins. What each item would change. Tap one to see it before and after.`),
+      el("div", "note", `${views.gold} coins. Tap an item to compare stats.`),
       pick,
-      ...(rows.length ? rows : [el("div", "note", "No member can use one.")]),
+      ...(rows.length ? rows : [el("div", "note", "Nobody can use these items.")]),
     );
   },
 };

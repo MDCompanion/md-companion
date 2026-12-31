@@ -37,6 +37,10 @@ impl Kept {
         }
     }
 
+    pub fn remove(&mut self, name: &str) {
+        self.changed |= self.all.remove(name).is_some();
+    }
+
     /// Takes over what an older version kept, unless there is a value already.
     pub fn fill(&mut self, name: &str, words: &str) {
         if self.get(name).is_none() {

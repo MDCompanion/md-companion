@@ -99,6 +99,8 @@ pub struct Renderer {
     seen: [Option<(u32, [u8; 19])>; TALL_LINES as usize],
     /// See `set_sprite_limit`.
     sprite_limit: bool,
+    /// See `leave_out`.
+    left_out: Vec<[i32; 4]>,
     /// Line buffers, column 0 at `PAD`.
     pub plane_a: Vec<u8>,
     pub plane_b: Vec<u8>,
@@ -158,6 +160,7 @@ impl Renderer {
             changed: true,
             seen: [None; TALL_LINES as usize],
             sprite_limit: true,
+            left_out: Vec::new(),
             plane_a: Vec::new(),
             plane_b: Vec::new(),
             sprites: Vec::new(),
@@ -204,6 +207,15 @@ impl Renderer {
         }
     }
 
+    /// Sprites that are not drawn from the next line on: X, Y, size and attribute as in the sprite table. They still
+    /// count for the console's limit and hide others as before. Not in interlace mode 2.
+    pub fn leave_out(&mut self, sprites: &[[i32; 4]]) {
+        if self.left_out != sprites {
+            self.left_out = sprites.to_vec();
+            self.forget();
+        }
+    }
+
     /// At a frame's first line: takes the size from the mode the frame starts in.
     fn frame_size(&mut self, vdp: &Vdp) {
         let size = (if vdp.h40() { 320 } else { 256 }, vdp.picture_lines);
@@ -224,6 +236,11 @@ impl Renderer {
         if self.cram_seen != Some(vdp.cram_version) {
             self.cram_seen = None;
             self.palettes.clear();
+        } else if self.palettes.len() > 1 {
+            // Films that load colours for every line may load none between two pictures. Only rows with the last palette are
+            // not redrawn.
+            self.palettes.drain(..self.palettes.len() - 1);
+            self.rows.fill(0);
         }
     }
 
@@ -362,7 +379,11 @@ impl Renderer {
     /// Draws the current line's sprites into the sprite line buffer, for output columns `from` to `to`.
     fn draw_sprites(&mut self, vdp: &Vdp, y: i32, from: i32, to: i32) {
         self.sprites[from as usize + PAD..to as usize + PAD].fill(0);
+        let left_out = &self.left_out;
         let mut draw = |s: &LineSprite| {
+            if left_out.contains(&[s.x, y + 128 - s.row, s.size, s.attr]) {
+                return;
+            }
             // The position has nine bits, so a sprite far to the right wraps around.
             let x = s.x - 128 + self.left;
             sprite_row(&mut self.sprites, &vdp.vram, x, from, to, s.row, s.size, s.attr, s.cells, 0);
@@ -455,7 +476,7 @@ fn every_sprite(vdp: &Vdp, y: i32, draw: &mut impl FnMut(&LineSprite)) {
     }
 }
 
-fn palette(vdp: &Vdp) -> Palette {
+pub fn palette(vdp: &Vdp) -> Palette {
     let mut all = [BLACK; 256];
     let half = LEVEL[7] >> 1;
     for (i, &v) in vdp.cram.iter().enumerate() {

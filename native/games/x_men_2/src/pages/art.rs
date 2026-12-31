@@ -3,12 +3,10 @@
 
 use crate::status::{scene_name, status};
 use crate::wideview::{agrees, map_blocks, map_entry, stage_plane};
-use mdengine::vdp::Vdp;
 use mdpages::artmap::Facts;
-use mdpages::gamestyle::{read_from, Source, StyleFacts};
-use mdpages::ui::{contrast, Look};
-use mdpages::{Console, Kept};
-use shared::lookwatch::LookWatch;
+use mdpages::gamestyle::{self, StyleFacts};
+use mdpages::ui::Look;
+use mdpages::Console;
 use widescreen::Machine;
 
 #[derive(Default)]
@@ -76,30 +74,74 @@ const FACTS: StyleFacts = StyleFacts {
     frame: Some([0x100; 9]),
     frame_line: Some(LINE),
     accents: &[("gold", LINE, EDGE)],
+    accept: |look| look.back == [0, 0, 0, 255],
     ..StyleFacts::new(FONT, LAST, |code| match code {
         1..=7 | 0xb..=0x1f | 0x21..=LAST => char::from_u32(0x20 + code as u32),
         _ => None,
     })
 };
 
-/// Only the letters and their colours are taken: the line's others change all the time.
-fn read(vdp: &Vdp) -> Option<Look> {
-    if vdp.cram[LINE * 16 + TEXT] == 0 {
-        return None;
+/// The packed font in the cartridge, and its two colours, edge first.
+const FONT_AT: usize = 0x63d7e;
+const COLOURS_AT: usize = 0x683a2;
+
+/// Tiles in the game's own form of the Nemesis packing: a word with the number of rows; for each code its length in bits
+/// and its colour and run (up to 16), the codes counting up from 0 and $FF after the last; then the bits.
+fn unpack(rom: &[u8], at: usize) -> Option<Vec<u8>> {
+    let size = usize::from(u16::from_be_bytes([*rom.get(at)?, *rom.get(at + 1)?])) * 8;
+    let mut packed = rom.get(at + 2..)?.iter();
+    let mut codes = Vec::new();
+    let (mut code, mut length) = (0u32, 0);
+    loop {
+        let long = *packed.next()?;
+        if long == 0xff {
+            break;
+        }
+        code <<= long.checked_sub(length).filter(|_| long <= 8)?;
+        length = long;
+        codes.push((length, code, *packed.next()?));
+        code += 1;
     }
-    let mut vram = vec![0; 0x10000];
-    let font = FONT * 32..(FONT + LAST + 1) * 32;
-    vram[font.clone()].copy_from_slice(&vdp.vram[font]);
-    let mut cram = [0; 64];
-    for at in [0, EDGE, TEXT].map(|colour| LINE * 16 + colour) {
-        cram[at] = vdp.cram[at];
+    let mut bits = packed.flat_map(|&byte| (0..8).rev().map(move |bit| u32::from(byte >> bit & 1)));
+    let mut pixels = Vec::with_capacity(size + 16);
+    while pixels.len() < size {
+        let (mut code, mut length) = (0, 0);
+        let run = loop {
+            (code, length) = (code << 1 | bits.next()?, length + 1);
+            if (length, code) == (6, 0x3f) {
+                break (0..8).try_fold(0, |all, _| Some(all << 1 | bits.next()? as u8))?;
+            }
+            if let Some(found) = codes.iter().find(|c| (c.0, c.1) == (length, code)) {
+                break found.2;
+            }
+            if length == 8 {
+                return None;
+            }
+        };
+        pixels.extend(std::iter::repeat_n(run & 15, usize::from(run >> 4) + 1));
     }
-    let look = read_from(&FACTS, &Source { vram: &vram, cram: &cram, reg: &[0; 24] })?;
-    (look.back == [0, 0, 0, 255] && contrast(look.text, look.back) >= 4.5).then_some(look)
+    pixels.truncate(size);
+    Some(pixels.chunks_exact(2).map(|two| two[0] << 4 | two[1]).collect())
 }
 
-/// In play the stage has other tiles in the letters' place. Without a button pressed the first stage ends by itself, and
-/// the page of credits after it comes a little over half a minute from power-on.
-pub fn watch(kept: &Kept) -> LookWatch {
-    LookWatch::new(kept, read, 20, &[(3600, 0)])
+/// The look of the text screens, from the cartridge.
+pub fn look(rom: &[u8]) -> Option<Look> {
+    let mut own = unpack(rom, FONT_AT)?;
+    let line = own.len();
+    own.resize(line + EDGE * 2, 0);
+    own.extend(rom.get(COLOURS_AT..)?.get(..4)?);
+    gamestyle::from_rom(&FACTS, &own, 0, line)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::unpack;
+
+    #[test]
+    fn letters_unpack() {
+        // One row: code 0 is two of colour 1, code 10 one of colour 2; after six ones a run of its own, five of colour 3.
+        let packed = [0, 1, 1, 0x11, 2, 0x02, 0xff, 0b0_10_11111, 0b1_0100_001, 0b1_0000000];
+        assert_eq!(unpack(&packed, 0).unwrap(), [0x11, 0x23, 0x33, 0x33]);
+        assert_eq!(unpack(&packed[..8], 0), None);
+    }
 }

@@ -4,6 +4,7 @@
 
 mod art;
 mod cards;
+mod look;
 mod map;
 mod style;
 
@@ -14,8 +15,8 @@ use art::Art;
 use mdpages::beside::Helper;
 use mdpages::explored::{Cells, Explored};
 use mdpages::map::MapView;
-use mdpages::ui::{Gesture, Page, Unseen};
-use mdpages::{Act, Console, Entry, Game, Kept, Room, Style, Wanted};
+use mdpages::ui::{Gesture, Look, Page, Unseen};
+use mdpages::{Act, Console, Entry, Game, Kept, Now, Room, Style, Wanted};
 use shared::goals::Ticks;
 use shared::pages::PictureShown;
 use shared::serde_json::{self, Value};
@@ -74,6 +75,7 @@ pub struct Pages {
     /// The room's land not seen yet, and what it was made from.
     unseen: Option<Arc<Unseen>>,
     cells: Option<Cells>,
+    look: Option<Look>,
 }
 
 /// What a page is written from.
@@ -85,7 +87,7 @@ pub struct Sight<'a> {
 
 impl Pages {
     /// `ratio` is that of the screen; `run` any number, another one each time the program runs.
-    pub fn new(kept: &Kept, ratio: f32, run: u32) -> Pages {
+    pub fn new(kept: &Kept, rom: &[u8], ratio: f32, run: u32) -> Pages {
         let ticks: Value = kept.get(TICKS).and_then(|words| serde_json::from_str(words).ok()).unwrap_or_default();
         let mut reader = Reader::default();
         reader.explored = Explored::read(kept.get(SEEN).unwrap_or(""));
@@ -100,6 +102,7 @@ impl Pages {
             view: MapView::new(ratio),
             unseen: None,
             cells: None,
+            look: look::from_rom(rom),
         }
     }
 
@@ -120,17 +123,27 @@ impl Pages {
 impl Game for Pages {
     type Ask = Ask;
 
-    const STYLE: Style = Style { sheets: &[style::STYLE], letters: style::LETTERS, look: &[] };
+    const STYLE: Style = Style { sheets: &[style::STYLE], letters: style::LETTERS, look: &[style::LOOK] };
+    const FIRST: &'static str = "map";
 
     fn after_frame(&mut self, c: &Console, kept: &mut Kept) {
+        let changing = self.watched.view.changing_rooms();
         if self.next.replace(c.frame + 1).is_some_and(|next| next != c.frame) {
             self.watched.view.jumped();
             self.art.reset();
+            // A page can redraw before the next reading. Never keep directions or a price from the old save.
+            if let Some(seen) = self.watched.seen_mut() {
+                *seen = Views::default();
+                self.last = None;
+                self.differs = true;
+            }
         }
         self.watched.view.watch(c.ram);
         self.watched.view.picture = PictureShown::told(kept);
         self.art.after_frame(c);
-        if !self.watched.after_frame(c) {
+        let looked = self.watched.after_frame(c);
+        self.differs |= changing != self.watched.view.changing_rooms();
+        if !looked {
             return;
         }
         let reader = &mut self.watched.view;
@@ -141,6 +154,19 @@ impl Game for Pages {
             self.last = self.watched.seen().cloned();
             self.differs = true;
             self.looked();
+        }
+    }
+
+    fn look(&self) -> Option<&Look> {
+        self.look.as_ref()
+    }
+
+    fn added_now(&self, key: &str) -> Now {
+        let chosen = |on: bool| Now::Chosen(if on { "On" } else { "Off" }.into());
+        match key {
+            "secrets" => chosen(self.watched.view.shown.secrets),
+            "land" => chosen(self.watched.view.shown.land),
+            _ => Now::Unknown,
         }
     }
 

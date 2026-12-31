@@ -72,6 +72,51 @@ fn starting_values_by_game_and_device() {
 }
 
 #[test]
+fn a_game_known_for_the_first_time_keeps_its_settings() {
+    let mut s = Settings::default();
+    let kept = [("rom-1.slot", "5"), ("rom-1.sprites", "all"), ("rom-1.fastButton", "later-one"), ("rom-1.zoom", "3"), ("rom-2.fastButton", "steps"), ("g.sprites", "console")];
+    for (name, value) in kept {
+        s.set_raw(&format!("sfp.{name}"), Some(value));
+    }
+    let mut after = s.all().clone();
+    after.insert("sfp.g.slot".into(), "5".into());
+    s.become_known("rom-1", "g", || false);
+    assert_eq!(*s.all(), after, "only the slot: the rest is chosen already, unknown here, not for every game, or another cartridge's");
+
+    s.set("slot", "2", &traits("g"));
+    s.to_write();
+    s.become_known("rom-1", "g", || false);
+    assert!(s.to_write().is_empty(), "a second start changes nothing");
+    s.become_known("rom-1", "phantasy-star-4", || false);
+    assert_eq!(s.raw("sfp.slot"), Some("5"));
+}
+
+/// Its slot was never touched, so none is stored: it is 0, and stays that.
+#[test]
+fn a_copy_known_before_keeps_its_untouched_slot() {
+    let slot_after = |played: fn(&mut Settings), states: bool| {
+        let mut s = Settings::default();
+        s.set_raw("sfp.rom-1.slot", Some("5"));
+        played(&mut s);
+        s.become_known("rom-1", "g", || states);
+        s.get("slot", &traits("g"), PC)
+    };
+    assert_eq!(slot_after(|s| s.started("rom-1", 9), false), "5");
+    assert_eq!(slot_after(|s| s.started("g", 9), false), "0");
+    assert_eq!(slot_after(|s| s.add_played("g", 30.0), false), "0");
+    assert_eq!(slot_after(|_| {}, true), "0");
+
+    let mut store = Card::default().store();
+    store.set("save/rom-1/state0.bin", b"old").unwrap();
+    assert!(!library::has_other_states(&store, "rom-1", "g"));
+    // As an interrupted start leaves it.
+    store.set("save/g/state0.bin", b"old").unwrap();
+    assert!(!library::has_other_states(&store, "rom-1", "g"));
+    store.set("save/g/state0.bin", b"another copy's").unwrap();
+    assert!(library::has_other_states(&store, "rom-1", "g"));
+}
+
+#[test]
 fn the_list_of_settings_in_words_is_whole() {
     let words = include_str!("../SETTINGS.txt").replace("\r\n", "\n");
     for s in settings::ALL {
@@ -181,6 +226,13 @@ fn keys_and_buttons() {
     let steps: Vec<i32> = [(true, false), (true, true), (false, true), (false, false), (false, true), (false, false)].map(|(l, r)| panels.update(l, r)).into();
     assert_eq!(steps, [0, 0, 0, 0, 0, 1]);
 
+    // Held as the pages closed, and let go by the system: neither is a press.
+    panels.use_up(true, false);
+    assert_eq!([(false, false), (true, false), (false, false)].map(|(l, r)| panels.update(l, r)), [0, 0, -1]);
+    panels.update(true, false);
+    panels.let_go(false, false);
+    assert_eq!(panels.update(false, false), 0);
+
     let mut nav = Navigator::default();
     let down = Pad { left: (0.0, 1.0), buttons: held(&[0]), ..Default::default() };
     nav.reset(&down);
@@ -189,6 +241,23 @@ fn keys_and_buttons() {
     assert_eq!(nav.update(&down, 20), [Nav::Down, Nav::Choose]);
     assert!(nav.update(&down, 399).is_empty());
     assert_eq!(nav.update(&down, 400), [Nav::Down]);
+}
+
+#[test]
+fn a_click_of_the_right_stick_is_for_the_panels_on_one_screen() {
+    let own = |action: &str, code: &str| (action.to_string(), vec![code.to_string()]);
+    let game = Places::from([own("fast", "11")]);
+    let one = Keymap::pad_on(PC, &game);
+    assert_eq!((one.action("11"), one.codes("fast").count(), one.is_normal()), (Some("companion"), 0, true));
+    assert_eq!(Keymap::pad_on(DUO, &game).action("11"), Some("fast"));
+    // What the player chose stays, a cleared place too.
+    for (kept, action) in [(r#"{"companion":[""]}"#, None), (r#"{"fast":["11"]}"#, Some("fast"))] {
+        let mut map = Keymap::pad_on(PC, &Places::new());
+        map.load(Some(kept));
+        assert_eq!((map.action("11"), map.to_keep().as_deref()), (action, Some(kept)));
+    }
+    assert!(one.triggers_open_panels());
+    assert!(!Keymap::pad_on(PC, &Places::from([own("Z", "7"), own("panelNext", "")])).triggers_open_panels());
 }
 
 const SIZE: usize = 0x8000;
@@ -222,8 +291,8 @@ fn facts(verified: &[u8], europe: &[u8]) -> Vec<Facts> {
         runs: "runs",
         needs: None,
     };
-    let game = Facts { game: &GAME, cartridges: vec![cartridge].leak(), tweaks: &TWEAKS, listed: &LISTED };
-    assert_eq!(game.features(true), ["Widescreen", "Tweaks", "Second screen"]);
+    let game = Facts { game: &GAME, cartridges: vec![cartridge].leak(), tweaks: &TWEAKS, listed: &LISTED, not_wide: &[] };
+    assert_eq!(game.features(true, "US"), ["Widescreen", "Tweaks", "Second screen"]);
     vec![game]
 }
 
@@ -316,6 +385,71 @@ fn archives() {
     }
 }
 
+/// Every place of a packed file can be read in any order, also while another thread unpacks it.
+#[test]
+fn files_in_a_large_zip() {
+    use mdprogram::zipped::Zip;
+    use std::io::{Read, Seek, SeekFrom};
+    let mut seed = 1u32;
+    let mut next = || {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        seed >> 8
+    };
+    // Neither all alike nor without any repetition.
+    let disc: Vec<u8> = (0..3_300_001).map(|n| if n % 64 < 40 { (n / 64 % 251) as u8 } else { next() as u8 }).collect();
+    let archive = zip(&[("a/disc.iso", &disc, true), ("a/b.wav", &disc[..70_000], false), ("empty", b"", false)]);
+    let folder = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("zipped-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("whole.zip"), &archive).unwrap();
+    let opened = Zip::open(std::fs::File::open(folder.join("whole.zip")).unwrap()).unwrap();
+    assert_eq!(opened.entries().count(), 3);
+    assert!(opened.file("c").is_err());
+    for (name, bytes) in [("a/disc.iso", &disc[..]), ("a/b.wav", &disc[..70_000])] {
+        let mut file = opened.file(name).unwrap();
+        let other = std::thread::spawn(file.prepare());
+        assert_eq!(file.seek(SeekFrom::End(0)).unwrap(), bytes.len() as u64);
+        for _ in 0..200 {
+            let at = next() as usize % (bytes.len() - 2352);
+            let mut sector = [0; 2352];
+            file.seek(SeekFrom::Start(at as u64)).unwrap();
+            file.read_exact(&mut sector).unwrap();
+            assert!(sector[..] == bytes[at..at + 2352], "{name} at {at}");
+        }
+        other.join().unwrap();
+        let mut all = Vec::new();
+        file.rewind().unwrap();
+        file.read_to_end(&mut all).unwrap();
+        assert!(all == bytes);
+    }
+    // With a byte changed it gives an error or some bytes, and always ends.
+    let mut changed = archive.clone();
+    for at in (40..disc.len() / 3).step_by(100_000) {
+        changed[at] ^= 0x41;
+    }
+    std::fs::write(folder.join("changed.zip"), &changed).unwrap();
+    let changed = Zip::open(std::fs::File::open(folder.join("changed.zip")).unwrap()).unwrap();
+    let _ = changed.file("a/disc.iso").unwrap().read_to_end(&mut Vec::new());
+    std::fs::write(folder.join("cut.zip"), &archive[..archive.len() - 30]).unwrap();
+    assert!(Zip::open(std::fs::File::open(folder.join("cut.zip")).unwrap()).is_err());
+}
+
+#[test]
+fn a_file_is_found_by_its_name_in_other_letters() {
+    let one = |all: &[&str], name| library::the_one(all.iter().map(|n| n.to_string()), |n| n, name).map_err(|e| e.to_string());
+    assert_eq!(one(&["A.BIN", "b.bin"], "a.bin").unwrap(), "A.BIN");
+    assert_eq!(one(&["A.BIN", "a.bin", "a.Bin"], "a.bin").unwrap(), "a.bin");
+    assert_eq!(one(&["A.BIN", "a.Bin"], "a.bin").unwrap_err(), "two files are called \"a.bin\"");
+    assert!(one(&["a.bin", "a.bin"], "a.bin").is_err() && one(&["b.bin"], "a.bin").is_err());
+}
+
+#[test]
+fn titles_of_discs() {
+    let title = |name| library::title_of(name);
+    assert_eq!(title("a/Smurfs, The (1995)(PAL).zip"), "The Smurfs");
+    assert_eq!(title("Space Adventure, The - Cobra (1995).cue"), "The Space Adventure: Cobra");
+    assert_eq!(title("track.cue"), "");
+}
+
 /// Many small entries with the name of a large one before them must not each unpack the large one.
 #[test]
 fn a_name_that_comes_twice_in_an_archive_is_listed_once() {
@@ -369,6 +503,23 @@ fn a_folder_of_games() {
     let (path, held) = &found[1].copies[0];
     assert!(library::open(held, &folder.read(path).unwrap()).unwrap() == plain);
     assert_eq!(library.refused().collect::<Vec<_>>(), [("notes.md", "not a Mega Drive ROM")]);
+    // A cartridge for the 32X, by itself and in an archive.
+    let mut mars = plain.clone();
+    mars[0x100..0x110].copy_from_slice(b"SEGA 32X        ");
+    // Another one: the same cartridge in two files is listed once.
+    let mut second = mars.clone();
+    second[0x300] ^= 1;
+    for (path, bytes) in [("Mars.32X", mars.clone()), ("Mars.zip", zip(&[("Mars.32X", &second, true)]))] {
+        let file = RomFile { path: path.into(), size: bytes.len() as u64 };
+        assert!(library::may_hold_game(&file.path, file.size));
+        library.look(&file, &bytes, &games);
+        let listed = library.games().iter().any(|g| g.copies.iter().any(|(of, _)| of == path));
+        let refused = library.refused().find(|(of, _)| *of == path).map(|(_, why)| why);
+        let expected = if cfg!(feature = "mars") { (true, None) } else { (false, Some(rom::A_32X_GAME)) };
+        assert_eq!((listed, refused), expected, "{path}");
+    }
+    mars[0x1f0..0x200].copy_from_slice(b"A               ");
+    assert_eq!([&mars, &plain].map(|rom| Console::choose(None, rom, "auto")), [Console::Europe, Console::Overseas]);
     // Stored and loaded again, the library opens nothing until a file or the app's version changes.
     library.leave_out("made-up", true);
     let mut library: Library = serde_json::from_slice(&library.to_write()).unwrap();
@@ -377,6 +528,9 @@ fn a_folder_of_games() {
     assert_eq!(library.refresh(&listing[..1], "2").len(), 1);
     assert_eq!(library.refresh(&listing[..1], "2").len(), 1, "it could not be read the first time");
     assert_eq!(library.games().len(), 1);
+    let told = |path, size| library::unusable(path, size).is_some();
+    assert!(told("x.CHD", 1) && told("x.iso", 1 << 30) && told("x.7z", (32 << 20) + 1));
+    assert!(!told("x.7z", 32 << 20) && !told("x.bin", 1 << 30) && !told("x.zip", 1 << 30) && !told("a/._x.chd", 1));
     assert!(!library::may_hold_game("x.md", 0) && library::may_hold_game("X.7Z", 9));
     assert!(folder.read("../x").is_err());
     let _ = RomFile { path: String::new(), size: 0 };
@@ -413,6 +567,17 @@ fn the_game_list() {
     let mut clock = PlayClock::default();
     let counted = [(0, true), (20_000, true), (40_000, true), (900_000, true), (901_000, false)].map(|(at, on)| clock.tick(at, on));
     assert_eq!(counted, [0.0, 0.0, 40.0, 60.0, 1.0]);
+}
+
+#[test]
+fn a_game_known_for_the_first_time_keeps_its_place() {
+    let entry = |id: &str, was: &str| Entry { id: id.into(), title: id.into(), was: vec![was.into()], ..Default::default() };
+    let played = [("a".to_string(), 5.0), ("rom-3".into(), 9.0), ("b".into(), 7.0)].into();
+    let mut list = GameList::new(vec![entry("a", "rom-1"), entry("b", "rom-2"), entry("rom-3", "rom-3")], Some("rom-3"), played, None, Some("recent"));
+    // The files are read again while the list is open.
+    list.set_entries(vec![entry("a", "rom-1"), entry("b", "rom-2"), entry("c", "rom-3")]);
+    assert_eq!(list.rows().map(|e| e.id.as_str()).collect::<Vec<_>>(), ["c", "b", "a"]);
+    assert_eq!(list.selected().unwrap().id, "c");
 }
 
 #[test]
@@ -470,4 +635,42 @@ fn the_picture_of_a_state() {
     assert_eq!((info.width, info.height), (192, 134));
     assert_eq!((&out[..3], &out[out.len() - 3..]), (&[200, 10, 0][..], &[0, 0, 90][..]));
     assert!(mdprogram::picture::small_png(&pixels, 640, 449).is_err());
+}
+
+#[test]
+fn zip_track_names_sizes_and_retries() {
+    use mdprogram::zipped::Zip;
+    use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
+
+    let track = [7; 32 * 1024];
+    let mut bytes = zip(&[("short.bin", b"abc", true), ("AB", b"x", false), ("ab", b"y", false), ("Tone.wav", &track, true)]);
+    // The directory promises four bytes, but the first stream ends after three.
+    let table = bytes.windows(4).position(|w| w == b"PK\x01\x02").unwrap();
+    bytes[table + 24..table + 28].copy_from_slice(&4u32.to_le_bytes());
+    let folder = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
+    std::fs::create_dir_all(folder).unwrap();
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let path = folder.join(format!("tracks-{stamp}.zip"));
+    let mut fixture = std::fs::File::create_new(&path).unwrap();
+    fixture.write_all(&bytes).unwrap();
+    let archive = Zip::open(std::fs::File::open(&path).unwrap()).unwrap();
+
+    let mut one = [0];
+    let mut short = archive.file("short.bin").unwrap();
+    assert_eq!(short.read_exact(&mut one).unwrap_err().kind(), ErrorKind::InvalidData);
+    // The partial window is still unreadable on a retry.
+    assert_eq!(short.read_exact(&mut one).unwrap_err().kind(), ErrorKind::InvalidData);
+    assert_eq!(archive.file("Ab").err().unwrap().kind(), ErrorKind::InvalidData);
+    archive.file("ab").unwrap().read_exact(&mut one).unwrap();
+    assert_eq!(one, *b"y");
+
+    // A temporary failure to read storage must not poison a valid stream.
+    let mut file = archive.file("TONE.WAV").unwrap();
+    fixture.set_len((table - 1) as u64).unwrap();
+    assert_eq!(file.read_exact(&mut one).unwrap_err().kind(), ErrorKind::UnexpectedEof);
+    fixture.seek(SeekFrom::End(0)).unwrap();
+    fixture.write_all(&bytes[table - 1..]).unwrap();
+    let mut read = Vec::new();
+    file.read_to_end(&mut read).unwrap();
+    assert!(read == track);
 }

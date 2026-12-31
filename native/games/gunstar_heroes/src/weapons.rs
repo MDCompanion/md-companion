@@ -255,6 +255,8 @@ impl Hand {
 
 pub struct Arms {
     pub hand: Hand,
+    /// Player two's weapons and the pickup in contact, or 0 for none.
+    pub partner: Option<(Hand, i32)>,
     /// 0 Easy to 3 Expert.
     pub level: i32,
     /// A weapon lying in the picture, the nearest; 0 for none.
@@ -265,7 +267,7 @@ pub struct Arms {
     /// Before the first stage.
     pub room: Option<Room>,
 }
-say::fields!(Arms { hand, level, lies, switch_button, shot_button, room });
+say::fields!(Arms { hand, partner, level, lies, switch_button, shot_button, room });
 
 pub struct Room {
     /// Which of the two choices the cursor is on: "way", "weapon" or "end".
@@ -280,16 +282,40 @@ fn quarter(n: i32) -> Option<i32> {
     (n % 4 == 0).then_some(n / 4)
 }
 
+// The HUD at $AEEA reads the same two slots and firing bits from each player's record.
+fn hand(ram: &[u8], offset: i32) -> Option<Hand> {
+    let held = |at: i32| quarter(ram.u16(at + offset)).filter(|&w| w <= FIRE);
+    Some(Hand { first: held(FIRST)?, second: held(SECOND)?, firing: ram.u8(FIRING + offset) & 3 })
+}
+
+fn partner(ram: &[u8]) -> Option<(Hand, i32)> {
+    if ram.u8(ACTIVE) & 3 != 3 || ram.u16(0xa614) == 0 || ram.s16(0xa624) <= 0 {
+        return None;
+    }
+    let held = hand(ram, 0x200)?;
+    held.shot()?;
+    // $F710 clears the player's contact bit before drawing. Use the two links and object flag
+    // set at $B48C, only for a landed weapon ($1A380), excluding the one just tossed at $F918.
+    let at = ram.u16(0xa642);
+    let contact = (THINGS..THINGS_END).contains(&at)
+        && (at - THINGS) % THING_SIZE == 0
+        && ram.u16(at + 0x40) == 0xa600
+        && ram.u8(at + 0x22) & 0x10 != 0
+        && ram.u8(at + 0x23) & 8 != 0
+        && ram.u16(at + 4) == 8
+        && ram.u32(at + 0x1c) == 0;
+    Some((held, if contact { pickup(ram, at).unwrap_or(0) } else { 0 }))
+}
+
 pub fn arms(ram: &[u8]) -> Option<Arms> {
     let room = ram.u16(SCENE) == ROOM && ram.u16(ROOM_STEP) == 4;
     if ram.u8(ACTIVE) & 1 == 0 || !room && !playing(ram) {
         return None;
     }
-    let held = |at: i32| quarter(ram.u16(at)).filter(|&w| w <= FIRE);
-    let hand = Hand { first: held(FIRST)?, second: held(SECOND)?, firing: ram.u8(FIRING) & 3 };
     let button = |at: i32, usual| BUTTONS.get(ram.u8(at)).copied().unwrap_or(usual);
     Some(Arms {
-        hand,
+        hand: hand(ram, 0)?,
+        partner: if room { None } else { partner(ram) },
         level: (ram.u16(DIFFICULTY) >> 1).min(3),
         lies: if room { 0 } else { lying(ram) },
         switch_button: button(SWITCH_BUTTON, "A"),
@@ -305,12 +331,17 @@ pub fn arms(ram: &[u8]) -> Option<Arms> {
     })
 }
 
+fn pickup(ram: &[u8], at: i32) -> Option<i32> {
+    let kind = quarter(ram.u16(at) - LYING)? + 1;
+    (FORCE..=FIRE).contains(&kind).then_some(kind)
+}
+
 /// The weapon on the ground that is nearest to player one, of those in the console's picture.
 fn lying(ram: &[u8]) -> i32 {
     let near = |at: i32| {
-        let kind = quarter(ram.u16(at) - LYING)? + 1;
+        let kind = pickup(ram, at)?;
         let (x, y) = (ram.u16(at + 0x10), ram.u16(at + 0x14));
-        let shows = (FORCE..=FIRE).contains(&kind) && (128..448).contains(&x) && (128..352).contains(&y);
+        let shows = (128..448).contains(&x) && (128..352).contains(&y);
         let (dx, dy) = (x - ram.u16(0xa410), y - ram.u16(0xa414));
         shows.then(|| (dx as i64 * dx as i64 + dy as i64 * dy as i64, kind))
     };

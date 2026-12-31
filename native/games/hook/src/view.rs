@@ -2,9 +2,10 @@
 //! What the Map page shows: the room the player is in with their place, how long they can still fly and how far that
 //! carries, and where the level ends, where Tinker Bell waits, what lies about and which part of a cave a door leads to.
 
-use crate::buttons::{DOES, FLIES, FLYING};
+use crate::buttons::{AIR, DOES, FLIES, FLYING, STANDS};
 use crate::level::*;
-use crate::sprites::USED;
+use crate::sprites::{USED, X, Y};
+use crate::wideview::{BAR, LINES, WIDTH};
 use shared::{Bytes, View};
 
 /// How fast the player goes across and down, in 256ths of a pixel a frame ($1A4A).
@@ -12,11 +13,16 @@ const SPEED: i32 = 0x8764;
 const FALL: i32 = 0x87e4;
 /// The most the FLY bar holds, in frames ($149B0).
 pub const FULL: i32 = 0x180;
+/// A nonzero value ends flight even with time left ($1A50).
+const ENDING: i32 = 0x806e;
 /// The place each thing in play has in the room's list.
 const FROM: i32 = 0x8722;
+const KIND: i32 = 0x8a62;
+const STEP: i32 = 0x8aa2;
 /// What the lists call the things a player looks for.
 const ITEM: i32 = 0x4f;
 const TINKER_BELL: i32 = 0x0f;
+const BELL_RISE: i32 = 8;
 const DOOR: i32 = 0x48;
 /// The Lost Boys who wait where a level ends, the line that ends the fifth level, and the last fight in the ship.
 const FRIENDS: i32 = 0x0a;
@@ -40,6 +46,15 @@ pub struct Spot {
 }
 say::fields!(Spot { x, y, kind, to });
 
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(crate) enum Flight {
+    #[default]
+    Empty,
+    Stored,
+    Ready,
+    Flying,
+}
+
 #[derive(Clone, Default, PartialEq)]
 pub struct Place {
     /// From 1.
@@ -54,9 +69,40 @@ pub struct Place {
     pub frames: i32,
     pub across: i32,
     pub down: i32,
+    /// The native page distinguishes a take-off preview from flight in progress.
+    pub(crate) flight: Flight,
     pub spots: Vec<Spot>,
+    refill: Option<Refill>,
 }
 say::fields!(Place { level, part, key, x, y, frames, across, down, spots });
+
+/// The room list can include refills the game hasn't drawn. Keep only a matching live actor.
+#[derive(Clone, Copy, PartialEq)]
+struct Refill {
+    slot: i32,
+    entry: i32,
+    room: i32,
+    bounds: Part,
+    x: i32,
+    y: i32,
+}
+
+impl Refill {
+    fn active(&self, ram: &[u8]) -> bool {
+        let n = self.slot;
+        // The sprite writer sets bit 1 ($1B61A). The refill routine requires it after setup ($1496A).
+        ram.u8(USED + n) & 2 != 0
+            && ram.u8(KIND + n) == TINKER_BELL
+            && ram.u8(STEP + n) == 1
+            && ram.u8(FROM + n) == self.entry
+            && ram.u8(TAKEN + self.entry) != 0
+            && ram.u16(X + n * 4) == self.x
+            && ram.u16(Y + n * 4) == self.y
+            // A clipped sprite piece can set the bit before the refill itself comes into view.
+            && (0..WIDTH).contains(&(self.x - ram.u16(CAMERA_X)))
+            && (BAR..LINES).contains(&(self.y - BELL_RISE - ram.u16(CAMERA_Y)))
+    }
+}
 
 /// How far so many frames carry from a speed: the run adds a sixteenth of a pixel a frame, up to two pixels ($1B2E).
 fn carries(frames: i32, mut speed: i32) -> i32 {
@@ -66,6 +112,58 @@ fn carries(frames: i32, mut speed: i32) -> i32 {
         far += speed;
     }
     far >> 8
+}
+
+impl Place {
+    /// Drop the cue between map reads as soon as the actor or room changes.
+    pub(crate) fn limit_refill(&mut self, ram: &[u8], playing: bool) {
+        let Some(bell) = self.refill else { return };
+        if !playing
+            || self.flight != Flight::Empty
+            || ram.u8(ENDING) != 0
+            || !(STANDS..=AIR).contains(&ram.u8(DOES))
+            || ram.u8(LEVEL) + 1 != self.level
+            || ram.u8(ROOM) != bell.room
+            || room(ram) != Some(bell.bounds)
+            || !bell.active(ram)
+        {
+            self.refill = None;
+        }
+    }
+
+    pub(crate) fn clear_refill(&mut self) {
+        self.refill = None;
+    }
+
+    pub(crate) fn refill_mark(&self) -> Option<[i32; 2]> {
+        let bell = self.refill?;
+        Some([bell.x - bell.bounds.left, bell.y - BELL_RISE - bell.bounds.top])
+    }
+
+    pub(crate) fn read_flight(&mut self, ram: &[u8]) {
+        let frames = ram.u16(FLYING).min(FULL);
+        let action = ram.u8(DOES);
+        let flight = match action {
+            _ if frames == 0 => Flight::Empty,
+            _ if ram.u8(ENDING) != 0 => Flight::Stored,
+            FLIES => Flight::Flying,
+            STANDS..=AIR => Flight::Ready,
+            _ => Flight::Stored,
+        };
+        if action != FLIES && frames == self.frames && flight == self.flight {
+            return;
+        }
+        self.frames = frames;
+        self.flight = flight;
+        if action == FLIES {
+            self.across = carries(frames, ram.u16(SPEED));
+            self.down = carries(frames, ram.u16(FALL));
+        } else {
+            // Both axes start at one pixel per frame on take-off ($15E6).
+            self.across = carries(frames, 0x100);
+            self.down = self.across;
+        }
+    }
 }
 
 /// The part of the map a room of a cave has, as two words, and the letter it gets: in the order the doors first number them.
@@ -86,21 +184,45 @@ fn part_of(rom: &[u8], level: i32, place: i32) -> String {
     String::new()
 }
 
-fn spots(rom: &[u8], ram: &[u8], level: i32, part: Part) -> Vec<Spot> {
+fn spots(rom: &[u8], ram: &[u8], level: i32, part: Part) -> (Vec<Spot>, Option<Refill>) {
     let mut found = Vec::new();
+    let mut refill = None;
+    let mut nearest = i64::MAX;
+    let inside = |x, y| (part.left..part.right).contains(&x) && (part.top..part.bottom).contains(&y);
     let mut add = |x: i32, y: i32, kind: &'static str, to: String| {
-        if (part.left..part.right).contains(&x) && (part.top..part.bottom).contains(&y) {
+        if inside(x, y) {
             found.push(Spot { x: x - part.left, y: y - part.top, kind, to });
         }
     };
-    let in_play: Vec<i32> = (16..64).filter(|&n| ram.u8(USED + n) != 0).map(|n| ram.u8(FROM + n)).collect();
+    // List entries use a byte. Slot zero belongs to the sword, so it doubles as "not in play".
+    let mut in_play = [0; 256];
+    for n in 16..64 {
+        if ram.u8(USED + n) != 0 {
+            in_play[ram.u8(FROM + n) as usize] = n;
+        }
+    }
     let mut friends = Vec::new();
     for t in things(rom, level, ram.u8(ROOM)) {
         match t.kind {
             FRIENDS => friends.push([t.x, t.y]),
             LINE => add(LINE_END[0], LINE_END[1], "end", String::new()),
             FIGHT => add(t.x, t.y - 24, "end", String::new()),
-            TINKER_BELL => add(t.x, t.y - 8, "bell", String::new()),
+            TINKER_BELL => {
+                add(t.x, t.y - BELL_RISE, "bell", String::new());
+                let slot = in_play[t.index as usize];
+                if slot == 0 || ram.u16(FLYING) != 0 || !inside(t.x, t.y - BELL_RISE) || !inside(ram.u16(PLAYER_X), ram.u16(PLAYER_Y) - 20) {
+                    continue;
+                }
+                let bell = Refill { slot, entry: t.index, room: ram.u8(ROOM), bounds: part, x: t.x, y: t.y };
+                // Compare the positions used for refilling, before the map folds into rows or columns.
+                let dx = i64::from(t.x - ram.u16(PLAYER_X));
+                let dy = i64::from(t.y - ram.u16(PLAYER_Y));
+                let distance = dx * dx + dy * dy;
+                if distance < nearest && bell.active(ram) {
+                    nearest = distance;
+                    refill = Some(bell);
+                }
+            }
             DOOR if is_cave(ram) => add(t.x, t.y - 16, "door", part_of(rom, level, t.value)),
             ITEM => {
                 let kind = match t.value {
@@ -114,7 +236,7 @@ fn spots(rom: &[u8], ram: &[u8], level: i32, part: Part) -> Vec<Spot> {
                     _ => continue,
                 };
                 // Out of the list and not in play: the player has it.
-                if ram.u8(TAKEN + t.index) == 0 || in_play.contains(&t.index) {
+                if ram.u8(TAKEN + t.index) == 0 || in_play[t.index as usize] != 0 {
                     add(t.x, t.y - 8, kind, String::new());
                 }
             }
@@ -124,7 +246,7 @@ fn spots(rom: &[u8], ram: &[u8], level: i32, part: Part) -> Vec<Spot> {
     if let Some(&[x, _]) = friends.get(friends.len() / 2) {
         add(x, friends[0][1] - 24, "end", String::new());
     }
-    found
+    (found, refill)
 }
 
 /// What begins the name of a room's picture, and names the room.
@@ -135,19 +257,19 @@ pub fn area(level: i32, part: Part) -> String {
 fn place(rom: &[u8], ram: &[u8]) -> Option<Place> {
     let level = ram.u8(LEVEL);
     let part = room(ram).filter(|_| same_code(rom) && level < LEVELS)?;
-    let frames = ram.u16(FLYING).min(FULL);
-    let flies = ram.u8(DOES) == FLIES;
-    Some(Place {
+    let (spots, refill) = spots(rom, ram, level, part);
+    let mut at = Place {
         level: level + 1,
         part: if is_cave(ram) { part_of(rom, level, ram.u8(ROOM)) } else { String::new() },
         key: area(level, part),
         x: (ram.u16(PLAYER_X) - part.left).clamp(0, part.right - part.left),
         y: (ram.u16(PLAYER_Y) - 20 - part.top).clamp(0, part.bottom - part.top),
-        frames,
-        across: carries(frames, if flies { ram.u16(SPEED) } else { 0x100 }),
-        down: carries(frames, if flies { ram.u16(FALL) } else { 0x100 }),
-        spots: spots(rom, ram, level, part),
-    })
+        spots,
+        refill,
+        ..Place::default()
+    };
+    at.read_flight(ram);
+    Some(at)
 }
 
 #[derive(Clone, Default)]

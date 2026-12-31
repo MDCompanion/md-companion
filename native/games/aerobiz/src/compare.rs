@@ -3,7 +3,7 @@
 //! worked out by the game's own rules. A route on its card (opened, changed or looked at), a plane in its maker's shop,
 //! slots asked of a city.
 
-use crate::panels::{flights_possible, forecast, miles, money, number, signed, thousands, Company, Route};
+use crate::panels::{flights_possible, forecast, miles, money, number, route_slots, signed, thousands, Company, Route};
 use crate::rules::{most_flights, Flown, Outcome, Tables, CONCORDE};
 use crate::screen::{self, Text};
 use shared::comparetable::{CompareCell, CompareRow, CompareTable};
@@ -132,7 +132,42 @@ fn profit(o: Outcome) -> i32 {
     o.sales - o.cost
 }
 
-fn route(card: &Card, c: &Company, t: &Tables) -> Option<CompareTable> {
+/// The route record may already show the offer. Both airports must still account
+/// for the old flights exactly once, in addition to the airline's other routes.
+fn slots_agree(card: &Card, c: &Company) -> bool {
+    let me = c.me as usize;
+    if card.from == card.to || !c.mine().human || c.airlines.iter().filter(|a| a.human).count() != 1 {
+        return false;
+    }
+    let original = match (card.fresh, card.before) {
+        (true, None) => 0,
+        (false, Some((_, planes, flights, _))) if planes > 0 => flights,
+        _ => return false,
+    };
+    let mut matched = false;
+    let mut used = [original; 2];
+    for r in &c.mine().routes {
+        let (a, b) = (r.from as usize, r.to as usize);
+        if (a, b) == (card.from, card.to) || (b, a) == (card.from, card.to) {
+            if matched || r.airline != c.me || (r.flights != original && Some(r.flights) != card.flights) {
+                return false;
+            }
+            matched = true;
+        } else if r.flights > 0 && r.fare > 0 {
+            for (i, city) in [card.from, card.to].into_iter().enumerate() {
+                if a == city || b == city {
+                    used[i] += r.flights;
+                }
+            }
+        }
+    }
+    matched && [card.from, card.to].into_iter().zip(used).all(|(i, flights)| {
+        let city = &c.cities[i];
+        flights == city.flown[me] && flights <= city.held[me] && city.held[me] <= city.taken && city.taken <= city.slots
+    })
+}
+
+fn route(card: &Card, c: &Company, t: &Tables, settled: bool) -> Option<CompareTable> {
     let mine = c.mine();
     let (from, to, fresh) = (card.from, card.to, card.fresh);
     let ends = |r: &&Route| {
@@ -152,25 +187,58 @@ fn route(card: &Card, c: &Company, t: &Tables) -> Option<CompareTable> {
     let usual = t.fare[from][to] * if model == CONCORDE { 2 } else { 1 };
     let airline = c.me as usize;
     let mut plan = Flown { airline, from, to, model, flights: 1, fare: card.fare.unwrap_or(usual) };
-    let own = now.map_or(0, |r| r.flights);
-    let possible = flights_possible(c, t, &plan, planes, own);
-    plan.flights = match now {
-        Some(r) => card.flights.unwrap_or(r.flights).min(possible),
-        None => card.flights.unwrap_or_else(|| held.map(|r| r.flights).filter(|&n| n != 0).unwrap_or(possible)),
-    }
-    .max(1);
+    // The record can already contain the proposed flight count. Reuse only the original allocation.
     let start = card.before.or(now.map(|r| (r.model as usize, r.planes, r.flights, r.fare)));
+    let own = if fresh { 0 } else { start.map_or(0, |s| s.2) };
+    let [a, b] = route_slots(c, &plan, own);
+    let limit = a.min(b);
+    let capacity = (settled && slots_agree(card, c)).then(|| format!("Slot limit: {} a week.", some(limit, "flight")));
+    let opening = if fresh { (c.cities[from].fee + c.cities[to].fee) * t.opening } else { 0 };
+    let short = opening > mine.cash;
+    let header = CompareTable {
+        title: format!("{} - {}", t.cities[from], t.cities[to]),
+        price: if fresh { format!("Opens for {}", money(opening)) } else { String::new() },
+        purse: if fresh { format!("Cash {}", money(mine.cash)) } else { String::new() },
+        short,
+        layout: "one",
+        ..CompareTable::default()
+    };
+    let selected = card.flights.or(held.map(|r| r.flights).filter(|&n| n > 0));
+    let needed = selected.unwrap_or(1).max(1);
+    if needed > limit {
+        let target = if selected.is_some_and(|n| n > 0) { "Needed" } else { "Minimum" };
+        let verdict = if needed > a.max(b) {
+            "Short of slots at both airports.".into()
+        } else {
+            let airport = &t.cities[if a < b { from } else { to }];
+            format!("{} short at {airport}.", some(needed - limit, "slot"))
+        };
+        return Some(CompareTable {
+            sub: capacity.unwrap_or_else(|| "Weekly slots for this route".into()),
+            heads: vec!["Available".into(), target.into()],
+            rows: vec![
+                row(&t.cities[from], Some(a), needed, count, 0),
+                row(&t.cities[to], Some(b), needed, count, 0),
+            ],
+            verdict,
+            tone: -1,
+            notes: vec!["Each weekly flight needs one slot at each end.".into()],
+            ..header
+        });
+    }
+    let possible = most_flights(model, distance, planes).min(limit);
+    plan.flights = selected.unwrap_or(possible).max(1);
+    if now.is_some() {
+        plan.flights = plan.flights.min(possible);
+    }
     let old = start
         .filter(|&s| s != (model, card.planes, plan.flights, plan.fare))
         .map(|(model, _, flights, fare)| Flown { airline, from, to, model, flights, fare });
     let after = forecast(c, t, plan, held);
     let was = old.map(|old| forecast(c, t, old, held));
-    let slots_free = flights_possible(c, t, &plan, 100, own);
     let need = (plan.flights as u32).div_ceil(most_flights(model, distance, 1).max(1) as u32) as i32;
     let earns = profit(after);
     let gain = was.map_or(earns, |was| shown(earns) - shown(profit(was)));
-    let opening = if fresh { (c.cities[from].fee + c.cities[to].fee) * t.opening } else { 0 };
-    let short = opening > mine.cash;
     let pays = (opening + earns.max(1) - 1) / earns.max(1);
     let verdict = if short {
         "Not enough cash to open it.".to_string()
@@ -198,21 +266,18 @@ fn route(card: &Card, c: &Company, t: &Tables) -> Option<CompareTable> {
     let changes = |r: &CompareRow| {
         r.cells[0].now != r.cells[0].after || ["each", "Sales", "Profit"].iter().any(|w| r.label.contains(w))
     };
+    let slots = capacity.unwrap_or_else(|| "Slots for this route:".into());
     Some(CompareTable {
-        title: format!("{} - {}", t.cities[from], t.cities[to]),
-        sub: format!("{planes} {}, {} miles", plane.name, miles(distance)),
-        price: if fresh { format!("Opens for {}", money(opening)) } else { String::new() },
-        purse: if fresh { format!("Cash {}", money(mine.cash)) } else { String::new() },
-        short,
-        layout: "one",
+        sub: format!("{planes} {}, {} miles. {slots} {a} in {}, {b} in {}.", plane.name, miles(distance), t.cities[from], t.cities[to]),
         heads: if old.is_some() { vec!["Now".into(), "After".into()] } else { Vec::new() },
         rows: rows.into_iter().filter(|r| old.is_none() || changes(r)).collect(),
         verdict,
         tone: if short { -1 } else { gain.signum() },
         notes: vec![
             format!("{BY_THE_GAME} People and seats: there and back."),
-            format!("{} a week: {} will do. Your slots allow {slots_free}.", some(plan.flights, "flight"), some(need, "plane")),
+            format!("{} a week: {} will do.", some(plan.flights, "flight"), some(need, "plane")),
         ],
+        ..header
     })
 }
 
@@ -292,12 +357,12 @@ fn slots(city: usize, wanted: i32, c: &Company, t: &Tables) -> CompareTable {
     let all = c.cities.iter().map(|x| x.held[me] * x.fee).sum();
     CompareTable {
         title: t.cities[city].clone(),
-        sub: format!("{} of {} slots taken", here.taken, here.slots),
+        sub: format!("{} of {} slots unassigned", (here.slots - here.taken).max(0), here.slots),
         price: format!("{} a slot", thousands(here.fee)),
         purse: "every quarter".to_string(),
         short: false,
         layout: "one",
-        heads: vec!["Now".into(), "If granted".into()],
+        heads: vec!["Now".into(), format!("If granted {wanted}")],
         rows: vec![
             row("Your slots here", Some(mine), mine + wanted, count, 1),
             row("Not flown yet", Some(free), free + wanted, count, 0),
@@ -311,9 +376,9 @@ fn slots(city: usize, wanted: i32, c: &Company, t: &Tables) -> CompareTable {
 }
 
 /// What the player is choosing: its kind and its table. `asked`: the city last talked to about slots.
-pub fn of(screen: &Text, c: &Company, t: &Tables, asked: Option<usize>) -> Option<(&'static str, CompareTable)> {
+pub fn of(screen: &Text, c: &Company, t: &Tables, asked: Option<usize>, settled: bool) -> Option<(&'static str, CompareTable)> {
     if let Some(card) = card(screen, t) {
-        return route(&card, c, t).map(|table| ("route", table));
+        return route(&card, c, t, settled).map(|table| ("route", table));
     }
     let tall = screen.tall.join("\n");
     // A word, spaces, then a figure, with the mark before it.

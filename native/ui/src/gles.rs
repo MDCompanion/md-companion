@@ -9,6 +9,8 @@ use crate::shape::{fill, is_empty, union, intersect, Clip, Colour, List, Shape, 
 use std::ffi::{c_char, c_void, CStr};
 use std::mem::{offset_of, size_of, size_of_val};
 use std::ptr::null_mut;
+#[cfg(target_os = "windows")]
+use std::sync::atomic::Ordering::Relaxed;
 
 type Enum = u32;
 
@@ -42,6 +44,7 @@ const UNSIGNED_INT: Enum = 0x1405;
 const UNSIGNED_SHORT: Enum = 0x1403;
 const VERTEX_SHADER: Enum = 0x8B31;
 
+#[cfg(not(target_os = "windows"))]
 #[cfg_attr(target_os = "android", link(name = "GLESv3"))]
 #[cfg_attr(target_os = "linux", link(name = "GLESv2"))]
 extern "C" {
@@ -87,6 +90,7 @@ extern "C" {
     fn glViewport(x: i32, y: i32, w: i32, h: i32);
 }
 
+#[cfg(not(target_os = "windows"))]
 #[link(name = "EGL")]
 extern "C" {
     fn eglGetCurrentDisplay() -> *mut c_void;
@@ -95,6 +99,131 @@ extern "C" {
     fn eglQueryString(display: *mut c_void, name: i32) -> *const c_char;
     fn eglQuerySurface(display: *mut c_void, surface: *mut c_void, name: i32, value: *mut i32) -> u32;
 }
+
+/// The functions of OpenGL 1.1, which Windows itself has.
+#[cfg(target_os = "windows")]
+#[link(name = "opengl32", kind = "raw-dylib")]
+extern "system" {
+    fn wglGetProcAddress(name: *const c_char) -> *mut c_void;
+    fn glBindTexture(target: Enum, texture: u32);
+    fn glBlendFunc(from: Enum, to: Enum);
+    fn glClear(mask: u32);
+    fn glClearColor(r: f32, g: f32, b: f32, a: f32);
+    fn glDeleteTextures(n: i32, textures: *const u32);
+    fn glDisable(what: Enum);
+    fn glEnable(what: Enum);
+    fn glFlush();
+    fn glGenTextures(n: i32, textures: *mut u32);
+    fn glPixelStorei(name: Enum, value: i32);
+    fn glScissor(x: i32, y: i32, w: i32, h: i32);
+    fn glTexParameteri(target: Enum, name: Enum, value: i32);
+    fn glTexSubImage2D(target: Enum, level: i32, x: i32, y: i32, w: i32, h: i32, format: Enum, kind: Enum, data: *const c_void);
+    fn glViewport(x: i32, y: i32, w: i32, h: i32);
+}
+
+/// Functions newer than OpenGL 1.1, which only the driver has. `load` has to find them before the first is called.
+#[cfg(target_os = "windows")]
+macro_rules! from_driver {
+    ($(fn $name:ident($($arg:ident: $kind:ty),*) $(-> $out:ty)?;)*) => {
+        /// The address of each function, null until it was found.
+        #[allow(non_upper_case_globals)]
+        mod place {
+            use core::{ffi::c_void, ptr::null_mut, sync::atomic::AtomicPtr};
+            $(pub static $name: AtomicPtr<c_void> = AtomicPtr::new(null_mut());)*
+        }
+
+        /// Finds all the functions. The error names the first that is missing.
+        ///
+        /// # Safety
+        /// Without a current context none is found. The addresses hold for every context of the same pixel format.
+        unsafe fn load() -> Result<(), String> {
+            for (name, place) in [$((concat!(stringify!($name), "\0"), &place::$name)),*] {
+                let Some(found) = find(name.as_ptr().cast()) else {
+                    return Err(format!("the driver has no {}", name.trim_end_matches('\0')));
+                };
+                place.store(found, Relaxed);
+            }
+            Ok(())
+        }
+
+        $(
+            #[allow(non_snake_case)]
+            unsafe fn $name($($arg: $kind),*) $(-> $out)? {
+                // `load` found the function, and the OpenGL specification gives it this signature.
+                let function: unsafe extern "system" fn($($kind),*) $(-> $out)? =
+                    core::mem::transmute(place::$name.load(Relaxed));
+                function($($arg),*)
+            }
+        )*
+    };
+}
+
+/// The driver's function with this name.
+///
+/// # Safety
+/// The name ends with 0.
+#[cfg(target_os = "windows")]
+unsafe fn find(name: *const c_char) -> Option<*mut c_void> {
+    let found = wglGetProcAddress(name);
+    // Some drivers answer with a small number or -1 instead of null.
+    (!(-1..=3).contains(&(found as isize))).then_some(found)
+}
+
+#[cfg(target_os = "windows")]
+from_driver! {
+    fn glActiveTexture(unit: Enum);
+    fn glAttachShader(program: u32, shader: u32);
+    fn glBindBuffer(target: Enum, buffer: u32);
+    fn glBindVertexArray(array: u32);
+    fn glBufferData(target: Enum, size: isize, data: *const c_void, usage: Enum);
+    fn glCompileShader(shader: u32);
+    fn glCreateProgram() -> u32;
+    fn glCreateShader(kind: Enum) -> u32;
+    fn glDeleteShader(shader: u32);
+    fn glDrawArraysInstanced(mode: Enum, first: i32, count: i32, instances: i32);
+    fn glEnableVertexAttribArray(index: u32);
+    fn glGenBuffers(n: i32, buffers: *mut u32);
+    fn glGenVertexArrays(n: i32, arrays: *mut u32);
+    fn glGetProgramiv(program: u32, name: Enum, value: *mut i32);
+    fn glGetShaderInfoLog(shader: u32, room: i32, length: *mut i32, text: *mut c_char);
+    fn glGetShaderiv(shader: u32, name: Enum, value: *mut i32);
+    fn glGetUniformLocation(program: u32, name: *const c_char) -> i32;
+    fn glLinkProgram(program: u32);
+    fn glShaderSource(shader: u32, count: i32, text: *const *const c_char, length: *const i32);
+    fn glTexStorage2D(target: Enum, levels: i32, format: Enum, w: i32, h: i32);
+    fn glUniform1i(place: i32, value: i32);
+    fn glUniform2f(place: i32, a: f32, b: f32);
+    fn glUseProgram(program: u32);
+    fn glVertexAttribDivisor(index: u32, divisor: u32);
+    fn glVertexAttribIPointer(index: u32, size: i32, kind: Enum, stride: i32, at: *const c_void);
+    fn glVertexAttribPointer(index: u32, size: i32, kind: Enum, normal: u8, stride: i32, at: *const c_void);
+}
+
+/// Windows has no EGL. Without a display nothing tells the age of a buffer, and every page is drawn whole.
+#[cfg(target_os = "windows")]
+#[allow(non_snake_case)]
+mod no_egl {
+    use std::ffi::{c_char, c_void};
+    use std::ptr::{null, null_mut};
+
+    pub unsafe fn eglGetCurrentDisplay() -> *mut c_void {
+        null_mut()
+    }
+    pub unsafe fn eglGetCurrentSurface(_: i32) -> *mut c_void {
+        null_mut()
+    }
+    pub unsafe fn eglGetProcAddress(_: *const c_char) -> *mut c_void {
+        null_mut()
+    }
+    pub unsafe fn eglQueryString(_: *mut c_void, _: i32) -> *const c_char {
+        null()
+    }
+    pub unsafe fn eglQuerySurface(_: *mut c_void, _: *mut c_void, _: i32, _: *mut i32) -> u32 {
+        0
+    }
+}
+#[cfg(target_os = "windows")]
+use no_egl::*;
 
 const EGL_BUFFER_AGE: i32 = 0x313D;
 const EGL_DRAW: i32 = 0x3059;
@@ -364,6 +493,8 @@ impl Painter {
     /// # Safety
     /// An OpenGL ES 3 context must be current on this thread, with the surface to be drawn on.
     pub unsafe fn new(atlas: &mut Atlas) -> Result<Painter, String> {
+        #[cfg(target_os = "windows")]
+        load()?;
         let plain = program(PLAIN_VERTEX, PLAIN_FRAGMENT)?;
         let soft = program(SOFT_VERTEX, SOFT_FRAGMENT)?;
         let land = program(LAND_VERTEX, LAND_FRAGMENT)?;

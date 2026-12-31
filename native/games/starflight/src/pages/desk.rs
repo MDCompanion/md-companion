@@ -87,6 +87,8 @@ pub struct Desk {
     pub system: Option<String>,
     /// The Log page keeps only messages that name a place.
     pub with_places: bool,
+    /// How many newer messages it has turned past.
+    pub older: usize,
     /// One line of answer to the last tap, and the time it was first shown.
     pub say: String,
     pub said_at: Cell<Option<f64>>,
@@ -169,7 +171,7 @@ impl Desk {
     /// Another playthrough: nothing of the last one stays open.
     pub fn forget(&mut self) {
         (self.goal, self.lead, self.hint, self.system, self.picked) = (None, None, None, None, None);
-        self.recap = None;
+        (self.recap, self.older) = (None, 0);
     }
 
     /// Makes a place the destination and brings it into sight on the galaxy map.

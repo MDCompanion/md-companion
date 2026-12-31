@@ -17,7 +17,7 @@ pub static GAME: Game = Game {
         ("Y", "Brake, reverse"),
     ]),
     touch_names: Table(&[("A", "Brake"), ("B", "Go"), ("C", "Fire")]),
-    right_stick: Table(&[]),
+    right_stick: Table(&[("left", "panelPrev"), ("right", "panelNext")]),
     title_buttons: &[],
     buttons_help: None,
     pad: Table(&[("X", &["7"]), ("Y", &["6"]), ("panelPrev", &[""]), ("panelNext", &[""])]),

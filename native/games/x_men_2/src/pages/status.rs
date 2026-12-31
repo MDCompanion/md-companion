@@ -39,7 +39,7 @@ pub fn status(p: &mut P, v: &Seen) {
     p.el("div", &["xm"], |p| {
         if !s.on {
             p.say("h3", &[], "Not in a stage");
-            p.say("div", &["note"], "The status shows while a stage is played.");
+            p.say("div", &["note"], "Enter one to see health and lives.");
             return;
         }
         p.say("h3", &[], s.stage);

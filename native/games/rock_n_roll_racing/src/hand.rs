@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Both weapons on the shoulders as well, so that the thumb never leaves the accelerator. In a race the game gives X, Y
-//! and Z of a six-button pad one job, the nitro or the jump: X keeps it, Y stands for A (front weapon), Z for C (rear).
+//! A second button for each weapon, for players who assign one. In a race the game gives X, Y and Z of a six-button pad
+//! one job, the nitro or the jump: X keeps it, Y stands for A (front weapon), Z for C (rear).
 
 use shared::touch::{Change, Hand, Hands, Moment, Touch};
 
@@ -9,9 +9,9 @@ const A: u32 = 64;
 const Z: u32 = 256;
 const Y: u32 = 512;
 
-struct Shoulders;
+struct Weapons;
 
-impl Hand for Shoulders {
+impl Hand for Weapons {
     fn touch(&mut self, _now: &Moment, _touch: Touch) -> bool {
         false
     }
@@ -33,5 +33,5 @@ pub static HANDS: Hands = Hands {
     controls: "",
     on_with_touch: false,
     changes: &[],
-    open: |_| Some(Box::new(Shoulders)),
+    open: |_| Some(Box::new(Weapons)),
 };

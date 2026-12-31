@@ -42,11 +42,17 @@ impl Doors {
     /// To be called after every frame.
     pub fn after_frame(&mut self, ram: &[u8]) {
         let Some(r) = Room::read(ram).filter(|r| r.playing) else {
-            let Some(last) = self.last else { return };
-            // In the first frame a door shows as another number over the old layer, or as the layer leaving play. The
-            // item screen keeps both.
-            if self.away == 0 && ram.u8(0x96c1) == 0 && (chosen(ram) != last || ram.u8(0xc716) == 0x80) {
-                self.leaving = true;
+            if self.away > LONGEST { return; }
+            if self.away == 0 && ram.u8(0x96c1) == 0 {
+                self.leaving |= match self.last {
+                    Some(last) => chosen(ram) != last || ram.u8(0xc716) == 0x80,
+                    // A restore can land before the old layer drops. The item screen also pauses Asha,
+                    // but only a crossing sets both the room-change request and a road or wipe mode.
+                    None => {
+                        ram.u8(0x9f1a) == 0xc1 && ram.u8(0xc716) == 0xc0
+                            && ram.u8(0xcc92) == 1 && matches!(ram.u8(0xcc93), 1..=3)
+                    }
+                };
             }
             self.away += 1;
             if self.away > LONGEST {
@@ -59,4 +65,20 @@ impl Doors {
         }
         (self.last, self.away) = (Some(r.key), 0);
     }
+}
+
+#[test]
+fn a_paused_asha_needs_a_crossing_request_on_restore() {
+    let mut ram = vec![0; 0x10000];
+    ram[0x9f1a] = 0xc1;
+    ram[0xc716] = 0xc0;
+    ram[0xcc93] = 2;
+    let mut items = Doors::default();
+    items.after_frame(&ram);
+    assert!(!items.leaving);
+
+    ram[0xcc92] = 1;
+    let mut door = Doors::default();
+    door.after_frame(&ram);
+    assert!(door.leaving);
 }

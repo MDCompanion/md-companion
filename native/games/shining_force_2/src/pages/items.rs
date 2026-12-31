@@ -11,6 +11,8 @@ use super::{Ask, Tab};
 use crate::art::{member_sprite, Art};
 use crate::decode::Member;
 use crate::romdata::item_info;
+use crate::scene::rules_fit;
+use crate::unread;
 use mdpages::ui::when;
 use mdpages::Act;
 
@@ -36,7 +38,7 @@ fn item(p: &mut P, s: &Sight, n: i32, note: &str, worn: bool) {
 fn carried(p: &mut P, s: &Sight) {
     let all = line_up(s);
     if all.is_empty() {
-        p.say("p", &[], "Items show here once a game is under way.");
+        p.say("p", &[], "Items appear during play.");
     }
     for m in all {
         p.el("div", &["carried"], |p| {
@@ -79,7 +81,7 @@ fn caravan(p: &mut P, s: &Sight) {
 
 fn shops(p: &mut P, s: &Sight) {
     if s.model().shops.is_empty() {
-        p.say("p", &[], "Every shop you look in is kept here, with its prices.");
+        p.say("p", &[], unread::shops(rules_fit(s.rom())));
     }
     for shop in s.model().shops.iter().rev() {
         p.say("div", &["gold"], &s.map_label(shop.map));
@@ -98,7 +100,10 @@ fn fits(p: &mut P, s: &Sight, n: i32, buying: bool) {
     if all.is_empty() {
         p.say("span", &[], "Nobody here can equip it");
     }
-    let buyer = s.live().marked.filter(|_| s.live().scene.kind == "shop" && s.live().scene.detail.starts_with("buying"));
+    let live = s.live();
+    let buyer = live.marked.filter(|_| {
+        live.scene.kind == "shop" && live.scene.detail.starts_with("buying") && live.shop.as_ref().is_some_and(|shop| shop.chosen == Some(n))
+    });
     for (m, has, changes) in all {
         p.el("div", &["row", when(buyer == Some(m.index), "on")], |p| {
             s.face(p, m, 8.0);
@@ -161,11 +166,13 @@ pub fn items(p: &mut P, s: &Sight) {
                 }
                 p.el("div", &["goods"], |p| {
                     for &n in &shop.items {
-                        let price = item_info(s.rom(), n).map_or(0, |i| i.price);
+                        let price = unread::price(item_info(s.rom(), n).map(|i| i.price), s.live().money);
                         p.button(&["card it", when(s.pages.picked == Some(n), "on")], Act::Do(Ask::Item(n)), |p| {
                             s.art(p, Art::Icon(n), 7.0);
                             p.say("span", &["grow"], &s.c.names.item(n));
-                            p.say("span", &[if price > s.live().money { "bad" } else { "gold" }], &price.to_string());
+                            if let Some((tone, words)) = &price {
+                                p.say("span", &[*tone], words);
+                            }
                         });
                     }
                 });

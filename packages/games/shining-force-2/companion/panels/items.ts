@@ -156,7 +156,7 @@ function update(st: State): void {
   if (shop)
     html = `${shop.deals ? `<div class="gold">Deals</div>` : ""}<div class="it-grid">${shop.items.map((i) => goodsButton(ctx, i, i === st.picked, ctx.live.money ?? 0)).join("")}</div>`;
   else if (tab === "smith") html = smithHtml(ctx, st.client);
-  else if (tab === "carried") html = carriedHtml(ctx, st.picked) || `<p class="note">Items show here once a game is under way.</p>`;
+  else if (tab === "carried") html = carriedHtml(ctx, st.picked) || `<p class="note">Items appear during play.</p>`;
   else if (tab === "caravan") {
     const held = counted(view, view.storage?.items ?? []);
     html = held.length

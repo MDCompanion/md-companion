@@ -159,7 +159,8 @@ impl Atlas {
         let life_way = seek.then(|| self.life.ask(w, ram, number, || Search::to(w, number, entry, &rooms()))).flatten().map(|f| f.0);
         // The door that leads on, ringed in the room's own plan, where nothing better is known of the room.
         if let Some((way, next)) = way.as_ref().and_then(|way| Some((way, way.path.first()?))).filter(|_| room.guide.is_none()) {
-            room.guide = Some(WayOn { target: diamond(next.to), hint: way.way.clone().unwrap_or_default(), item: None });
+            // A route can use an approximate cell for a missing ladder. Don't infer a surface there.
+            room.guide = Some(WayOn { target: diamond(next.to), hint: way.way.clone().unwrap_or_default(), item: None, height: None });
         }
         let path = way.as_ref().map(|way| way.path.clone()).unwrap_or_default();
         let known = Known { room: number, at, deeds: ram[DEEDS_AND_ROOMS].to_vec(), guide, path };
@@ -200,15 +201,21 @@ impl Reader {
     pub fn new(guide: Guide) -> Reader {
         Reader { guide, ..Reader::default() }
     }
+
+    /// Whether the tables in use are the US ones. None before the first look, and where they are at no known place.
+    pub fn us_tables(&self) -> Option<bool> {
+        self.atlas.as_ref()?.as_ref().map(|a| !a.world.p.french)
+    }
 }
 
 impl View for Reader {
     type Seen = Rc<LandViews>;
 
     fn read(&mut self, rom: &[u8], ram: &[u8], _frame: u64) -> Rc<LandViews> {
-        let room = RoomView::read(ram);
+        let atlas = self.atlas.get_or_insert_with(|| World::read(rom).map(Atlas::new));
+        let room = RoomView::read(ram, atlas.as_ref().is_some_and(|a| !a.world.p.french));
         let guide = Some(self.guide);
-        let views = match self.atlas.get_or_insert_with(|| World::read(rom).map(Atlas::new)) {
+        let views = match atlas {
             None => LandViews { room, ..LandViews::default() },
             // At the title nothing is known. In a scene or a menu the last room stays, but the bag is read on.
             Some(_) if room.is_none() && ram.u16(ROOM) == 0 => LandViews { guide, ..LandViews::default() },

@@ -123,6 +123,13 @@ const PIT: i32 = 7;
 const LADDERS: &[i32] = &[11, 12];
 const KEYHOLES: [i32; 3] = [26, 27, 28];
 pub const WALL: u16 = 0x4000;
+
+/// A floor to compare heights on. A pit or ladder has no single standing surface here.
+pub(crate) fn floor_height(cell: i32) -> Option<i32> {
+    let kind = cell & 63;
+    (cell & i32::from(WALL) == 0 && kind != PIT && !LADDERS.contains(&kind)).then_some((cell >> 8 & 15) * 16)
+}
+
 /// From a cell of a door to the same cell of the packed floor.
 pub const INSET: i32 = 12;
 

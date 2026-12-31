@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Theme Park (Bullfrog, 1995). Addresses are those of the US/Europe release.
 
+pub mod added;
 pub mod game;
 pub mod guide;
 pub mod menus;
@@ -30,7 +31,8 @@ static PAGES: Pages = Pages {
     rows: &[THEME],
     squares: Squares { left: false, top: false },
     open: |with| {
-        let game = pages::Pages::new(&with.kept);
+        let mut game = pages::Pages::new(&with.kept);
+        game.prepare_look(with.rom);
         with.show(game)
     },
     earlier: None,

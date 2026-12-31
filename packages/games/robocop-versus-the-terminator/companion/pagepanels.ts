@@ -37,7 +37,7 @@ const states = new WeakMap<HTMLElement, State>();
 function make(root: HTMLElement): State {
   const box = el("div", "rvt");
   const canvas = el("canvas");
-  const wait = el("div", "wait", "Your guns show here once a level starts.");
+  const wait = el("div", "wait", "Enter a level.");
   box.append(canvas, wait);
   const s: State = { box, canvas, wait, button: null, dpr: 1, all: false };
   canvas.addEventListener("click", (e) => {

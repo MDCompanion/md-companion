@@ -12,6 +12,9 @@ use crate::div_timing::{divs_cycles, divu_cycles};
 /// The hardware the 68000 sees. Addresses are 24 bits; values are unsigned and no wider than the access. The bus may
 /// change the processor, above all its cycle count and interrupt level.
 pub trait Bus: 'static {
+    /// Whether TAS can write its result back, which it cannot on the Genesis's own bus.
+    const TAS_WRITES: bool = false;
+
     fn read8(&mut self, cpu: &mut M68k, addr: u32) -> u32;
     fn read16(&mut self, cpu: &mut M68k, addr: u32) -> u32;
     fn write8(&mut self, cpu: &mut M68k, addr: u32, value: u32);
@@ -1000,7 +1003,9 @@ impl M68k {
             self.set_d(op, 1, v | 0x80);
             self.cycles += 4;
         } else {
-            // On the Genesis TAS does not write its result back to memory.
+            if B::TAS_WRITES {
+                self.write_op(bus, op, 1, v | 0x80)?;
+            }
             self.cycles += 10;
         }
         Ok(())

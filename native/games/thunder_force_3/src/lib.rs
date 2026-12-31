@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Thunder Force III (Technosoft, 1990). Addresses are those of the one release for Japan and the USA.
 
+pub mod added;
 pub mod game;
+mod look;
+mod panels;
 pub mod status;
 pub mod wideview;
 
-use shared::pages::{Pages, Squares};
-use shared::weaponcards::ShipPages;
+use shared::pages::{Pages, Squares, THEME};
 use shared::Module;
 
 pub static MODULE: Module = Module {
@@ -22,8 +24,11 @@ pub static MODULE: Module = Module {
 };
 
 static PAGES: Pages = Pages {
-    rows: &[],
+    rows: &[THEME],
     squares: Squares { left: false, top: true },
-    open: |with| with.show(ShipPages::new(status::Reader)),
+    open: |with| {
+        let panels = panels::Panels::new(with.rom);
+        with.show(panels)
+    },
     earlier: None,
 };

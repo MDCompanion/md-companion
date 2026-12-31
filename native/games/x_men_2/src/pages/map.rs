@@ -79,7 +79,7 @@ fn key(p: &mut P, marks: &[&Mark]) {
 
 impl Pages {
     pub(super) fn map<'a>(&'a self, p: &mut P<'a>, v: &'a Seen, room: Room<'a>) {
-        let Some(place) = &v.at else { return empty(p, "The map of the whole part shows as you play a stage.") };
+        let Some(place) = &v.at else { return empty(p, "Enter a stage to see the current section.") };
         let made = self.land.picture().filter(|made| made.key.split('#').next() == Some(place.stage));
         let Some(made) = made else { return empty(p, "Drawing the stage…") };
         let near = room.width / ACROSS;

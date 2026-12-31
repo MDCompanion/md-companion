@@ -2,9 +2,22 @@
 //! The pages of rows and boxes: how Ali is, what the bag holds and what the chosen thing would do, and the spirits' commands.
 
 use super::{Sight, P};
+use crate::builds::Confirm;
 use crate::inventory::{InventoryView, ItemSlot, Menu, Recovery, WeaponSlot};
 use crate::status::{Held, StatusView, SPIRITS};
 use mdpages::ui::{when, Own};
+use shared::pages::{BUTTONS, UNASSIGNED};
+
+/// The player's names for A, B, C and Start. One without a button is "MD A", as Controls calls it.
+fn called(names: &[String; 4]) -> [String; 4] {
+    std::array::from_fn(|n| if names[n] == UNASSIGNED { format!("MD {}", BUTTONS[n]) } else { names[n].clone() })
+}
+
+/// The button that uses or equips what the game's cursor is on, and the one that drops it.
+fn use_and_drop(names: &[String; 4], confirm: Confirm) -> [String; 2] {
+    let [a, b, _, start] = called(names);
+    [if confirm == Confirm::A { a } else { b }, start]
+}
 
 fn held(name: &str, count: Option<i32>) -> String {
     count.map_or(name.into(), |count| format!("{name} {count}"))
@@ -76,7 +89,7 @@ fn forecast(p: &mut P, r: &Recovery) {
     });
 }
 
-fn item_card(p: &mut P, item: Option<&ItemSlot>, v: &InventoryView) {
+fn item_card(p: &mut P, item: Option<&ItemSlot>, v: &InventoryView, names: &[String; 4]) {
     let Some(item) = item else {
         p.say("h3", &[], "Empty slot");
         return p.say("div", &[], "Move the game's cursor to an item.");
@@ -89,13 +102,14 @@ fn item_card(p: &mut P, item: Option<&ItemSlot>, v: &InventoryView) {
     if let Some(why) = item.unavailable {
         p.say("div", &["warning"], why);
     }
-    p.say("div", &[], &format!("{} held · {} uses, Start drops", item.copies, v.confirm.letter()));
+    let [uses, drops] = use_and_drop(names, v.confirm);
+    p.say("div", &[], &format!("{} held · {uses} uses, {drops} drops", item.copies));
     if v.dytto_heal_available && item.recovery.iter().any(|r| r.resource == "HP" && r.gain > 0) {
-        p.say("div", &[], "After closing: Dytto heal, A x2 · 20 SP");
+        p.say("div", &[], &format!("After closing: Dytto heal, {} x2 · 20 SP", called(names)[0]));
     }
 }
 
-fn weapon_card(p: &mut P, weapon: Option<&WeaponSlot>, v: &InventoryView) {
+fn weapon_card(p: &mut P, weapon: Option<&WeaponSlot>, v: &InventoryView, names: &[String; 4]) {
     let Some(weapon) = weapon else {
         p.say("h3", &[], "Empty slot");
         return p.say("div", &[], "Move the game's cursor to a weapon.");
@@ -108,7 +122,8 @@ fn weapon_card(p: &mut P, weapon: Option<&WeaponSlot>, v: &InventoryView) {
     } else if let Some(now) = v.weapons.iter().find(|w| w.equipped) {
         p.say("div", &[], &format!("In hand: {} · {}", now.name, uses_of(now)));
     }
-    p.say("div", &[], &format!("{} held · {} equips, Start drops", weapon.copies, v.confirm.letter()));
+    let [equips, drops] = use_and_drop(names, v.confirm);
+    p.say("div", &[], &format!("{} held · {equips} equips, {drops} drops", weapon.copies));
     if weapon.uses.is_some() {
         p.say("div", &[], "Breaks at 0 uses. Knife returns.");
     }
@@ -146,11 +161,11 @@ pub fn inventory(p: &mut P, s: Sight, v: &InventoryView) {
         });
         match v.menu {
             Some(Menu::Weapons) => {
-                p.el("div", &["decision"], |p| weapon_card(p, v.weapons.iter().find(|w| Some(w.slot) == v.selected), v));
+                p.el("div", &["decision"], |p| weapon_card(p, v.weapons.iter().find(|w| Some(w.slot) == v.selected), v, &s.pages.buttons));
                 weapons(p, v.selected);
             }
             Some(Menu::Items) => {
-                p.el("div", &["decision"], |p| item_card(p, v.items.iter().find(|item| Some(item.slot) == v.selected), v));
+                p.el("div", &["decision"], |p| item_card(p, v.items.iter().find(|item| Some(item.slot) == v.selected), v, &s.pages.buttons));
                 items(p, v.selected);
             }
             None => {
@@ -167,26 +182,32 @@ pub fn inventory(p: &mut P, s: Sight, v: &InventoryView) {
     });
 }
 
-/// A spirit's command: the presses from Sega's manual, what it does, and the spirit points it costs in the game's own
-/// routines. The game wants more points than that. What a spirit takes all the time comes on top.
+/// A spirit's command: the presses from Sega's manual with "{A}" for that button, what it does, and the spirit
+/// points it costs in the game's own routines. The game wants more points than that. What a spirit takes all the time
+/// comes on top.
 type Command = (&'static str, &'static str, Option<i32>);
 /// Of each spirit: where it is called, and its commands.
 const COMMANDS: [(&str, &[Command]); 4] = [
-    ("Water/steam", &[("A", "Stun/douse", Some(5)), ("A x2", "Heal Ali", Some(20)), ("Hold A", "Water storm", None)]),
-    ("Fire", &[("A", "Fire breath", Some(6)), ("A x2", "Fireball", Some(8)), ("Hold A", "Firestorm", Some(25))]),
-    ("Mirrors/ice", &[("A", "Claw/hook", Some(7)), ("Hold A", "Scout safely", None)]),
-    ("Plants", &[("A", "Bite foes", Some(4)), ("A x2", "Recall Bow", Some(9)), ("Hold A", "Stun pollen", Some(28))]),
+    ("Water/steam", &[("{A}", "Stun/douse", Some(5)), ("{A} x2", "Heal Ali", Some(20)), ("Hold {A}", "Water storm", None)]),
+    ("Fire", &[("{A}", "Fire breath", Some(6)), ("{A} x2", "Fireball", Some(8)), ("Hold {A}", "Firestorm", Some(25))]),
+    ("Mirrors/ice", &[("{A}", "Claw/hook", Some(7)), ("Hold {A}", "Scout safely", None)]),
+    ("Plants", &[("{A}", "Bite foes", Some(4)), ("{A} x2", "Recall Bow", Some(9)), ("Hold {A}", "Stun pollen", Some(28))]),
 ];
 
-pub fn spirits(p: &mut P, s: &StatusView) {
+pub fn spirits(p: &mut P, s: &StatusView, names: &[String; 4]) {
+    let [a, b, c, _] = &called(names);
     p.el("div", &["oasis"], |p| {
-        let out = s.spirit.map_or(String::new(), |spirit| format!(" · {spirit} out, SP drains"));
+        let drain = if s.no_drain { "" } else { ", SP drains" };
+        let out = s.spirit.map_or(String::new(), |spirit| format!(" · {spirit} out{drain}"));
         p.say("div", &[], &format!("SP {}/{}{out}", s.sp, s.sp_max));
         if s.met.is_empty() {
             return p.say("div", &[], "Spirit commands appear here as you earn their powers.");
         }
         // No semicolon: the French letters have another sign in its place.
-        p.say("div", &[], "A at source. Hold A till SP flashes, then release. A+B+C dismisses.");
+        p.say("div", &[], &format!("{a} at source. Hold {a} till SP flashes, then release. {a}+{b}+{c} dismisses."));
+        if names[..3].iter().any(|name| name == UNASSIGNED) {
+            p.say("div", &["warning"], "MD marks a button you have not assigned. Choose one in Controls.");
+        }
         for (i, (source, commands)) in COMMANDS.iter().enumerate().filter(|(i, _)| s.met.contains(&SPIRITS[*i])) {
             let active = s.spirit == Some(SPIRITS[i]);
             p.el("div", &["spirit-card", when(active, "active")], |p| {
@@ -195,16 +216,16 @@ pub fn spirits(p: &mut P, s: &StatusView) {
                     p.say("span", &[], &format!("Stone {}", s.stones[i]));
                     p.say("span", &[], source);
                 });
-                p.el("div", &["actions"], |p| commands.iter().for_each(|&command| spirit_command(p, command, s.sp, active)));
+                p.el("div", &["actions"], |p| commands.iter().for_each(|&command| spirit_command(p, command, a, s.sp, active)));
             });
         }
     });
 }
 
-fn spirit_command(p: &mut P, (gesture, effect, cost): Command, sp: i32, active: bool) {
+fn spirit_command(p: &mut P, (gesture, effect, cost): Command, a: &str, sp: i32, active: bool) {
     p.el("div", &["gesture"], |p| {
         p.el("div", &["line"], |p| {
-            p.say("b", &[], gesture);
+            p.say("b", &[], &gesture.replace("{A}", a));
             if let Some(cost) = cost {
                 let low = active && sp <= cost;
                 p.say("span", &[when(low, "warning")], &format!("{cost} SP{}", if low { " low" } else { "" }));

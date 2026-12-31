@@ -358,7 +358,7 @@ impl View for Reader {
         }
         let run = Run::read(ram).filter(|_| on);
         if let Some(s) = &status {
-            if self.log.observe(rom, ram, area, &map.name, (s.nuyen, s.karma.into()), self.now) {
+            if self.log.observe(rom, ram, area, &map.name, (s.nuyen, s.karma.into()), (frame, self.now)) {
                 self.keep(RUNS, self.log.record());
             }
             if self.notebook.observe(rom, ram, area, &map.name, frame, self.now) {
@@ -420,7 +420,15 @@ impl Follow for Reader {
 
     fn after_frame(&mut self, at: Frame) -> Option<String> {
         self.now = at.now as f64;
-        None
+        let name = self.log.played(at.number, self.now);
+        if name.is_some() {
+            self.keep(RUNS, self.log.record());
+        }
+        name
+    }
+
+    fn jumped(&mut self, at: Frame, name: &str) {
+        self.log.jumped(at.number, name, at.now as f64);
     }
 
     fn act(&mut self, action: &Value, _now: u64) {

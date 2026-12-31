@@ -17,7 +17,7 @@ use crate::park::{read_park, Park};
 use choose::Choice;
 use mdpages::gamestyle::{self, StyleFacts};
 use mdpages::ui::{Look, Tap};
-use mdpages::{Act, Console, Entry, Game, Kept, Room, Style, Wanted, Wish};
+use mdpages::{Act, Console, Entry, Game, Kept, Now, Room, Style, Wanted, Wish};
 use std::cell::Cell;
 
 /// What can be pressed.
@@ -86,6 +86,14 @@ const LOOK_SHEET: &str = "
 .look .tp button { background: var(--gs-back); color: var(--gs-text); border: 2px solid var(--gs-text); border-radius: 0; }
 .look .tp button.on, .look .tp .line.on { background: var(--gs-text); color: var(--gs-back); }
 .look .tp .plot { background: var(--gs-back); }
+.look .tp .row, .look .tp .want, .look .tp .list, .look .tp .line { border-color: var(--gs-text); }
+.look .tp .line.on .good, .look .tp .line.on .bad { color: var(--gs-back); }
+.look .tp .line .first { white-space: normal; }
+.look .tp .line.rides { column-gap: calc(var(--mm) * 0.5); grid-template-columns: 12fr 5.5fr 3fr 5fr 5fr 6fr; }
+.look .tp.narrow .tabs { display: grid; grid-template-columns: 1fr 1fr; }
+.look .tp.narrow .list { min-height: calc(var(--mm) * 36); }
+.look .tp.narrow .line { display: flex; flex-wrap: wrap; column-gap: calc(var(--mm) * 2); text-align: start; }
+.look .tp.narrow .line .first { flex-basis: 100%; }
 ";
 
 type P<'a> = mdpages::ui::Page<'a, Act<Ask>>;
@@ -100,7 +108,8 @@ say::fields!(Views { park, guide });
 #[derive(Default)]
 pub struct Pages {
     views: Option<Views>,
-    look: Option<Look>,
+    /// Some(None) when the cartridge has no matching font.
+    look: Option<Option<Look>>,
     frame: u64,
     /// The park's map stands in place of its figures.
     map: bool,
@@ -114,15 +123,36 @@ pub struct Pages {
     topic: Topic,
     next: bool,
     wish: Option<Wish>,
+    wanted: Option<Wanted>,
 }
 
 impl Pages {
+    /// Read once on opening, or at the first frame for callers without a cartridge at construction.
+    pub(crate) fn prepare_look(&mut self, rom: &[u8]) {
+        self.look.get_or_insert_with(|| gamestyle::from_rom(&LOOK, rom, FONT_AT, LINE_AT));
+    }
+
     pub fn new(kept: &Kept) -> Pages {
         Pages { next: kept.is_on(NEXT, false), ..Pages::default() }
     }
 
     pub fn views(&self) -> Option<&Views> {
         self.views.as_ref()
+    }
+}
+
+/// What to ask for after `last`: the answer in the game's talks, the comparison in its buying menus, a ride about to go.
+/// Such a ride is no scene of its own: the warnings stay when it is mended or gone.
+fn next_wanted(last: Option<Wanted>, talk: bool, menu: bool, ride: bool) -> Option<Wanted> {
+    const RIDE: Wanted = Wanted { page: "warnings", scene: "" };
+    if talk {
+        Some(Wanted { page: "warnings", scene: "talk" })
+    } else if menu {
+        Some(Wanted { page: "choose", scene: "" })
+    } else if ride {
+        Some(RIDE)
+    } else {
+        last.filter(|w| [RIDE, Wanted::STAY].contains(w)).map(|_| Wanted::STAY)
     }
 }
 
@@ -138,9 +168,7 @@ impl Game for Pages {
     const STRIP: &'static str = "dashboard";
 
     fn after_frame(&mut self, c: &Console, _kept: &mut Kept) {
-        if self.look.is_none() {
-            self.look = gamestyle::from_rom(&LOOK, c.rom, FONT_AT, LINE_AT);
-        }
+        self.prepare_look(c.rom);
         let jumped = c.frame != self.frame + 1;
         self.frame = c.frame;
         if !jumped && c.frame % EVERY != EVERY - 1 {
@@ -148,13 +176,27 @@ impl Game for Pages {
         }
         let views = Views { park: read_park(c.ram), guide: read_guide(c.rom, c.ram) };
         self.choice.follow(views.guide.as_ref());
+        self.wanted = views.guide.as_ref().and_then(|g| {
+            let ride = g.rides.iter().any(|r| r.left <= 3 && !r.mending);
+            next_wanted(self.wanted, g.talk.is_some(), g.menu.is_some(), ride)
+        });
         let wanted = |id| views.guide.as_ref().is_some_and(|g| g.wants.iter().any(|w| w.id == id));
         self.want = self.want.filter(|&id| wanted(id));
         self.views = Some(views);
     }
 
     fn look(&self) -> Option<&Look> {
-        self.look.as_ref()
+        self.look.as_ref()?.as_ref()
+    }
+
+    fn added_now(&self, key: &str) -> Now {
+        let chosen = |words: &str| Now::Chosen(words.into());
+        match key {
+            "park-map" => chosen(if self.map { "Map" } else { "Figures" }),
+            "map-key" => chosen(if self.hidden.is_empty() { "All shown" } else { "Some hidden" }),
+            "research-next" => chosen(if self.next { "Shown" } else { "Hidden" }),
+            _ => Now::Unknown,
+        }
     }
 
     fn entries(&self) -> Vec<Entry> {
@@ -171,33 +213,22 @@ impl Game for Pages {
         .into()
     }
 
-    /// The answer in the game's talks, the comparison in its buying menus, a ride about to go.
     fn wanted(&self) -> Option<Wanted> {
-        let g = self.views.as_ref()?.guide.as_ref()?;
-        let page = if g.talk.is_some() {
-            "warnings"
-        } else if g.menu.is_some() {
-            "choose"
-        } else if g.rides.iter().any(|r| r.left <= 3 && !r.mending) {
-            "warnings"
-        } else {
-            return None;
-        };
-        Some(Wanted { page, scene: "" })
+        self.wanted
     }
 
     fn page<'a>(&'a self, id: &str, room: Room<'a>, p: &mut P<'a>) {
         let Some(views) = &self.views else { return };
         let (park, guide) = (views.park.as_ref(), views.guide.as_ref());
         match (id, guide) {
-            ("choose", Some(g)) => choose::choose(p, g, &self.choice),
-            ("choose", None) => empty(p, "Start a park to compare its rides, shops and staff."),
+            ("choose", Some(g)) => choose::choose(p, g, &self.choice, room.look.is_some() && room.units() < 130.0),
+            ("choose", None) => empty(p, "Start a park to compare rides, shops and staff."),
             ("visitors", Some(g)) => advice::visitors(p, self, g, park, room),
-            ("visitors", None) => empty(p, "Start a park to see what its visitors want."),
+            ("visitors", None) => empty(p, "Start a park to see what visitors want."),
             ("warnings", Some(g)) => advice::warnings_page(p, g),
-            ("warnings", None) => empty(p, "Start a park to be warned in time."),
+            ("warnings", None) => empty(p, "Start a park to get warnings."),
             ("secrets", Some(g)) => advice::secrets(p, g, self.topic, self.next),
-            ("secrets", None) => empty(p, "Start a park to see its hidden rules at work."),
+            ("secrets", None) => empty(p, "Start a park to see the hidden rules."),
             ("dashboard", _) => {
                 if let Some(park) = park {
                     park::dashboard(p, park);
@@ -208,7 +239,7 @@ impl Game for Pages {
                 Some(park) if id == "bank" => park::bank(p, park),
                 Some(park) if self.map => park::map(p, self, park, None, room),
                 Some(park) => park::figures(p, park),
-                None => empty(p, "Start a park to see its figures."),
+                None => empty(p, "Start a park."),
             },
         }
     }
@@ -249,5 +280,35 @@ impl Game for Pages {
 
     fn wish(&mut self) -> Option<Wish> {
         self.wish.take()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mdpages::nav::Nav;
+
+    #[test]
+    fn the_warnings_of_a_ride_stay_and_those_of_talks_go_again() {
+        let entries = || ["park", "bank", "choose", "warnings"].map(|id| Entry::new(id, id)).to_vec();
+        let mut nav = Nav::default();
+        nav.start("bank", "", entries());
+        let mut wanted = None;
+        // Whether there are talks, a menu, a ride about to go.
+        let mut look = |[talk, menu, ride]: [bool; 3], times: usize| {
+            for _ in 0..times {
+                wanted = next_wanted(wanted, talk, menu, ride);
+                nav.update(entries(), wanted, 1.0);
+            }
+            nav.shown()
+        };
+        assert_eq!(look([true, false, false], 1), "warnings");
+        assert_eq!(look([false; 3], 9), "bank");
+        assert_eq!(look([false, true, false], 1), "choose");
+        assert_eq!(look([false; 3], 9), "bank");
+        assert_eq!(look([false, false, true], 1), "warnings");
+        assert_eq!(look([false; 3], 9), "warnings");
+        assert_eq!(look([false, true, false], 1), "choose");
+        assert_eq!(look([false; 3], 9), "warnings");
     }
 }

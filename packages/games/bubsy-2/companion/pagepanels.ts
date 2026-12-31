@@ -196,7 +196,7 @@ const map: PagePanel<View> = {
   draw(root, { at, art, stored, show }, size, tools) {
     const box = frame(root);
     if (!at || !art) {
-      box.replaceChildren(el("div", "wait", at ? "Drawing the level…" : "The map comes up with the level."));
+      box.replaceChildren(el("div", "wait", at ? "Drawing the level…" : "Enter a level."));
       return;
     }
     const s: Shown = states.get(root) ?? { key: "", loading: "", picture: null, fold: null, sheet: null, map: null };
@@ -270,7 +270,7 @@ const giftShop: PagePanel<View> = {
   draw(root, { shop }) {
     const box = frame(root);
     if (!shop) {
-      box.replaceChildren(el("div", "wait", "The gift shop opens after a level. Then this page says what each thing does."));
+      box.replaceChildren(el("div", "wait", "Finish a level to see what each gift shop item does."));
       return;
     }
     const text = JSON.stringify(shop);

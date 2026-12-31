@@ -8,7 +8,7 @@
 //!      once it is let go, so the player's own choice comes back. With the left stick pushed as well he keeps running.
 //! Player 1 only.
 
-use crate::facts::{known_code, DEMO, GAME_STEP, HELD, LIVES, PLAYER, WEAPONS};
+use crate::facts::{is_us, known_code, DEMO, GAME_STEP, HELD, LIVES, PLAYER, WEAPONS};
 use crate::status::PLAY;
 use shared::touch::{Change, Hand, Hands, Moment, Touch};
 use shared::Bytes;
@@ -89,13 +89,19 @@ fn aim_of([x, y]: [f32; 2]) -> u32 {
     EIGHT[(eighths & 7) as usize]
 }
 
+#[derive(Clone, Copy)]
+struct Request {
+    slot: i32,
+    tapped: bool,
+}
+
 #[derive(Default)]
 struct Buttons {
     stick: [f32; 2],
     before: u32,
     turn: Option<i32>,
     /// The weapon asked for, and the turns it has taken.
-    wanted: Option<i32>,
+    wanted: Option<Request>,
     waited: i32,
     slide: i32,
     /// The stick has changed the way of shooting, and has to change it back.
@@ -107,10 +113,10 @@ struct Buttons {
 }
 
 impl Buttons {
-    fn wish(&mut self, ram: &[u8], slot: i32) -> bool {
-        let has = holds(ram, slot);
+    fn wish(&mut self, ram: &[u8], request: Request) -> bool {
+        let has = holds(ram, request.slot);
         if has {
-            self.wanted = Some(slot);
+            self.wanted = Some(request);
             self.waited = 0;
         }
         has
@@ -128,6 +134,11 @@ impl Buttons {
             self.out = 0;
             return mask;
         }
+        // A pickup can replace the tapped weapon. Drop the tap before Y chooses
+        // where to start cycling, even if a slide delays the next weapon press.
+        if self.wanted.is_some_and(|w| w.tapped && !holds(ram, w.slot)) {
+            self.wanted = None;
+        }
         let aim = aim_of(self.stick);
         // The stick holds fire, and A would then change the way of shooting: it is the next weapon still.
         if aim != 0 && mask & A != 0 {
@@ -137,8 +148,9 @@ impl Buttons {
             mask &= !A;
         }
         if fresh & Y != 0 {
-            if let Some(slot) = next(ram, self.wanted.unwrap_or(ram.u8(WEAPONS))) {
-                self.wish(ram, slot);
+            let from = self.wanted.map_or(ram.u8(WEAPONS), |w| w.slot);
+            if let Some(slot) = next(ram, from) {
+                self.wish(ram, Request { slot, tapped: false });
             }
         }
         if fresh & X != 0 && FLOOR.iter().any(|&at| ram.u8(at) != 0) {
@@ -166,7 +178,7 @@ impl Buttons {
             }
             self.slide = 0;
         }
-        if let Some(slot) = self.wanted {
+        if let Some(Request { slot, .. }) = self.wanted {
             self.waited += i32::from(ram.u8(WEAPONS) != slot && holds(ram, slot));
             if ram.u8(WEAPONS) == slot || !holds(ram, slot) || self.waited > GIVE_UP {
                 self.wanted = None;
@@ -204,7 +216,8 @@ impl Buttons {
 
 impl Hand for Buttons {
     fn touch(&mut self, now: &Moment, touch: Touch) -> bool {
-        matches!(touch, Touch::Press { what: WEAPON, numbers: [slot, _] } if self.wish(now.m.ram, slot))
+        let Touch::Press { what: WEAPON, numbers: [slot, _] } = touch else { return false };
+        is_us(now.m.rom) && in_play(now.m.ram) && self.wish(now.m.ram, Request { slot, tapped: true })
     }
 
     fn right_stick(&mut self, at: [f32; 2]) {

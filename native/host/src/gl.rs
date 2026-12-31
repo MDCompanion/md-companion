@@ -2,6 +2,8 @@
 //! The parts of EGL and OpenGL ES 3 used here, as their headers declare them.
 
 use core::ffi::{c_char, c_void};
+#[cfg(target_os = "windows")]
+use core::sync::atomic::Ordering::Relaxed;
 
 pub type Ptr = *mut c_void;
 
@@ -18,6 +20,13 @@ pub const EGL_CONTEXT_CLIENT_VERSION: i32 = 0x3098;
 pub const EGL_CONTEXT_LOST: i32 = 0x300E;
 pub const EGL_NATIVE_VISUAL_ID: i32 = 0x302E;
 
+#[cfg(target_os = "windows")]
+pub use crate::windows::wgl::{
+    eglChooseConfig, eglCreateContext, eglCreateWindowSurface, eglDestroyContext, eglDestroySurface, eglGetConfigAttrib,
+    eglGetDisplay, eglGetError, eglInitialize, eglMakeCurrent, eglSwapBuffers, eglSwapInterval,
+};
+
+#[cfg(not(target_os = "windows"))]
 #[link(name = "EGL")]
 extern "C" {
     pub fn eglGetDisplay(display: Ptr) -> Ptr;
@@ -57,6 +66,7 @@ pub const GL_RED_INTEGER: u32 = 0x8D94;
 pub const GL_FRAMEBUFFER: u32 = 0x8D40;
 pub const GL_PIXEL_UNPACK_BUFFER: u32 = 0x88EC;
 
+#[cfg(not(target_os = "windows"))]
 #[cfg_attr(target_os = "android", link(name = "GLESv3"))]
 #[cfg_attr(target_os = "linux", link(name = "GLESv2"))]
 extern "C" {
@@ -111,4 +121,114 @@ extern "C" {
     pub fn glClearColor(red: f32, green: f32, blue: f32, alpha: f32);
     pub fn glClear(what: u32);
     pub fn glDrawArrays(mode: u32, first: i32, count: i32);
+}
+
+/// The functions of OpenGL 1.1, which Windows itself has.
+#[cfg(target_os = "windows")]
+#[link(name = "opengl32", kind = "raw-dylib")]
+extern "system" {
+    fn wglGetProcAddress(name: *const c_char) -> Ptr;
+    pub fn glGenTextures(count: i32, out: *mut u32);
+    pub fn glDeleteTextures(count: i32, textures: *const u32);
+    pub fn glBindTexture(target: u32, texture: u32);
+    pub fn glTexParameteri(target: u32, name: u32, value: i32);
+    pub fn glPixelStorei(name: u32, value: i32);
+    pub fn glTexImage2D(
+        target: u32,
+        level: i32,
+        inside: i32,
+        width: i32,
+        height: i32,
+        border: i32,
+        format: u32,
+        kind: u32,
+        from: *const c_void,
+    );
+    pub fn glTexSubImage2D(
+        target: u32,
+        level: i32,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+        format: u32,
+        kind: u32,
+        from: *const c_void,
+    );
+    pub fn glDisable(what: u32);
+    pub fn glViewport(x: i32, y: i32, width: i32, height: i32);
+    pub fn glColorMask(red: u8, green: u8, blue: u8, alpha: u8);
+    pub fn glClearColor(red: f32, green: f32, blue: f32, alpha: f32);
+    pub fn glClear(what: u32);
+    pub fn glDrawArrays(mode: u32, first: i32, count: i32);
+}
+
+/// Functions newer than OpenGL 1.1, which only the driver has. `load` has to find them before the first is called.
+#[cfg(target_os = "windows")]
+macro_rules! from_driver {
+    ($(fn $name:ident($($arg:ident: $kind:ty),*) $(-> $out:ty)?;)*) => {
+        /// The address of each function, null until it was found.
+        #[allow(non_upper_case_globals)]
+        mod place {
+            use core::{ffi::c_void, ptr::null_mut, sync::atomic::AtomicPtr};
+            $(pub static $name: AtomicPtr<c_void> = AtomicPtr::new(null_mut());)*
+        }
+
+        /// Finds all the functions. The error names the first that is missing.
+        ///
+        /// # Safety
+        /// Without a current context none is found. The addresses hold for every context of the same pixel format.
+        pub unsafe fn load() -> Result<(), String> {
+            for (name, place) in [$((concat!(stringify!($name), "\0"), &place::$name)),*] {
+                let Some(found) = find(name.as_ptr().cast()) else {
+                    return Err(format!("the driver has no {}", name.trim_end_matches('\0')));
+                };
+                place.store(found, Relaxed);
+            }
+            Ok(())
+        }
+
+        $(
+            #[allow(non_snake_case)]
+            pub unsafe fn $name($($arg: $kind),*) $(-> $out)? {
+                // `load` found the function, and the OpenGL specification gives it this signature.
+                let function: unsafe extern "system" fn($($kind),*) $(-> $out)? =
+                    core::mem::transmute(place::$name.load(Relaxed));
+                function($($arg),*)
+            }
+        )*
+    };
+}
+
+/// The driver's function with this name.
+///
+/// # Safety
+/// The name ends with 0.
+#[cfg(target_os = "windows")]
+pub unsafe fn find(name: *const c_char) -> Option<Ptr> {
+    let found = wglGetProcAddress(name);
+    // Some drivers answer with a small number or -1 instead of null.
+    (!(-1..=3).contains(&(found as isize))).then_some(found)
+}
+
+#[cfg(target_os = "windows")]
+from_driver! {
+    fn glCreateShader(kind: u32) -> u32;
+    fn glShaderSource(shader: u32, count: i32, text: *const *const c_char, length: *const i32);
+    fn glCompileShader(shader: u32);
+    fn glDeleteShader(shader: u32);
+    fn glCreateProgram() -> u32;
+    fn glAttachShader(program: u32, shader: u32);
+    fn glLinkProgram(program: u32);
+    fn glGetProgramiv(program: u32, what: u32, out: *mut i32);
+    fn glGetProgramInfoLog(program: u32, size: i32, length: *mut i32, out: *mut c_char);
+    fn glUseProgram(program: u32);
+    fn glGetUniformLocation(program: u32, name: *const c_char) -> i32;
+    fn glUniform1i(at: i32, value: i32);
+    fn glUniform1f(at: i32, value: f32);
+    fn glUniform2f(at: i32, x: f32, y: f32);
+    fn glActiveTexture(unit: u32);
+    fn glBindVertexArray(array: u32);
+    fn glBindFramebuffer(target: u32, buffer: u32);
+    fn glBindBuffer(target: u32, buffer: u32);
 }

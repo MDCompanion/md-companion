@@ -6,7 +6,7 @@ use super::matrix::connection;
 use super::{short_of_rent, step, Ask, Rows, Sight, P};
 use crate::guide::{Guide, Screen};
 use crate::offer::yen;
-use crate::runs::{LogView, Logged, Money, RunView, Stop};
+use crate::runs::{LogView, Logged, Money, RunView, Stop, KEEP_RUNS};
 use mdpages::ui::{when, Colour, Pen};
 use shared::clock::Local;
 
@@ -55,9 +55,9 @@ pub fn sentences(run: &RunView) -> [String; 2] {
 fn ride(stop: &Stop) -> String {
     match (stop.ride, stop.fare) {
         ("visa", _) => "Needs a visa".into(),
-        ("later", Some(fare)) => format!("Not yet ({fare} nuyen)"),
+        ("later", Some(fare)) => format!("Not yet (e.g. ¥{fare})"),
         ("later", None) => "Not yet".into(),
-        (_, Some(fare)) => format!("{fare} nuyen"),
+        (_, Some(fare)) => format!("Example ¥{fare}"),
         _ => "Rides there".into(),
     }
 }
@@ -96,7 +96,7 @@ pub fn taxi<'a>(p: &mut P<'a>, s: Sight<'a>, guide: &'a Guide) {
             if let Some(fare) = stop.fare.filter(|_| stop.ride == "yes") {
                 line(p, |p| {
                     p.say("div", &[], &format!("{} held", yen(nuyen)));
-                    wallet(p, nuyen, fare.into(), "after fare");
+                    wallet(p, nuyen, fare.into(), "if paid");
                 });
             }
             p.say("div", &[], stop.note);
@@ -236,7 +236,12 @@ fn history<'a>(p: &mut P<'a>, s: Sight<'a>, v: &'a LogView) {
     pages(p, s, Rows::Runs, [v.runs.len(), if s.low() { 1 } else { 4 }, 0], "Runs", |p, n| logged(p, &v.runs[n]));
     line(p, |p| {
         let earned = &yen(v.earned)['¥'.len_utf8()..];
-        let mut words = format!("{} run{} taken, {} paid: {earned} nuyen.", v.taken, if v.taken == 1 { "" } else { "s" }, v.paid);
+        let runs = if v.full {
+            format!("Of the last {KEEP_RUNS} runs: {}", v.taken)
+        } else {
+            format!("{} run{}", v.taken, if v.taken == 1 { "" } else { "s" })
+        };
+        let mut words = format!("{runs} taken, {} paid: {earned} nuyen.", v.paid);
         if !v.best.is_empty() {
             words += &format!(" Best: {} ({} a run).", v.best, v.best_pay);
         }
@@ -257,7 +262,13 @@ pub fn log<'a>(p: &mut P<'a>, s: Sight<'a>, guide: &'a Guide) {
             history(p, s, v);
         }
         if s.low() {
-            let words = if shown { "Back to current job".into() } else { format!("History   /   {} taken", v.taken) };
+            let words = if shown {
+                "Back to current job".into()
+            } else if v.full {
+                format!("History   /   last {KEEP_RUNS}")
+            } else {
+                format!("History   /   {} taken", v.taken)
+            };
             button(p, &["wide", when(shown, "on")], Ask::History, &words);
         }
     });

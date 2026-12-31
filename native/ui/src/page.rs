@@ -11,12 +11,12 @@ pub fn when(on: bool, name: &str) -> &str {
     if on { name } else { "" }
 }
 
-/// With separators: 1,234.
+/// With separators: 1,234 and -500.
 pub fn thousands(n: impl ToString) -> String {
     let digits = n.to_string();
     let mut out = String::new();
     for (i, digit) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i) % 3 == 0 {
+        if !matches!(out.as_str(), "" | "-") && (digits.len() - i) % 3 == 0 {
             out.push(',');
         }
         out.push(digit);
@@ -191,5 +191,13 @@ impl<'a, A> Page<'a, A> {
         self.drawing(names, draw);
         let own = &mut self.nodes[at];
         (own.action, own.grip) = (self.actions.len() as u32 - 1, true);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_minus_is_no_digit() {
+        assert_eq!([-1234, -500, 0, 999, 1000].map(super::thousands), ["-1,234", "-500", "0", "999", "1,000"]);
     }
 }

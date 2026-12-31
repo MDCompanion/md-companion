@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Dune: The Battle for Arrakis (Westwood Studios, 1994). Addresses are for the US release.
 
+pub mod added;
 pub mod artmap;
 pub mod build;
 pub mod danger;
@@ -39,7 +40,7 @@ static PAGES: Pages = Pages {
             label: "Map needs a powered Outpost",
             choices: &[("on", "On"), ("off", "Off")],
             normal: "on",
-            hint: "On, as the game: the Map panel shows only while the game's radar is on (an Outpost built and enough power). Off: the map at all times.",
+            hint: "Off shows the map even when your radar is down.",
         },
         Row {
             name: "map-look",
@@ -52,7 +53,8 @@ static PAGES: Pages = Pages {
     ],
     squares: Squares { left: true, top: false },
     open: |with| {
-        let game = pages::Pages::new(&with.kept, with.screen.ratio, with.run);
+        let mut game = pages::Pages::new(&with.kept, with.screen.ratio, with.run);
+        game.prepare_look(with.rom);
         with.show(game)
     },
     earlier: None,

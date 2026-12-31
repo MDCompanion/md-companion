@@ -13,10 +13,10 @@ use widescreen::{
     before, is_dark, plane_cell, Caps, Change, Corners, Ends, Layer, Machine, Margins, Panel, Round, Scene, To, BLACK,
 };
 
-const WIDTH: i32 = 256;
-const LINES: i32 = 224;
+pub(crate) const WIDTH: i32 = 256;
+pub(crate) const LINES: i32 = 224;
 /// The status bar, and where it parts: between the flying gauge and the lives.
-const BAR: i32 = 40;
+pub(crate) const BAR: i32 = 40;
 const SPLIT: i32 = 168;
 /// A roll's columns, the lines it goes down to, the parchment's border at that end, and some of its columns with no words
 /// on them.

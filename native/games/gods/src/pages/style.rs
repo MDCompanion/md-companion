@@ -19,7 +19,8 @@ pub const STYLE: &str = "
 .gods .head { color: #ffe25b; }
 .gods .yes { color: #5dff8a; }
 .gods .no { color: #ffb27a; }
-.gods .key { display: flex; justify-content: space-around; align-items: center; min-height: calc(var(--mm) * 8); font-size: calc(var(--mm) * 5); }
+.gods .key { display: flex; flex-wrap: wrap; gap: 0 0.5em; justify-content: space-around; align-items: center; min-height: calc(var(--mm) * 8); font-size: calc(var(--mm) * 5); }
+.gods .key .original { color: #ffffff; white-space: nowrap; }
 .gods .hero { color: #ffe082; }
 .gods .rung { color: #70edff; }
 .gods .table { flex: 1; min-height: 0; }
@@ -37,6 +38,10 @@ pub const LOOK: &str = "
 .look .gods { font-size: var(--gs-body); }
 .look .gods, .look .gods .thing, .look .gods .goal { color: var(--gs-text); }
 .look .gods strong, .look .gods b, .look .gods .head { color: var(--gs-text); font-size: var(--gs-head); font-weight: normal; }
-.look .gods .goal { background: var(--gs-back); }
-.look .gods .goal.on { color: #5dff8a; }
+.look .gods .goal { background: var(--gs-back); border-color: transparent; border-radius: 0; frame: var(--gs-button-fw); }
+.look .gods .goal.on { background: var(--gs-text); color: var(--gs-back); border: 2px solid var(--gs-text); frame: none; }
+.look .gods .thing { border-radius: 0; }
+.look .gods .thing.on { border-color: var(--gs-light); }
+.look .gods .does { color: var(--gs-text); }
+.look .gods .better .does { color: #5dff8a; }
 ";

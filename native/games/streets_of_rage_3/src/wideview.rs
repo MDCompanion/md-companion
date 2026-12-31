@@ -14,7 +14,7 @@ use mdengine::game::Watches;
 use mdengine::genesis::{Board, Mem};
 use mdengine::m68k::M68k;
 use mdengine::state::Stream;
-use shared::figures::{ends, hide_masks, shows_map, FigureCode, Figures, Room, Test, Write};
+use shared::figures::{ends, hide_masks, shows_map, FigureCode, Figures, Room, Test, Whose, Write};
 use shared::Bytes;
 use std::ops::Range;
 use widescreen::{
@@ -97,6 +97,7 @@ pub static FIGURES: FigureCode = FigureCode {
     list: 3,
     list_at: 0xf200,
     room: Room { at: 0xf606, bytes: 2, empty: 0 },
+    whose: Whose::Register(0),
 };
 
 /// The width in screens of a row of screens in a plane's table; 0 when it is empty or no table.
@@ -388,6 +389,10 @@ impl Scene for Stage {
     /// The planes' rows scroll apart, so the ends go by the street and not by a plane.
     fn line(&mut self, _m: &Machine, round: &Round, y: i32, line: &mut Line) {
         ends(line, round, self.street.start - self.at..self.street.end - self.at, (0..SCREEN_HEIGHT).contains(&y));
+    }
+
+    fn figures(&self) -> &[i32] {
+        self.figures.drawn()
     }
 
     fn power_on(&mut self, mem: &Mem, watches: &mut Watches) {

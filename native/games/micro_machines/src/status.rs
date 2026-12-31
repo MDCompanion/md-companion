@@ -16,6 +16,8 @@ const ORDER: i32 = 0x8386;
 const LAPS_LEFT: i32 = 0x8c;
 const WAY_COME: i32 = 0x90;
 const DRIVER: i32 = 0xb6;
+/// Bit zero is set when the computer steers the car.
+const CONTROL: i32 = 0xcb;
 const POINTS: i32 = 0xae;
 const LIVES: i32 = 0xa6c6;
 /// For each of the eleven drivers: -1 in the race, -2 out, 0 not met yet.
@@ -110,9 +112,38 @@ fn driver_name(number: i32) -> &'static str {
     DRIVER_NAMES.get(number as usize).copied().unwrap_or("")
 }
 
+fn in_challenge(back: u32) -> bool {
+    back > 0x9e6 && back < 0xf8a
+}
+
+/// Between page samples, show a place only while the standings still match the race.
+pub(crate) fn qualifying_place(game: &Status, ram: &[u8]) -> Option<usize> {
+    if game.kind != "challenge" || game.race != 0 || !game.racing || game.cars.len() != 4 {
+        return None;
+    }
+    if !in_challenge(ram.u32(COMES_BACK))
+        || ram.u16(PLAYERS) != 1
+        || ram.u16(RACE) != 0
+        || ram.u16(CAR_COUNT) != 4
+        || ram.u16(STEPS) == 0
+    {
+        return None;
+    }
+    let mut seen = [false; 4];
+    for (i, car) in game.cars.iter().enumerate() {
+        let slot = seen.get_mut(car.car as usize)?;
+        let player = ram.u8(CARS + car.car * CAR + CONTROL) & 1 == 0;
+        if *slot || car.car != ram.u16(ORDER + 2 * i as i32) || player != (car.car == 0) {
+            return None;
+        }
+        *slot = true;
+    }
+    game.cars.iter().position(|c| c.car == 0).map(|i| i + 1)
+}
+
 pub fn status(ram: &[u8], rom: &[u8]) -> Option<Status> {
     let back = ram.u32(COMES_BACK);
-    let challenge = back > 0x9e6 && back < 0xf8a;
+    let challenge = in_challenge(back);
     let pair = if back > 0x598 && back < 0x782 {
         2
     } else if back > 0x7ba && back < 0x9e6 {

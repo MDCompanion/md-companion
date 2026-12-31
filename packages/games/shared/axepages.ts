@@ -87,7 +87,7 @@ export function drawFight(s: Sheet, v: AxeView, unit: number): void {
   for (const [i, f] of foes.entries()) mark(f, String(i + 1), (f.full ?? 0) >= LARGE ? GOLD : BLOOD);
   for (const p of v.players) mark(p, "P" + p.number, PLAYER[p.number - 1]);
   if (!foes.length) {
-    s.closeCentred("No foe on the screen.", { x: 0, y: 0, w: s.w, h: s.h }, high + pad * 3, k, TEXT);
+    s.closeCentred("No foes in sight.", { x: 0, y: 0, w: s.w, h: s.h }, high + pad * 3, k, TEXT);
     return;
   }
   const parts = Math.max(
@@ -235,7 +235,7 @@ export function axePages(read: (ram: Uint8Array) => AxeView | null, word: string
     id,
     title,
     draw(root, view, size) {
-      if (!view) return root.replaceChildren(el("div", "axe-note", "This page fills when a stage starts."));
+      if (!view) return root.replaceChildren(el("div", "axe-note", "Enter a stage."));
       picture(root, view, size, (s, unit) => draw(s, view, unit));
     },
   });

@@ -13,9 +13,14 @@ pub const STYLE: &str = "
 .ps3-family.slim .hero { min-width: 0; }
 ";
 
-pub fn family(p: &mut P, family: Option<&Family>, asked: Asked, units: f32) {
+/// The words of the page with no family: before a game is loaded, or on a copy whose code is not known.
+fn nothing(known: bool) -> &'static str {
+    if known { "The family shows here once a game is loaded." } else { "Cannot tell for this copy who is in the family." }
+}
+
+pub fn family(p: &mut P, family: Option<&Family>, known: bool, asked: Asked, units: f32) {
     frame(p, "ps3-family", units, |p| {
-        let Some(f) = family else { return p.text("The family shows here once a game is loaded.") };
+        let Some(f) = family else { return p.text(nothing(known)) };
         p.el("div", &["row"], |p| {
             for i in 0..3 {
                 if i > 0 {
@@ -89,4 +94,13 @@ fn figures(p: &mut P, choice: &Choice) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn an_unknown_copy_does_not_wait_for_a_game() {
+        assert_eq!(super::nothing(true), "The family shows here once a game is loaded.");
+        assert_eq!(super::nothing(false), "Cannot tell for this copy who is in the family.");
+    }
 }

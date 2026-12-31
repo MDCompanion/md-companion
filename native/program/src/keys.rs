@@ -15,8 +15,10 @@ pub const ACTIONS: [(&str, &str); 23] = [
     ("Up", "Up"), ("Down", "Down"), ("Left", "Left"), ("Right", "Right"), ("A", "A"), ("B", "B"), ("C", "C"), ("Start", "Start"),
     ("X", "X"), ("Y", "Y"), ("Z", "Z"), ("Mode", "Mode"),
     ("menu", "Menu"), ("pause", "Pause"), ("fast", "Fast forward"), ("rewind", "Rewind"), ("save", "Save state"), ("load", "Load state"),
-    ("fullscreen", "Full screen"), ("companion", "Panels"), ("panelPrev", "Panel left"), ("panelNext", "Panel right"), ("map", "Map"),
+    ("fullscreen", "Full screen"), ("companion", "Open/close panels"), ("panelPrev", "Previous tab"), ("panelNext", "Next tab"), ("map", "Map"),
 ];
+/// A click of the right stick.
+const R3: &str = "11";
 /// How many of them are the console's buttons.
 pub const CONSOLE_BUTTONS: usize = 12;
 
@@ -115,6 +117,23 @@ impl Keymap {
         Keymap::new(Device::Pad, normal)
     }
 
+    /// The same for this device. With one screen R3 opens and closes the panels, also where the game has something else on
+    /// it. It is a default like the others: the player's own layout, loaded after this, wins.
+    pub fn pad_on(device: crate::settings::Device, own: &Places) -> Keymap {
+        let mut map = Keymap::pad(device.a_right, own);
+        if !device.second_display {
+            map.normal.values_mut().flatten().filter(|code| code.as_str() == R3).for_each(String::clear);
+            map.normal.insert("companion".into(), vec![R3.into()]);
+            map.reset();
+        }
+        map
+    }
+
+    /// Whether L2 with R2 opens the panels: only while neither has another use, such as a button of the game.
+    pub fn triggers_open_panels(&self) -> bool {
+        ["6", "7"].iter().all(|code| matches!(self.action(code), None | Some("panelPrev" | "panelNext")))
+    }
+
     fn reserved(&self) -> &'static [(&'static str, &'static str)] {
         if self.device == Device::Keys { RESERVED_KEYS } else { RESERVED_PAD }
     }
@@ -142,6 +161,14 @@ impl Keymap {
 
     pub fn action(&self, code: &str) -> Option<&str> {
         self.find(code).map(|(action, _)| action)
+    }
+
+    /// The default key or button of an action that has none now, and the action that has it instead.
+    pub fn taken(&self, action: &str) -> Option<(&str, &str)> {
+        if self.codes(action).next().is_some() {
+            return None;
+        }
+        self.normal.get(action)?.iter().find_map(|code| Some((code.as_str(), self.action(code)?)))
     }
 
     fn find(&self, code: &str) -> Option<(&str, usize)> {
@@ -283,13 +310,15 @@ pub fn key_name(code: &str) -> String {
     name.into()
 }
 
-/// The label of a controller button, as on most controllers.
-pub fn pad_name(code: &str) -> String {
+/// The label of a controller button, as on most controllers. With `duo_letters`, the one printed on a Retroid Pocket Duo:
+/// it sends the codes by position, as an Xbox controller, with A and B, and X and Y, printed the other way round.
+// An Xbox controller connected to a Duo is named by the Duo's letters too: Android shows no difference.
+pub fn pad_name(code: &str, duo_letters: bool) -> String {
     const NAMES: [&str; 17] = [
         "A", "B", "X", "Y", "L1", "R1", "L2", "R2", "Select", "Start", "L3", "R3", "D-pad up", "D-pad down", "D-pad left", "D-pad right", "Guide",
     ];
     match code.parse::<usize>() {
-        Ok(n) => NAMES.get(n).map_or_else(|| format!("Button {n}"), |name| name.to_string()),
+        Ok(n) => NAMES.get(if duo_letters && n < 4 { n ^ 1 } else { n }).map_or_else(|| format!("Button {n}"), |name| name.to_string()),
         Err(_) => String::new(),
     }
 }
@@ -358,6 +387,11 @@ pub struct SystemButtons {
 }
 
 impl SystemButtons {
+    /// Forgets the buttons that are not among these, as if they had never been held.
+    pub fn let_go(&mut self, held: u32) {
+        self.was &= held;
+    }
+
     /// Call once per frame. The second value is true if Start must be hidden from the game.
     pub fn update(&mut self, buttons: u32, mark_button: bool) -> (Option<System>, bool) {
         let down = |n: u32| buttons >> n & 1 != 0;
@@ -400,6 +434,17 @@ pub struct PanelButtons {
 }
 
 impl PanelButtons {
+    /// What is held now does nothing any more, not even when it is released.
+    pub fn use_up(&mut self, left: bool, right: bool) {
+        (self.was, self.both) = ((left, right), left || right);
+    }
+
+    /// Only these are still held. The others were not released by the player.
+    pub fn let_go(&mut self, left: bool, right: bool) {
+        self.was = (left, right);
+        self.both &= left || right;
+    }
+
     /// -1 for left, 1 for right, else 0.
     pub fn update(&mut self, left: bool, right: bool) -> i32 {
         self.both |= left && right;

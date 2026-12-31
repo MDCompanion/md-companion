@@ -72,8 +72,13 @@ fn source(at: u32) -> i32 {
 
 /// The tiles of a kind, 32 bytes each ($AB7C): as they are, or runs of one colour along the rows or down the columns.
 fn kind_tiles(rom: &[u8], kind: i32) -> Vec<u8> {
+    unpacked(rom, rom.u32(source(rom.u32(WORK + LOOKS + kind * 8)) + 8) as i32)
+}
+
+/// The tiles packed at this place of the cartridge.
+pub fn unpacked(rom: &[u8], at: i32) -> Vec<u8> {
     let mut tiles = Vec::new();
-    let mut at = rom.u32(source(rom.u32(WORK + LOOKS + kind * 8)) + 8) as usize;
+    let mut at = at as usize;
     let byte = |at: &mut usize| {
         *at += 1;
         rom.get(*at - 1).copied().unwrap_or(0)

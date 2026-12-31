@@ -275,6 +275,16 @@ pub fn guardian_up(ram: &[u8]) -> bool {
     stage_number(ram) >= 0 && (1..0x100).contains(&ram.u16(GUARDIAN))
 }
 
+/// Only a live fight uses this stage's weakness. Van Helsing points to a later fight.
+pub fn fighting_guardian(rom: &[u8], ram: &[u8]) -> bool {
+    let stage = stage_number(ram);
+    stage >= 0
+        && in_play(ram)
+        && rom.u16(helsing_of(stage)) == 0
+        && ram.u8(crate::sprites::REST) == 1
+        && (1..=16).contains(&ram.u16(GUARDIAN))
+}
+
 /// What to do next in a stage, and where.
 fn next(rom: &[u8], ram: &[u8], stage: i32, lying: &[Spot]) -> (String, String, Option<Spot>) {
     let lies = |kind: i32| lying.iter().find(|spot| spot.name == name_of(kind)).cloned();

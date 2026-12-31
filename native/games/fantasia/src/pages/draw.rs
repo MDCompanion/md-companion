@@ -12,8 +12,8 @@ pub const STYLE: &str = "
 .fa-wait { padding: 1em; }
 .fa-top, .fa-words { flex: none; box-sizing: border-box; padding: calc(var(--mm) * 1) 0.4em; }
 .fa-top { background: #1b2350; border-bottom: 2px solid #7f97ff; }
-.fa-count { display: flex; align-items: center; gap: 0.35em; font-size: calc(var(--mm) * 7.5); font-weight: bold; }
-.fa-note { flex: none; box-sizing: border-box; width: 0.75em; height: 0.75em; border-radius: 1em; border: 0.12em solid #ffe25b; }
+.fa-count { display: flex; align-items: center; gap: 0.15em; font-size: calc(var(--mm) * 7.5); font-weight: bold; }
+.fa-note { flex: 1 1 0; min-width: 0; box-sizing: border-box; height: 0.55em; border-radius: 0.1em; border: 0.08em solid #ffe25b; }
 .fa-note.won { background: #ffe25b; }
 .fa-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 1em; }
 .fa-row.tall { min-height: calc(var(--mm) * 13); }
@@ -62,9 +62,9 @@ fn plural(n: i32, one: &str) -> String {
     format!("{n} {one}{}", if n == 1 { "" } else { "s" })
 }
 
-/// What is still wanting for this world.
-pub fn wanting(n: &Notes) -> String {
-    if n.have >= n.need { "Enough. Go to the end".into() } else { format!("{} more points for all {}", number(n.to_go), n.need) }
+/// What is still wanting for this world. `own` here and below: in the game's letters, which lack some.
+pub fn wanting(n: &Notes, own: bool) -> String {
+    if n.have >= n.need { if own { "Ready to leave the world" } else { "Ready for the world exit" }.into() } else { format!("{} more points to pass", number(n.to_go)) }
 }
 
 pub fn spells(magic: i32) -> String {
@@ -72,16 +72,52 @@ pub fn spells(magic: i32) -> String {
     if magic >= 3 { format!("{small}, or {} big", magic / 3) } else { small }
 }
 
-pub fn place_name(at: &Place) -> String {
+/// Where the player is. In the game's letters, which are wider, in two lines.
+pub fn place_name(at: &Place, own: bool) -> String {
     let world = WORLD_NAMES.get(at.world as usize).copied().unwrap_or("");
+    if own {
+        let world = format!("World {}, {world}", at.world + 1);
+        return if at.part >= at.parts {
+            format!("{world}\nBonus room")
+        } else {
+            format!("{world}, {} parts\nYou are in part {}", at.parts, at.part + 1)
+        };
+    }
     let part = if at.part >= at.parts { "bonus room".into() } else { format!("part {} of {}", at.part + 1, at.parts) };
     format!("World {}, {world}: {part}", at.world + 1)
 }
 
 /// The rules the game keeps to itself, each a heading and a sentence or two.
-pub fn rules(n: &Notes) -> [(String, String); 5] {
+pub fn rules(n: &Notes, own: bool) -> [(String, String); 5] {
     let notes = if n.blue > 1 { format!(", so {} notes", n.blue) } else { String::new() };
     let asks: Vec<String> = WORLD_NAMES.iter().zip(&n.asks).map(|(world, need)| format!("{world} {need}")).collect();
+    if own {
+        return [
+            (
+                "A note is 20,000 points".into(),
+                format!(
+                    "Enemies and items give points. The blue note gives {}, one more dream, 3 hearts and 5 seconds without harm.",
+                    number(NOTE_POINTS * i64::from(n.blue))
+                ),
+            ),
+            (
+                format!("Notes to pass, {}", DIFFICULTIES[(n.difficulty as usize).min(2)]),
+                format!("{}. Only points won since the last world you passed count.", asks.join(", ")),
+            ),
+            (
+                "Notes count as you leave the world".into(),
+                "Numbered doors lead to other parts. Without enough notes you replay the world, but your points stay.".into(),
+            ),
+            (
+                "Enemies and items return".into(),
+                "Go through a door or lose a dream and all are there again, blue notes too. Your points stay. A continue sets them to 0.".into(),
+            ),
+            (
+                "Spells".into(),
+                "The big spell costs 3 magic, hits as hard as 3 small ones and moves at twice the speed. To hit without magic, hold Down as you land on an enemy.".into(),
+            ),
+        ];
+    }
     [
         (
             "A note is 20,000 points".into(),
@@ -94,7 +130,10 @@ pub fn rules(n: &Notes) -> [(String, String); 5] {
             format!("Notes to pass, {}", DIFFICULTIES[(n.difficulty as usize).min(2)]),
             format!("{}. Only points won since the last world you passed count.", asks.join(", ")),
         ),
-        ("Too few at the end".into(), "The same world starts again from its first part. Your points stay, so win only what is missing.".into()),
+        (
+            "Notes count at the world exit".into(),
+            "Numbered doors lead to other parts. Too few notes at the exit? You replay the world with your points.".into(),
+        ),
         (
             "It all comes back".into(),
             "Go through a door or lose a dream, and everything there is back, blue notes too. Your points stay. A continue sets them to 0.".into(),
@@ -104,7 +143,7 @@ pub fn rules(n: &Notes) -> [(String, String); 5] {
 }
 
 /// The key under the map: the mark, its letter and what it says, a line for each kind of mark on the map.
-pub fn key(at: &Place) -> Vec<(&'static str, &'static str, String)> {
+pub fn key(at: &Place, own: bool) -> Vec<(&'static str, &'static str, String)> {
     let has = |kind: &str| at.spots.iter().any(|s| s.kind == kind);
     let mut lines = Vec::new();
     let mut add = |shown: bool, kind, mark, text: &str| {
@@ -125,10 +164,10 @@ pub fn key(at: &Place) -> Vec<(&'static str, &'static str, String)> {
             hows.push(how);
         }
     }
-    add(!hows.is_empty(), "bringer", "!", &format!("{} for the note", hows.join(" or ")));
+    add(!hows.is_empty(), "bringer", "!", &if own { format!("{} to get the note", hows.join(" or ")) } else { format!("{} for the note", hows.join(" or ")) });
     add(has("part"), "part", "1", "Door to part");
     add(has("bonus"), "bonus", "B", "Bonus room");
-    add(has("end"), "end", "E", "World’s end");
+    add(has("end"), "end", "E", if own { "Way out" } else { "World exit" });
     lines
 }
 
@@ -182,4 +221,26 @@ pub fn marks(pen: &mut Pen, on: &At, room: Room, at: &Place, show: bool, player:
     let size = letter_high * 0.85;
     pen.circle(x, y, size + 3.5 * ratio, 7.0 * ratio, BLACK);
     pen.circle(x, y, size + 2.0 * ratio, 4.0 * ratio, PLAYER);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::look::LACKS;
+
+    #[test]
+    fn in_the_games_letters_the_pages_do_without_those_it_lacks() {
+        let mut said = vec![];
+        for (have, need) in [(0, 3), (3, 3)] {
+            for difficulty in 0..3 {
+                let notes = Notes { world: 0, have, need, to_go: 1_234_567_890, blue: 2, difficulty, asks: vec![3, 5, 7, 9] };
+                said.push(wanting(&notes, true));
+                said.extend(rules(&notes, true).into_iter().flat_map(|(head, text)| [head, text]));
+            }
+        }
+        said.extend([0, 1, 30].map(spells));
+        for words in said {
+            assert!(!words.contains(|c: char| LACKS.contains(c) || !(c == ' ' || c.is_ascii_alphanumeric() || ".,'".contains(c))), "{words}");
+        }
+    }
 }

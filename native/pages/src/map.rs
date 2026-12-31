@@ -18,6 +18,9 @@ pub enum Open {
     Fit,
     /// This many screen pixels to a game pixel; more if the whole map fits at that, up to the screen's ratio.
     At(f32),
+    /// Fit this close view in map pixels, starting at a fraction of its scale. Keeping the span in map units
+    /// lets the room change size without treating it as a new map or losing the close end of the pinch range.
+    Span { close: Point, start: f32 },
     /// This many times the size that fills the room.
     Cover(f32),
     /// All of it, at a whole number of screen pixels to a game pixel, so that it stays sharp: at least the first number, even if
@@ -203,9 +206,15 @@ struct State {
     /// The way back to the target: since when, from where and from which size.
     snap: Option<(f64, Point, f32)>,
     touched: f64,
+    /// How often `MapView::moving` has said yes since the map was last drawn.
+    asked: u32,
     /// Where everything was when it was drawn last.
     drawn: Option<At>,
 }
+
+/// A map that has said it is moving this often without being drawn is not on the screen. More than the
+/// few times it is asked between two layouts of a page.
+const UNDRAWN: u32 = 60;
 
 pub struct MapView {
     ratio: f32,
@@ -311,6 +320,12 @@ impl State {
                 let open = scale.max(whole.min(ratio));
                 Limits { least: whole.min(open), open, most: largest.max(open) }
             }
+            Open::Span { close, start } => {
+                let near = fit(close, self.room);
+                let open = (near * start).max(whole);
+                // A shorter room may lower the ceiling. Keep a zoom already chosen in the taller one.
+                Limits { least: whole, open, most: largest.max(near).max(open).max(self.scale) }
+            }
             Open::Cover(times) => {
                 let cover = (self.room[0] / w).max(self.room[1] / h);
                 Limits { least: cover, open: cover * times, most: largest.max(cover * times * LARGEST) }
@@ -349,6 +364,7 @@ impl State {
     }
 
     fn update(&mut self, map: &Map, room: Point, now: f64, ratio: f32) {
+        self.asked = 0;
         let other = map.key != self.key || self.open != Some(map.open);
         if map.key != self.key {
             let whole = [0.0, 0.0, map.land.width() as f32, map.land.height() as f32];
@@ -361,8 +377,10 @@ impl State {
         self.fold = (map.fold == Folding::Always).then(|| Fold::best(part, room, 8, 1.1, GAP)).filter(|f| f.pieces > 1);
         self.size = self.fold.map_or(part, |f| f.whole());
         let limits = self.limits(ratio);
-        // A map of that size keeps it when its room changes, as when lines come or go beside it.
-        if self.scale == std::mem::replace(&mut self.opens, limits.open) {
+        // Span uses the room to set the initial zoom only. Even a chosen zoom equal to that starting
+        // scale should survive a line of text appearing or disappearing beside the map.
+        let at_open = self.scale == std::mem::replace(&mut self.opens, limits.open);
+        if at_open && !matches!(map.open, Open::Span { .. }) {
             self.scale = limits.open;
         }
         self.far = (map.fold == Folding::Far).then(|| far_fold(part, room, limits.open, ratio)).flatten();
@@ -498,7 +516,7 @@ impl MapView {
         let shift = |i: usize, off: f32, wide: f32| s.centre[i] + off / (s.scale * wide) - (off + gesture.by[i]) / (scale * wide);
         let centre = [shift(0, x, s.aspect), shift(1, y, 1.0)];
         s.centre = s.clamp(centre, scale);
-        (s.scale, s.following, s.snap, s.touched) = (scale, false, None, now);
+        (s.scale, s.following, s.snap, s.touched, s.asked) = (scale, false, None, now, 0);
     }
 
     /// The place of the land at a point of the map as it was drawn last: what a tap means.
@@ -532,10 +550,14 @@ impl MapView {
     }
 
     /// Whether it looks different a frame later with nothing new from the game: a glide or the way back is under way.
+    /// Only drawing ends the wait and the way back, so a map that is asked and never drawn stops saying so.
     pub fn moving(&self, now: f64) -> bool {
-        let s = self.state.borrow();
+        let mut s = self.state.borrow_mut();
         let back = matches!(s.follow, Some(Follow::After(hold)) if !s.following && now >= s.touched + hold);
-        back || s.snap.is_some() || s.glide.is_some_and(|(_, since, long)| now < since + long)
+        let moving = back || s.snap.is_some() || s.glide.is_some_and(|(_, since, long)| now < since + long);
+        let still = moving && s.asked < UNDRAWN;
+        s.asked += u32::from(still);
+        still
     }
 }
 
@@ -636,5 +658,26 @@ mod tests {
         // Four seconds later it is back at the player.
         assert!(!view.moving(4.9) && view.moving(5.1));
         assert!(near([show(&view, Some([5000.0, 60.0]), 5.4).to([5000.0, 60.0])[0], 0.0], [500.0, 0.0]));
+    }
+
+    #[test]
+    fn a_map_no_longer_drawn_stops_asking_and_a_drawn_one_comes_back() {
+        let (view, show) = view([2000, 1600], |_| {});
+        let at = Some([904.0, 700.0]);
+        show(&view, Some([900.0, 700.0]), 1.0);
+        view.moved(Gesture { at: [100.0, 200.0], by: [30.0, 0.0], zoom: 2.0 }, 2.0);
+        show(&view, at, 3.0);
+        // Drawn between the questions, it is never cut off.
+        for _ in 0..2 * UNDRAWN {
+            show(&view, at, 3.05);
+            assert!(view.moving(3.05));
+        }
+        // Drawn a last time, then another page is up.
+        show(&view, at, 3.05);
+        let asked = (0..1000).filter(|_| view.moving(10.0)).count();
+        assert_eq!(asked, UNDRAWN as usize);
+        // The map is up again.
+        assert!(near(show(&view, at, 10.0).to([904.0, 700.0]), [500.0, 300.0]));
+        assert!(!view.moving(10.0));
     }
 }

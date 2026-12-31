@@ -11,7 +11,8 @@ use crate::forecast::{Forecast, Strike, TERRAIN_NAMES};
 use crate::model::Fought;
 use crate::portraits::member_portrait;
 use crate::ram::BLOCK_PIXELS;
-use crate::romdata::{battle_name, class_name};
+use crate::romdata::{battle_name, class_name, tables_fit};
+use crate::unread;
 use mdpages::map::UNSEEN;
 use mdpages::ui::{when, Colour, Gesture, Pen, PictureId};
 use mdpages::Act;
@@ -49,8 +50,14 @@ fn turns_until(b: &LiveBattle) -> Vec<(i32, i32)> {
     let mut out: Vec<(i32, i32)> = Vec::new();
     if b.order_known {
         for turn in b.order.iter().filter(|t| !t.done && !t.fallen) {
+            // Exclude off-field records before numbering, so neither a gap nor a page count gives them away.
+            let Some(unit) = b.unit(turn.combatant) else { continue };
+            if !(0..b.area.width).contains(&unit.x) || !(0..b.area.height).contains(&unit.y) {
+                continue;
+            }
             if !out.iter().any(|(c, _)| *c == turn.combatant) {
-                out.push((turn.combatant, out.len() as i32 + b.turn.is_none() as i32));
+                let n = out.last().map_or(i32::from(b.turn != Some(turn.combatant)), |&(_, n)| n + 1);
+                out.push((turn.combatant, n));
             }
         }
     }
@@ -193,6 +200,24 @@ fn number(pen: &mut Pen, n: i32, x: f32, top: f32, size: f32) {
     pen.text(&words, x, base, size, WHITE);
 }
 
+/// The square a unit is drawn on: the one whose turn it is may have walked on from its record.
+fn stand(b: &LiveBattle, u: &Unit) -> (i32, i32) {
+    b.more.stand.filter(|_| Some(u.combatant) == b.turn).map_or((u.x, u.y), |p| (p.x, p.y))
+}
+
+/// The living in the order they are drawn, each with its place in the list. The unit whose turn it is goes on top: it may
+/// be walking through another.
+fn drawn(b: &LiveBattle) -> Vec<(usize, &Unit)> {
+    let mut units: Vec<(usize, &Unit)> = b.units.iter().enumerate().filter(|(_, u)| u.hp > 0).collect();
+    units.sort_by_key(|(_, u)| Some(u.combatant) == b.turn);
+    units
+}
+
+/// The unit seen on a square: the topmost, when two are drawn there.
+pub(super) fn seen_on(b: &LiveBattle, square: (i32, i32)) -> Option<i32> {
+    drawn(b).into_iter().rev().find(|(_, u)| stand(b, u) == square).map(|(_, u)| u.combatant)
+}
+
 fn draw_field(pen: &mut Pen, field: &Field, b: &LiveBattle, laid: &Laid, picked: Option<i32>, unit: f32, sprites: &[Option<PictureId>]) {
     let (s, ox, oy) = field.lay(b, [pen.width, pen.height], unit);
     let Area { width, height, .. } = b.area;
@@ -234,12 +259,12 @@ fn draw_field(pen: &mut Pen, field: &Field, b: &LiveBattle, laid: &Laid, picked:
         }
     }
     let order = turns_until(b);
-    let stand = |u: &Unit| b.more.stand.filter(|_| Some(u.combatant) == b.turn).map_or((u.x as f32, u.y as f32), |p| (p.x as f32, p.y as f32));
-    // The unit whose turn it is goes on top: it may be walking through another.
-    let mut units: Vec<(usize, &Unit)> = b.units.iter().enumerate().filter(|(_, u)| u.hp > 0).collect();
-    units.sort_by_key(|(_, u)| Some(u.combatant) == b.turn);
-    for (i, u) in units {
-        let (x, y) = stand(u);
+    let spot = |u: &Unit| {
+        let (x, y) = stand(b, u);
+        (x as f32, y as f32)
+    };
+    for (i, u) in drawn(b) {
+        let (x, y) = spot(u);
         let (x, y) = place(x, y);
         pen.fill(x, y, s, s, if u.is_enemy() { [225, 60, 20, 153] } else { [20, 90, 235, 153] });
         if let Some(sprite) = sprites[i] {
@@ -260,10 +285,10 @@ fn draw_field(pen: &mut Pen, field: &Field, b: &LiveBattle, laid: &Laid, picked:
     };
     let living = |c: Option<i32>| c.and_then(|c| b.unit(c)).filter(|u| u.hp > 0);
     if let Some(me) = living(b.turn) {
-        frame(stand(me), YELLOW, line * 2.0);
+        frame(spot(me), YELLOW, line * 2.0);
     }
     if let Some(u) = living(picked) {
-        frame((u.x as f32, u.y as f32), WHITE, line * 2.0);
+        frame(spot(u), WHITE, line * 2.0);
     }
     if let Some(c) = b.cursor.filter(|_| b.acting.starts_with("target")) {
         frame((c.x as f32, c.y as f32), WHITE, line * 3.0);
@@ -303,16 +328,14 @@ fn unit_card(p: &mut P, s: &Sight, b: &LiveBattle, u: &Unit, full: bool) {
             });
         }
         let figure = |name, value: String| (name, value, "");
-        figures(
-            p,
-            &[
-                figure("ATT", u.attack.to_string()),
-                figure("DEF", u.defence.to_string()),
-                figure("AGI", u.agility.to_string()),
-                figure("MOV", u.r#move.to_string()),
-                figure("RNG", span(u.attack_reach)),
-            ],
-        );
+        let mut all = vec![
+            figure("ATT", u.attack.to_string()),
+            figure("DEF", u.defence.to_string()),
+            figure("AGI", u.agility.to_string()),
+            figure("MOV", u.r#move.to_string()),
+        ];
+        all.extend(unread::range(tables_fit(s.rom()), span(u.attack_reach)).map(|words| figure("RNG", words)));
+        figures(p, &all);
     }
 }
 
@@ -365,6 +388,9 @@ fn forecast_card(p: &mut P, s: &Sight, b: &LiveBattle, f: &Forecast) {
     if f.kind != "attack" {
         return;
     }
+    if let Some(words) = unread::back(tables_fit(s.rom())) {
+        return p.say("div", &[], words);
+    }
     match f.back {
         Some(back) => {
             let falls = outcome(back, from.hp).2 != Falls::No;
@@ -388,13 +414,15 @@ fn goal(p: &mut P, s: &Sight, b: &LiveBattle) {
     let boss = b.leader.and_then(|c| b.unit(c)).map_or("all foes".into(), |u| name_of(s, u));
     p.el("div", &[], |p| {
         p.say("span", &[], "Win: ");
-        p.say("span", &["gold"], &format!("defeat {boss}"));
+        p.say("span", &["gold"], &unread::win(tables_fit(s.rom()), &boss));
     });
     p.el("div", &[], |p| {
         p.say("span", &[], "Lose: ");
         p.text(&format!("{} falls", s.member(0)));
     });
-    if b.more.reach.is_some() {
+    if let Some(words) = unread::reach(tables_fit(s.rom())) {
+        p.say("div", &[], words);
+    } else if b.more.reach.is_some() {
         for (key, words) in [("risky", "A foe can strike"), ("safe", "Out of their reach")] {
             p.el("div", &["row"], |p| {
                 p.el("div", &["key", key], |_| {});
@@ -486,24 +514,64 @@ fn threats(p: &mut P, s: &Sight, b: &LiveBattle, me: &Unit) {
     });
 }
 
-/// The units still to move, the next first, as many as fit.
+/// A full tile for the number of turns off this end of the strip and the direction to see them.
+fn turn_arrow(pen: &mut Pen, x: f32, wide: f32, back: bool, count: usize, action: usize) {
+    let (mid, h) = (x + wide / 2.0, pen.height);
+    pen.fill(x, 0.0, wide, h, [0x1c, 0x21, 0x2d, 255]);
+    let dx = wide * if back { -0.16 } else { 0.16 };
+    pen.polygon(&[[mid - dx, h * 0.10], [mid + dx, h * 0.27], [mid - dx, h * 0.44]], YELLOW);
+    let mut label = format!("+{count}");
+    if pen.width_of(&label, pen.size) > wide {
+        label = count.to_string();
+    }
+    let left = mid - pen.width_of(&label, pen.size) / 2.0;
+    pen.text(&label, left, h * 0.86, pen.size, WHITE);
+    pen.spot(action, [x, 0.0, wide, h]);
+}
+
+/// The same living units and turn numbers as on the field. Keep the active unit in sight while paging.
 fn turns<'a>(p: &mut P<'a>, s: &Sight<'a>, b: &'a LiveBattle, picked: Option<i32>) {
-    let order = turns_until(b);
-    if order.is_empty() {
+    let all: Vec<_> = turns_until(b).into_iter().filter_map(|(c, n)| {
+        let unit = b.unit(c)?;
+        Some((unit, n, s.room.picture(&Art::Sprite(unit.sprite).name())))
+    }).collect();
+    if all.is_empty() {
         let words = if b.foes_left() > 0 { "The order comes when the round begins." } else { "The battle is won." };
         return p.el("div", &["turns row"], |p| p.text(words));
     }
     let u = s.room.unit;
-    let picture = |c: i32| b.unit(c).and_then(|u| s.room.picture(&Art::Sprite(u.sprite).name()));
-    let all: Vec<_> = order.iter().filter_map(|&(c, n)| Some((b.unit(c)?, n, picture(c)))).collect();
-    p.board(&["turns"], order.iter().map(|(c, _)| Act::Do(Ask::Unit(*c))), move |pen| {
-        let (wide, gap) = ((u * 11.5).round(), (u * 1.0).round());
+    let start = s.pages.turn_start;
+    // The canvas width is known only when drawing. The first set of actions picks units,
+    // the second opens the strip at the requested offset without changing a selection.
+    let units = all.iter().map(|(unit, _, _)| Act::Do(Ask::Unit(unit.combatant)));
+    let offsets = (0..all.len()).map(|n| Act::Do(Ask::TurnStart(n)));
+    let actions: Vec<_> = units.chain(offsets).collect();
+    p.board(&["turns"], actions, move |pen| {
+        let (wide, gap) = ((u * 11.5).round(), u.round());
+        let step = wide + gap;
+        let slots = ((pen.width + gap) / step) as usize;
+        if slots == 0 {
+            return;
+        }
+        // Leave room for a previous and next arrow and at least one upcoming unit.
+        let pin = usize::from(slots >= 4 && all[0].1 == 0);
+        let total = all.len() - pin;
+        let room = slots - pin;
+        let from = if total > room && start < total && room >= 2 { start } else { 0 };
+        let back = from > 0 && room >= 3;
+        let space = room - usize::from(back);
+        // With only two tiles the last arrow takes us back to the start.
+        let reserve = room >= 2 && (total - from > space || room == 2 && from > 0);
+        let end = total.min(from + space - usize::from(reserve));
+        if back {
+            let previous = if from < room { 0 } else { from - (room - 2) };
+            turn_arrow(pen, pin as f32 * step, wide, true, from, all.len() + previous);
+        }
         let k = (u * 9.0 / SIDE).floor().max(1.0);
-        for (i, (unit, n, picture)) in all.iter().enumerate() {
-            let x = i as f32 * (wide + gap);
-            if x + wide > pen.width {
-                break;
-            }
+        for i in (0..pin).chain(pin + from..pin + end) {
+            let (unit, n, picture) = &all[i];
+            let column = if i < pin { i } else { i - from + usize::from(back) };
+            let x = column as f32 * step;
             pen.fill(x, 0.0, wide, pen.height, if unit.is_enemy() { [0xa2, 0x38, 0x1a, 255] } else { [0x15, 0x53, 0xb5, 255] });
             if let Some(picture) = picture {
                 pen.picture(*picture, (x + (wide - SIDE * k) / 2.0).round(), (u * 0.5).round(), SIDE * k, SIDE * k);
@@ -522,6 +590,14 @@ fn turns<'a>(p: &mut P<'a>, s: &Sight<'a>, b: &'a LiveBattle, picked: Option<i32
                 pen.edge(x, 0.0, wide, pen.height, (u * 0.4).round().max(2.0), WHITE);
             }
             pen.spot(i, [x, 0.0, wide, pen.height]);
+        }
+        if reserve {
+            let x = (slots - 1) as f32 * step;
+            if end < total {
+                turn_arrow(pen, x, wide, false, total - end, all.len() + end);
+            } else {
+                turn_arrow(pen, x, wide, true, from, all.len());
+            }
         }
     });
 }
@@ -544,13 +620,15 @@ pub fn battle<'a>(p: &mut P<'a>, s: Sight<'a>) {
     let Some(b) = &s.live().battle else { return past(p, &s) };
     let pages = s.pages;
     let me = b.turn.and_then(|c| b.unit(c));
-    let picked = pages.picked_unit.and_then(|c| b.unit(c));
-    turns(p, &s, b, pages.picked_unit);
+    // A tap previews a possible attack. Once aiming, only the game's cursor counts, even between squares.
+    let preview = pages.picked_unit.filter(|_| !b.acting.starts_with("target") && b.acting != "scene");
+    let picked = preview.and_then(|c| b.unit(c));
+    turns(p, &s, b, preview);
     p.el("div", &["fight"], |p| {
         p.el("div", &["field"], |p| {
             let sprites: Vec<_> = b.units.iter().map(|u| s.room.picture(&Art::Sprite(u.sprite).name())).collect();
             let unit = s.room.unit;
-            p.grip(&[], Act::Do(Ask::Field), move |pen| draw_field(pen, &pages.field, b, &pages.ground, pages.picked_unit, unit, &sprites));
+            p.grip(&[], Act::Do(Ask::Field), move |pen| draw_field(pen, &pages.field, b, &pages.ground, preview, unit, &sprites));
             if pages.field.by_hand() {
                 button(p, &[], Ask::Follow, "Follow");
             }

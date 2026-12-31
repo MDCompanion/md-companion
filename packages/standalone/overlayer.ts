@@ -484,8 +484,8 @@ export function layerSettings(
             ],
             normal: panels.oneScreenTabs ? squaresFirst : "off",
             hint: () =>
-              (panels.oneScreenTabs ? "Squares: a button per panel where there is room. " : "") +
-              `One button: a single Panels button. Hidden: none; ${panelKeys()} still opens them.` +
+              (panels.oneScreenTabs ? "Squares gives each panel a button where space allows. " : "") +
+              `One button opens all panels. When hidden, use ${panelKeys()}.` +
               (panels.oneScreenTabs && squaresNote ? squaresNote : ""),
             changed: (value: string) => layer()?.setTabs(tabsChoice(value)),
           },

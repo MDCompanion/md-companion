@@ -9,9 +9,10 @@
 //! window. The labyrinth's own border is another mirrored frame, so the window's tiles are named rather than found. Round
 //! the windows is the backdrop, colour 0 of line 0.
 
-use mdpages::gamestyle::StyleFacts;
+use mdpages::gamestyle::{self, StyleFacts};
 use mdpages::ui::{Colour, Look};
 use mdpages::Style;
+use shared::Bytes;
 
 fn letter(code: usize) -> Option<char> {
     match code {
@@ -32,6 +33,40 @@ pub const FACTS: StyleFacts = StyleFacts {
     accents: &[("screen", 0, 0), ("window", 2, 15)],
     ..StyleFacts::new(0, 0x45, letter)
 };
+
+/// The US/Europe game loads the first picture at $58000 into tile zero ($9C558)
+/// and copies the window colours to palette line 2 ($9C65A).
+pub(super) fn from_rom(rom: &[u8]) -> Option<Look> {
+    if !crate::tables::fits(rom) {
+        return None;
+    }
+    let sheet = rom.get(rom.u32(0x58000) as usize..rom.u32(0x58004) as usize)?;
+    let [25, 8, packed @ ..] = sheet else { return None };
+    let mut input = packed.iter().copied();
+    // Read through the last frame tile. Only the codes named by letter() become glyphs.
+    let facts = StyleFacts { last_code: 0x8f, ..FACTS };
+    let mut tiles = vec![0; (facts.last_code + 1) * 32];
+
+    // $27DE2: each pair of tiles has a mask for eight groups of eight bytes.
+    // A second mask picks the bytes with a change. Each nibble is the XOR
+    // difference from the previous pixel, even across tile boundaries.
+    let mut previous = 0;
+    for pair in tiles.chunks_exact_mut(64) {
+        let groups = input.next()?;
+        for (n, group) in pair.chunks_exact_mut(8).enumerate() {
+            let changes = if groups & (0x80 >> n) != 0 { input.next()? } else { 0 };
+            for (i, pixels) in group.iter_mut().enumerate() {
+                let delta = if changes & (0x80 >> i) != 0 { input.next()? } else { 0 };
+                let left = previous ^ (delta >> 4);
+                previous = left ^ (delta & 15);
+                *pixels = (left << 4) | previous;
+            }
+        }
+    }
+    let palette = tiles.len();
+    tiles.extend_from_slice(rom.get(0x9c6b6..0x9c6d6)?);
+    gamestyle::from_rom(&facts, &tiles, 0, palette)
+}
 
 fn accent(look: &Look, name: &str) -> Option<Colour> {
     look.accents.iter().find(|a| a.0 == name).map(|a| a.1)
@@ -83,13 +118,17 @@ const SHEET: &str = "
 .sitd .gold { padding-top: calc(var(--mm) * 1); border-top: 1px solid #262c3a; color: #f2d488; }
 ";
 
-/// The goal is one of the game's blue windows.
+/// The goal and the chosen button are the game's blue windows. A bar's fill keeps its meaning.
 const LOOK: &str = "
 .look .sitd { line-height: 1.3; color: var(--gs-text); }
 .look .sitd .name { font-size: var(--gs-head); }
-.look .sitd button, .look .sitd button.on { background: var(--gs-back); color: var(--gs-text); border-color: transparent; border-radius: 0; frame: var(--gs-button-fw); }
+.look .sitd button { background: var(--gs-back); color: var(--gs-text); border-color: transparent; border-radius: 0; frame: var(--gs-button-fw); }
+.look .sitd button.on { background: var(--gs-window); color: var(--gs-text); border-color: transparent; }
+.look .sitd .member { border-top-color: var(--gs-text); }
+.look .sitd .bar { box-sizing: border-box; background: var(--gs-back); border: 2px solid var(--gs-text); border-radius: 0; }
+.look .sitd .figures { color: var(--gs-text); }
 .look .sitd .goal { background: var(--gs-window); color: var(--gs-text); padding: calc(var(--mm) * 1.5) calc(var(--mm) * 2); border: none; }
-.look .sitd .gold { color: var(--gs-text); }
+.look .sitd .gold { color: var(--gs-text); border-top-color: var(--gs-text); }
 ";
 
 /// On the Duo's lower screen a capital of the text is 28 pixels high, 2 mm, and one of the names 35.

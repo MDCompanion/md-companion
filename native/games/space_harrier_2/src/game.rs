@@ -36,7 +36,14 @@ pub static CARTRIDGES: &[Cartridge] = &[
         ],
         builds: &[],
         layout_of: None,
-        layout_samples: &[],
+        // The addresses that the Flight page reads. A copy that lacks them has no page, so the list must not promise one.
+        layout_samples: &[
+            Sample { at: 0x0308, hex: "f000" },
+            Sample { at: 0x6aec, hex: "fe98" },
+            Sample { at: 0x8636, hex: "fe98" },
+            Sample { at: 0x6b46, hex: "fe9a" },
+            Sample { at: 0x7e96, hex: "fe9a" },
+        ],
         runs: "runs",
         needs: None,
     },

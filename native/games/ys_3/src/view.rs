@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! What the pages show, read from work RAM and the player's own cartridge.
 
-use crate::areas::{area_key, area_name, chests_of, has, names_of, place_of, ways_of, whereabouts, Chest, Way, CRYSTAL};
+use crate::areas::{
+    area_key, area_name, chests_of, has, loaded_area, names_of, place_of, ways_of, whereabouts, Chest, Way, CRYSTAL,
+};
 use crate::cart::{self, Cartridge, GOLD, HP, HP_MAX, IN_TALK, LEVEL, POWER, RING_ON, TALK};
 use crate::foes::{foes, rings, Foes, Rings};
 use crate::level::unlit;
@@ -167,31 +169,37 @@ impl Known {
         let mut ways: Vec<WayOn> = Vec::new();
         if guide.marks || guide.how {
             for w in &self.ways[at.area as usize] {
-                let next = guide.how && story.and_then(|s| s.next) == Some(*w);
-                if !seen(w.x) || (!guide.marks && !next) {
+                if !seen(w.x) {
                     continue;
                 }
                 let x = w.x - at.left;
                 let travel = at.area == 0 && w.to != 1;
-                // The bridge's far end opens the travel map: one mark for all it leads to.
+                let open = (w.open)(ram);
+                let sign = WayOn {
+                    x,
+                    y: w.y,
+                    mark: String::new(),
+                    name: if travel { "Travel map" } else { area_name(w.to) },
+                    fall: w.fall,
+                    shut: !travel && !open,
+                    next: guide.how && open && story.and_then(|s| s.next) == Some(*w),
+                };
+                // One sign per spot, including the bridge's travel map. If a route
+                // uses this spot, its label and lock state must belong to that exit.
                 match ways.iter_mut().find(|o| o.x == x && o.y == w.y) {
-                    Some(twin) => twin.next |= next,
-                    None => ways.push(WayOn {
-                        x,
-                        y: w.y,
-                        mark: String::new(),
-                        name: if travel { "Travel map" } else { area_name(w.to) },
-                        fall: w.fall,
-                        shut: !travel && !(w.open)(ram),
-                        next,
-                    }),
+                    Some(twin) if sign.next => *twin = sign,
+                    Some(_) => {}
+                    None => ways.push(sign),
                 }
             }
         }
+        // Letter the whole room first. In the shaft, D must stay D when the other
+        // ways are hidden. A leads back to the first tunnel.
         ways.sort_by_key(|w| (w.x, w.y));
         for (way, mark) in ways.iter_mut().zip('A'..) {
             way.mark = mark.to_string();
         }
+        ways.retain(|w| guide.marks || w.next);
         Some(MapView {
             place: place_of(at.area, names_of(&self.cart.names)),
             name: area_name(at.area),
@@ -203,6 +211,19 @@ impl Known {
             chests: chests.collect(),
             ways,
         })
+    }
+}
+
+impl Reader {
+    /// The cartridge has been looked at and is one the pages know.
+    pub fn knows(&self) -> bool {
+        matches!(self.known, Some(Some(_)))
+    }
+
+    /// Recalculate only the fight between regular page readings, without advancing the shop or item tracker.
+    pub fn current_foes(&self, ram: &[u8]) -> Option<Foes> {
+        let cart = &self.known.as_ref()?.as_ref()?.cart;
+        status(ram).map(|_| foes(ram, cart))
     }
 }
 
@@ -235,7 +256,8 @@ impl View for Reader {
             }
             _ => self.held = None,
         }
-        let story = now.as_ref().map(|_| {
+        let area = now.as_ref().and_then(|_| loaded_area(rom, ram));
+        let mut story = now.as_ref().map(|_| {
             let told = Told {
                 goals: &known.goals,
                 things: &cart.names,
@@ -243,11 +265,17 @@ impl View for Reader {
                 ways: &known.ways,
                 chests: &known.chests,
             };
-            story_now(&told, ram, ram.u16(cart::ROOM))
+            story_now(&told, ram, area)
         });
+        let map = area.and_then(|_| known.map(ram, guide, story.as_ref()));
+        if let (Some(story), Some(map)) = (&mut story, &map) {
+            if let Some(exit) = map.ways.iter().find(|w| w.next && !w.shut) {
+                story.mark_exit(&exit.mark);
+            }
+        }
         Views {
             guide,
-            map: now.as_ref().and_then(|_| known.map(ram, guide, story.as_ref())),
+            map,
             foes: now.as_ref().map(|_| foes(ram, cart)),
             rings: now.as_ref().map(|_| rings(ram, cart)),
             to_next: now.as_ref().and_then(|_| cart.to_next(ram)),

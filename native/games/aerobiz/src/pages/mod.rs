@@ -9,15 +9,17 @@ use crate::panels::{self, date_of, miles, money, number, signed, thousands, Airl
 use crate::panels::{AIRLINES, AIRLINE_SIZE, CITIES_TO_WIN, QUARTERS_IN_RED};
 use crate::{compare, screen};
 use mdpages::compare::{Scales, Table};
-use mdpages::gamestyle::{StyleFacts, StyleWatch};
+use mdpages::gamestyle::{self, StyleFacts, StyleWatch};
 use mdpages::nav::Wanted;
 use mdpages::ui::{when, Look};
-use mdpages::{Act, Console, Entry, Game, Kept, Room, Style};
+use mdpages::{Act, Console, Entry, Game, Kept, Now, Room, Style};
 use shared::Bytes;
 
 /// Frames between two looks at the screen's words, and at the memory.
 const LOOKS: u32 = 10;
 const EVERY: u64 = 8;
+/// A page under this many layout units wide, as in the column beside the picture, is too narrow for the tables.
+const NARROW: f32 = 90.0;
 
 /// Code c is the ASCII character, from tile $478.
 const LOOK: StyleFacts = StyleFacts {
@@ -37,6 +39,29 @@ fn letter(code: usize) -> Option<char> {
     (code > 0x20 && code <= 0x7a && !matches!(c, '@' | '\\' | '^' | '_' | '`')).then_some(c)
 }
 
+/// The US startup copy ($3288) puts $40702 at $FF1000. The small font starts at
+/// $FF3112, copied to tile $498 by $373B2. The window loader at $374B0 takes
+/// its eight edges from $4E020, and $3308 supplies the first palette line.
+fn opening_look(rom: &[u8]) -> Option<Look> {
+    if rom.len() != 0x100000 || &rom[0x180..0x18e] != b"GM T-76046 -10" {
+        return None;
+    }
+    // Put the border in unused control codes, leaving tile zero transparent.
+    let mut tiles = vec![0; (LOOK.last_code + 1) * 32];
+    tiles[4 * 32..12 * 32].copy_from_slice(rom.get(0x4e020..0x4e120)?);
+    let letters = &mut tiles[0x20 * 32..];
+    letters.copy_from_slice(rom.get(0x42814..0x42814 + letters.len())?);
+    let line = tiles.len();
+    tiles.extend_from_slice(rom.get(0x4f2e0..0x4f300)?);
+    let facts = StyleFacts {
+        font_tile: 0,
+        frame: Some([4, 10, 6, 8, 0, 9, 5, 11, 7]),
+        frame_line: Some(0),
+        ..LOOK
+    };
+    gamestyle::from_rom(&facts, &tiles, 0, line)
+}
+
 const SHEET: &str = "
 .abiz { display: flex; flex-direction: column; gap: calc(var(--mm) * 1.6); width: 100%; height: 100%; overflow: auto; font-size: calc(var(--mm) * 5.2); line-height: 1.25; color: #f2f4f8; }
 .abiz .p, .abiz .line, .abiz .pick, .abiz .item, .abiz .four, .abiz .bar, .abiz .table { flex: none; }
@@ -53,6 +78,8 @@ const SHEET: &str = "
 .abiz .c { padding: calc(var(--mm) * 0.7) 0 calc(var(--mm) * 0.7) calc(var(--mm) * 2); text-align: right; white-space: nowrap; }
 .abiz .left { text-align: left; padding-left: 0; }
 .abiz .sep { border-top: 1px solid #56617a; }
+.abiz .entry { display: flex; flex-direction: row; flex-wrap: wrap; column-gap: calc(var(--mm) * 3); }
+.abiz .entry .who { flex-basis: 100%; }
 .abiz .pick { display: flex; flex-direction: row; flex-wrap: wrap; gap: calc(var(--mm) * 1.2); }
 .abiz button { min-height: calc(var(--mm) * 11); box-sizing: border-box; border: 2px solid #56617a; border-radius: calc(var(--mm) * 1.5); background: #1b202b; color: #f2f4f8; padding: 0 calc(var(--mm) * 2); }
 .abiz button.on { border-color: #9fd0ff; background: #24406a; color: #ffffff; }
@@ -87,6 +114,7 @@ pub struct Pages {
     /// The words on the screen at the last look, and once they held still.
     last: Option<screen::Text>,
     screen: Option<screen::Text>,
+    settled: bool,
     looks: u32,
     frame: u64,
     /// The city last talked to about slots, and the airline whose turn it is.
@@ -100,6 +128,13 @@ impl Pages {
         Pages::default()
     }
 
+    pub fn with_rom(mut self, rom: &[u8]) -> Pages {
+        if let Some(look) = opening_look(rom) {
+            self.look.start_with(look);
+        }
+        self
+    }
+
     pub fn views(&self) -> &Views {
         &self.views
     }
@@ -111,6 +146,7 @@ impl Pages {
             return false;
         }
         let now = screen::read(c.vdp);
+        self.settled = self.last.as_ref() == Some(&now);
         let seen = self.last.as_ref().and_then(|last| screen::settled(last, &now));
         self.last = Some(now);
         let Some(seen) = seen.filter(|seen| self.screen.as_ref() != Some(seen)) else { return false };
@@ -145,7 +181,7 @@ impl Pages {
         let Some((t, names)) = self.reader.tables(c.rom) else { return };
         let company = panels::company(c.ram, &t, self.whose);
         let (compare, page) = match (&self.screen, &company) {
-            (Some(screen), Some(company)) => (compare::of(screen, company, &t, self.asked), screen::page_for(screen)),
+            (Some(screen), Some(company)) => (compare::of(screen, company, &t, self.asked, self.settled), screen::page_for(screen)),
             _ => (None, None),
         };
         self.table = compare.as_ref().map(|c| c.1.table()).unwrap_or_default();
@@ -166,20 +202,38 @@ impl Game for Pages {
         self.frame = c.frame;
         if jumped {
             (self.looks, self.last) = (0, None);
+            self.settled = false;
         }
+        let settled = self.settled;
         let new = self.watch(c);
         if new {
             if let (Some(screen), Some((t, _))) = (&self.screen, self.reader.tables(c.rom)) {
                 self.asked = compare::city_asked(screen, &t).or(self.asked);
             }
         }
-        if jumped || new || c.frame % EVERY == EVERY - 1 {
+        if jumped || new || (settled != self.settled && self.views.kind == Some("route")) || c.frame % EVERY == EVERY - 1 {
             self.read(c);
         }
     }
 
     fn look(&self) -> Option<&Look> {
         self.look.look()
+    }
+
+    fn added_now(&self, key: &str) -> Now {
+        // All the panels need the same city and plane tables.
+        if self.views.names.is_none() {
+            return Now::Absent;
+        }
+        if key == "route-airline" {
+            if let Some(c) = &self.views.company {
+                let who = self.airline.unwrap_or(c.me as usize);
+                if let Some(a) = c.airlines.get(who).filter(|a| !a.name.trim().is_empty()) {
+                    return Now::Chosen(a.name.clone());
+                }
+            }
+        }
+        Now::Unknown
     }
 
     fn entries(&self) -> Vec<Entry> {
@@ -206,7 +260,8 @@ impl Game for Pages {
     fn wanted(&self) -> Option<Wanted> {
         match self.views.kind {
             Some(kind) => Some(Wanted { page: "compare", scene: kind }),
-            None => self.views.page.map(|page| Wanted { page, scene: "" }),
+            // Many of the game's screens are for no page: the last one stays.
+            None => Some(self.views.page.map_or(Wanted::STAY, |page| Wanted { page, scene: "" })),
         }
     }
 
@@ -220,9 +275,9 @@ impl Game for Pages {
                     return;
                 }
                 let words = if self.views.names.is_some() {
-                    "Start or load a game to see your airline."
+                    "Start or load a game."
                 } else {
-                    "These pages know the US cartridge only."
+                    "These panels need the US version."
                 };
                 return p.say("div", &["p"], words);
             };
@@ -231,8 +286,8 @@ impl Game for Pages {
                 "airlines" => airlines(p, c),
                 "goal" => goal(p, c, names),
                 "money" => last_quarter(p, c),
-                "planes" => planes(p, c, names),
-                "cities" => cities(p, c, names),
+                "planes" => planes(p, c, names, room.units() < NARROW),
+                "cities" => cities(p, c, names, room.units() < NARROW),
                 _ => self.routes(p, c, names),
             }
         });
@@ -277,8 +332,23 @@ fn bar<'a>(p: &mut P<'a>, words: String, part: f32) {
     });
 }
 
-/// A table of which the first column is at the left, with a line above every row but the first.
-fn table<'a>(p: &mut P<'a>, class: &str, heads: &[&str], rows: impl IntoIterator<Item = Vec<String>>) {
+/// A table of which the first column is at the left, with a line above every row but the first. In a narrow page each
+/// row has its name on a line of its own, and each figure its label.
+fn table<'a>(p: &mut P<'a>, class: &str, heads: &[&str], rows: impl IntoIterator<Item = Vec<String>>, narrow: bool) {
+    if narrow {
+        for row in rows {
+            p.el("div", &["item", "entry"], |p| {
+                for (i, cell) in row.iter().enumerate() {
+                    if i == 0 {
+                        p.say("span", &["who"], cell);
+                    } else {
+                        p.say("span", &[], &format!("{} {cell}", heads[i]));
+                    }
+                }
+            });
+        }
+        return;
+    }
     p.el("div", &["table", class], |p| {
         for (i, head) in heads.iter().enumerate() {
             p.say("div", &["c", when(i == 0, "left")], head);
@@ -303,8 +373,12 @@ impl Pages {
         if a.routes.is_empty() {
             return p.say("div", &["p"], &format!("{} has no routes yet.", a.name));
         }
-        let all = a.routes.iter().filter(|r| r.carried > 0).map(|r| r.sales - r.cost).sum();
+        let (all, worst) = route_summary(a);
         line(p, &[], "Last quarter, less flight costs", false, &signed(all), tone(all));
+        if let Some(r) = worst {
+            let label = format!("Biggest loss on {} - {}", names.cities[r.from as usize], names.cities[r.to as usize]);
+            line(p, &[], &label, false, &thousands(r.sales - r.cost), "bad");
+        }
         let mut routes: Vec<_> = a.routes.iter().collect();
         routes.sort_by_key(|r| std::cmp::Reverse(r.sales - r.cost));
         for r in routes {
@@ -385,12 +459,29 @@ fn goal<'a>(p: &mut P<'a>, c: &Company, names: &Names) {
     }
 }
 
+fn route_summary(a: &Airline) -> (i32, Option<&panels::Route>) {
+    let (mut sales, mut costs, mut lowest) = (0, 0, 0);
+    let mut worst = None;
+    for r in a.routes.iter().filter(|r| r.carried > 0) {
+        sales += r.sales;
+        costs += r.cost;
+        let earned = r.sales - r.cost;
+        if earned < lowest && r.sales > 0 && r.fare > 0 && r.flights > 0 && r.planes > 0 && r.from != r.to {
+            lowest = earned;
+            worst = Some(r);
+        }
+    }
+    // Routes can change before the next report. Only name a loss while both totals still agree.
+    let reported = a.passengers > 0 && sales == a.sales && costs == a.flight_costs;
+    (sales - costs, worst.filter(|_| reported))
+}
+
 /// What goes worst for this airline, if anything does.
 fn warning(a: &Airline, names: &Names) -> Option<String> {
     if a.red > 0 {
         return Some(format!("Cash under 0: {} of {QUARTERS_IN_RED} quarters.", a.red));
     }
-    let r = a.routes.iter().filter(|r| r.carried > 0 && r.sales < r.cost).min_by_key(|r| r.sales - r.cost)?;
+    let r = route_summary(a).1?;
     let [from, to] = [r.from, r.to].map(|city| names.cities.get(city as usize));
     Some(format!("{} - {} loses money.", from?, to?))
 }
@@ -412,7 +503,7 @@ fn last_quarter<'a>(p: &mut P<'a>, c: &Company) {
     let a = c.mine();
     let cash = |p: &mut P<'a>| line(p, &["item"], "Cash now", false, &money(a.cash), if a.cash < 0 { "bad" } else { "" });
     if a.spent == 0 {
-        p.say("div", &["p"], "Your first quarter's money shows here once it has ended.");
+        p.say("div", &["p"], "Finances appear after the first quarter.");
         return cash(p);
     }
     p.say("div", &["head"], "Last quarter");
@@ -437,7 +528,7 @@ fn last_quarter<'a>(p: &mut P<'a>, c: &Company) {
     cash(p);
 }
 
-fn planes<'a>(p: &mut P<'a>, c: &Company, names: &Names) {
+fn planes<'a>(p: &mut P<'a>, c: &Company, names: &Names, narrow: bool) {
     let mine = c.mine();
     let rows = names.planes.iter().zip(0..).filter_map(|(plane, model)| {
         let own = mine.fleet.iter().find(|f| f.model == model);
@@ -452,7 +543,7 @@ fn planes<'a>(p: &mut P<'a>, c: &Company, names: &Names) {
             ]
         })
     });
-    table(p, "planes", &["Plane", "Seats", "Miles", "Price", "Yours"], rows);
+    table(p, "planes", &["Plane", "Seats", "Miles", "Price", "Yours"], rows, narrow);
     for o in &mine.orders {
         let name = &names.planes[o.model as usize].name;
         p.say("div", &["p"], &format!("Ordered: {} {name}, here in {}.", o.count, date_of(o.turn)));
@@ -460,7 +551,7 @@ fn planes<'a>(p: &mut P<'a>, c: &Company, names: &Names) {
     p.say("div", &["p"], &format!("Built in {}, and those you own. Yours: on no route / all.", c.year));
 }
 
-fn cities<'a>(p: &mut P<'a>, c: &Company, names: &Names) {
+fn cities<'a>(p: &mut P<'a>, c: &Company, names: &Names, narrow: bool) {
     let me = c.me as usize;
     let mut order: Vec<_> = c.cities.iter().zip(&names.cities).collect();
     order.sort_by_key(|(city, name)| (std::cmp::Reverse(city.held[me]), name.to_ascii_lowercase()));
@@ -470,5 +561,5 @@ fn cities<'a>(p: &mut P<'a>, c: &Company, names: &Names) {
         let yours = if held > 0 { format!("{}/{held}", held - flown) } else { "-".to_string() };
         vec![name.clone(), yours, thousands(city.fee), (city.slots - city.taken).max(0).to_string()]
     });
-    table(p, "cities", &["City", "Yours", "Fee", "Open"], rows);
+    table(p, "cities", &["City", "Yours", "Fee", "Open"], rows, narrow);
 }

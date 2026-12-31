@@ -63,7 +63,7 @@ fn corridor(p: &mut P, s: &Sight) {
         }
     });
     p.el("div", &["row foot"], |p| {
-        p.say("span", &["grow dim"], "Tap a door: the crew walks there");
+        p.say("span", &["grow dim"], "Tap a door to walk there");
         press(p, &[], Ask::Walks, if s.options.walks_fast { "Walk: fast" } else { "Walk: normal" });
     });
 }
@@ -100,7 +100,7 @@ fn station(p: &mut P, s: &Sight, n: usize, waits: bool) {
 pub fn bridge<'a>(p: &mut P<'a>, s: Sight<'a>) {
     let pilot = &s.seen.pilot;
     if s.state().is_none_or(|s| s.ship.is_none()) {
-        return p.say("p", &["dim"], "The crew and the orders you can give them show here once a game is under way.");
+        return p.say("p", &["dim"], "Start a game to see your crew.");
     }
     if pilot.known && (pilot.in_corridor || pilot.going.is_some()) {
         return corridor(p, &s);
@@ -108,8 +108,8 @@ pub fn bridge<'a>(p: &mut P<'a>, s: Sight<'a>) {
     // One reason that holds for every order is said once.
     let one = pilot.orders.first().filter(|first| pilot.orders.iter().all(|o| o == *first)).copied().unwrap_or("");
     let note = match s.moment() {
-        _ if !pilot.known => "Orders work with the verified copies of the game only".into(),
-        Moment::Surface | Moment::Starport => "Orders wait until the ship flies".into(),
+        _ if !pilot.known => "Orders unavailable for this version".into(),
+        Moment::Surface | Moment::Starport => "Give orders in flight".into(),
         _ if !one.is_empty() && one != "busy" => format!("Orders wait: {one}"),
         _ => String::new(),
     };

@@ -502,14 +502,14 @@ export function saveStatesPageItems(o: {
       label: "Save state",
       kind: "action",
       detail: `Slot ${o.slot}`,
-      hint: `Save to slot ${o.slot}${currentWhen ? ", over what it holds (Undo save state brings that back)" : ""}. While playing: ${o.saveKey}.`,
+      hint: `${currentWhen ? "Replaces this state. Undo save state restores it." : "Save in this empty slot."} In play · ${o.saveKey}`,
     },
     {
       id: "load",
       label: "Load state",
       kind: "action",
       detail: `Slot ${o.slot}`,
-      hint: `Load slot ${o.slot}. Undo load state takes you back. While playing: ${o.loadKey}.`,
+      hint: `Undo load state takes you back. In play · ${o.loadKey}`,
     },
     {
       id: "slot",
@@ -518,13 +518,13 @@ export function saveStatesPageItems(o: {
       value: o.slot,
       choices: Array.from({ length: o.slotCount }, (_, n) => ({ value: String(n), label: `${n} · ${o.slotWhen(n) ?? "Empty"}` })),
       thumb: o.slotThumb(o.slot),
-      hint: `The slot Save state and Load state use. While playing: ${o.slotKeys}.`,
+      hint: `Choose the slot for saving and loading. In play · ${o.slotKeys}`,
     },
     {
       id: "states",
       label: "All states",
       kind: "page",
-      hint: "Every saved slot with its picture, then Exit state and Autosave.",
+      hint: "Browse slots, Exit state and autosaves.",
     },
     ...o.undoRows,
   ];
@@ -535,7 +535,7 @@ export const CLOSE_GAME_CONFIRM = {
   title: "Change game?",
   body: "Unsaved progress will be lost.",
   /** The body when Auto save state on exit is on. */
-  kept: "The game is kept in its Exit state.",
+  kept: "Your progress will be saved in the Exit state.",
   yes: "Change game",
   no: "Cancel",
 } as const;
@@ -544,7 +544,7 @@ export const CLOSE_GAME_CONFIRM = {
 export const QUIT_APP_CONFIRM = {
   title: "Quit app?",
   body: "Unsaved progress will be lost.",
-  kept: "The game is kept in its Exit state.",
+  kept: "Your progress will be saved in the Exit state.",
   yes: "Quit app",
   no: "Cancel",
 } as const;

@@ -16,7 +16,7 @@ import type { Fighter } from "../figures.ts";
 import { columnEnds, paperPanel } from "./pages.ts";
 import type { Paper, Picks, Tone } from "./pages.ts";
 
-const LOOK = "Tap a price to build, a name to look.";
+const LOOK = "Tap a name for details or a price to build.";
 const LEGEND = "Rate: shots a minute. Speed: squares in 10 seconds over sand.";
 
 /** The panel's contents as plain data (tested in Node): headings, buttons and the actions they send. */
@@ -92,7 +92,7 @@ export function buildLayout(view: DuneViews): BuildLayout {
         : sections.length
           ? LOOK
           : view.map.on
-            ? "None of your buildings can build."
+            ? "No buildings can take orders."
             : "Open a building's menu to build.";
   }
   return { sections, note, refused };

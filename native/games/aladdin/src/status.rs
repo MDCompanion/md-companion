@@ -66,10 +66,14 @@ fn digits(ram: &[u8], at: i32) -> i32 {
     if (0..10).contains(&tens) && (0..10).contains(&ones) { tens * 10 + ones } else { -1 }
 }
 
+pub(super) fn gems_and_lives(ram: &[u8]) -> (i32, i32) {
+    (digits(ram, RAM.gems), ram.u8(RAM.lives) - 0x30)
+}
+
 pub fn aladdin_view(ram: &[u8]) -> AladdinView {
     let level = LEVELS.get(ram.u16(RAM.state));
-    let (apples, gems) = (digits(ram, RAM.apples), digits(ram, RAM.gems));
-    let lives = ram.u8(RAM.lives) - 0x30;
+    let apples = digits(ram, RAM.apples);
+    let (gems, lives) = gems_and_lives(ram);
     let (health, largest) = (ram.u8(RAM.health), ram.u8(RAM.largest));
     let sound = apples >= 0 && gems >= 0 && (0..10).contains(&lives) && (1..=16).contains(&largest) && health <= largest;
     match level {

@@ -3,6 +3,7 @@
 //! the moves and the difficulty.
 
 mod draw;
+mod look;
 
 use crate::facts::{self, known, release_of, RELEASES};
 use crate::map::{Ground, PLAN};
@@ -11,9 +12,9 @@ use draw::{Bar, BAR_TILE, BAR_TILES};
 use mdpages::artmap::{brightness, Builder, Facts, Pace};
 use mdpages::console::colour;
 use mdpages::map::{At, Folding, Follow, Map, MapView, Open};
-use mdpages::ui::{Colour, Gesture, Page, Pen};
-use mdpages::{Act, Console, Entry, Game, Kept, Room, Style, Wanted};
-use shared::pages::button_names;
+use mdpages::ui::{contrast, Colour, Gesture, Look, Page, Pen};
+use mdpages::{Act, Console, Entry, Game, Kept, Now, Room, Style, Wanted};
+use shared::pages::all_button_names;
 use shared::watched::Watched;
 use shared::Bytes;
 
@@ -52,6 +53,11 @@ const STYLE: &str = "
 .rka .key .banana { background: #ffe25b; }
 .rka .key .apple { background: #ffb35b; }
 .rka .key .crystal { background: #ff4a5a; width: calc(var(--mm) * 3.5); height: calc(var(--mm) * 3.5); border-radius: 0; }
+.look .rka { background: var(--gs-back); color: var(--gs-text); }
+.look .rka .title { color: var(--gs-text); }
+.look .rka .tap { background: var(--gs-back); color: var(--gs-text); border-color: var(--gs-text); border-radius: 0; frame: var(--gs-button-fw); }
+.look .rka .tap.on { background: var(--gs-text); color: var(--gs-back); }
+.look .wait { color: var(--gs-text); }
 .wait { padding: calc(var(--mm) * 4); font-size: calc(var(--mm) * 5.2); color: #fff; }
 ";
 
@@ -127,11 +133,13 @@ pub struct Pages {
     map: Builder<Land>,
     view: MapView,
     bar: Option<Bar>,
+    /// The game’s letters, once its first screen has been seen.
+    look: Option<Look>,
     /// The bar's brightness when looked at last, and for how many frames it has not changed.
     light: u32,
     calm: u32,
     /// The console's buttons as they are named where the player's hands are.
-    names: [String; 4],
+    names: [String; 8],
     release: Option<usize>,
     finds: bool,
     how: bool,
@@ -193,13 +201,32 @@ impl Pages {
             map: Builder::new(Land::default(), Pace::default(), run),
             view: MapView::new(ratio),
             bar: None,
+            // The one of the last start: its border stays until a stage card shows again.
+            look: kept.get("look").and_then(Look::read),
             light: 0,
             calm: 0,
-            names: button_names(kept),
+            names: all_button_names(kept),
             release: None,
             finds: kept.is_on("finds", false),
             how: kept.is_on("how", false),
             whole: false,
+        }
+    }
+
+    /// Takes the letters from the first screen and the border from a stage card, each at its brightest.
+    fn take_look(&mut self, c: &Console) {
+        if let (Some(had), Some((palette, frame))) = (&mut self.look, look::stage_card(c.vdp)) {
+            if had.frame.iter().all(|&n| n == 0) || look::brightness(&palette) > look::brightness(&had.palette) {
+                (had.palette, had.frame) = (palette, frame);
+            }
+        }
+        let Some(mut new) = look::first_screen(c.vdp) else { return };
+        let of = |l: &Look| contrast(l.text, l.back);
+        if self.look.as_ref().is_none_or(|had| of(&new) > of(had)) {
+            if let Some(had) = self.look.take() {
+                (new.palette, new.frame) = (had.palette, had.frame);
+            }
+            self.look = Some(new);
         }
     }
 
@@ -225,7 +252,7 @@ impl Pages {
     fn map_page<'a>(&'a self, p: &mut P<'a>, v: &'a Seen, room: Room<'a>) {
         let wait = |p: &mut P<'a>| {
             let why = match (&v.hero, &v.place) {
-                (None, _) => "Start a game to see this.",
+                (None, _) => "Start a game.",
                 (_, Some(_)) => "Drawing this part",
                 _ => "This part has no map: the game keeps no land for it.",
             };
@@ -280,15 +307,38 @@ impl Game for Pages {
     const STYLE: Style = Style { sheets: &[STYLE], letters: [5.2, 6.4], look: &[] };
     const FIRST: &'static str = "map";
 
-    fn after_frame(&mut self, c: &Console, _kept: &mut Kept) {
+    fn look(&self) -> Option<&Look> {
+        self.look.as_ref()
+    }
+
+    fn after_frame(&mut self, c: &Console, kept: &mut Kept) {
         if self.release.is_none() {
             self.release = release_of(c.rom).and_then(|r| RELEASES.iter().position(|o| std::ptr::eq(o, r)));
+        }
+        // Only the European cartridge’s letters have been seen.
+        if self.release == Some(0) {
+            self.take_look(c);
         }
         if self.release.is_some() {
             self.take_bar(c);
             self.map.after_frame(c);
         }
-        self.watched.after_frame(c);
+        if self.watched.after_frame(c) {
+            self.names = all_button_names(kept);
+        }
+    }
+
+    fn added_now(&self, key: &str) -> Now {
+        let chosen = |on: bool| Now::Chosen(if on { "On" } else { "Off" }.into());
+        match key {
+            // Another copy has no pages; only the European one counts the duel.
+            _ if self.release.is_none() => Now::Absent,
+            "duel" if self.release != Some(0) => Now::Absent,
+            "finds" => chosen(self.finds),
+            "whole-map" => chosen(self.whole),
+            "how" => chosen(self.how),
+            _ => Now::Unknown,
+        }
     }
 
     fn entries(&self) -> Vec<Entry> {
@@ -300,7 +350,7 @@ impl Game for Pages {
     fn wanted(&self) -> Option<Wanted> {
         let v = self.watched.seen()?;
         let page = match () {
-            _ if v.guardians.iter().any(draw::great) => "status",
+            _ if v.encounter.is_some() || v.guardians.iter().any(draw::great) => "status",
             _ if v.place.is_some() => "map",
             _ if v.hero.is_some() => "status",
             _ => return None,
@@ -311,28 +361,28 @@ impl Game for Pages {
     fn page<'a>(&'a self, id: &str, room: Room<'a>, p: &mut P<'a>) {
         let Some(v) = self.watched.seen() else { return };
         if v.release < 0 {
-            return p.say("div", &["wait"], "This copy of the game is not known, so there is nothing to show here.");
+            return p.say("div", &["wait"], "Panels unavailable for this version.");
         }
         let bar = self.bar.as_ref();
-        let unit = room.unit;
+        let (unit, look) = (room.unit, room.look);
         match id {
             "map" => self.map_page(p, v, room),
             "moves" => {
                 let name = |given: &str| &self.names[usize::from(given.as_bytes()[0] - b'A')];
                 let (sword, jump) = v.hero.as_ref().map_or(("A", "B"), |h| (h.sword, h.jump));
-                let (sword, jump) = (name(sword), name(jump));
-                p.board(&["board"], [], move |pen| draw::moves(pen, unit, bar, sword, jump));
+                let (sword, jump, rocket) = (name(sword), name(jump), &self.names[4]);
+                p.board(&["board"], [], move |pen| draw::moves(pen, unit, look, bar, sword, jump, rocket));
             }
             "difficulty" => {
                 let release = &RELEASES[v.release as usize];
                 let now = v.hero.as_ref().map_or(-1, |h| h.difficulty);
-                p.board(&["board"], [], move |pen| draw::difficulty(pen, unit, bar, release, now));
+                p.board(&["board"], [], move |pen| draw::difficulty(pen, unit, look, bar, release, now));
             }
             _ => {
                 let answered = v.guardians.first().is_some_and(|g| known(g.kind).is_some());
                 let how = self.how;
                 p.board(&["board"], answered.then_some(Act::Do(Ask::How)), move |pen| {
-                    draw::status(pen, unit, bar, v.hero.as_ref(), &v.guardians, how);
+                    draw::status(pen, unit, look, bar, v, how);
                 });
             }
         }

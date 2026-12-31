@@ -43,7 +43,7 @@ export function logHtml(s: Scene): string {
   const shown = (st.log === "places" ? all.filter((g) => named(g).length) : all).slice(0, SHOWN);
   const seg = `<div class="row acts tabs">${button("All", "logShow", { show: "all" }, { cls: `grow${st.log === "all" ? " on" : ""}` })}${button("With places", "logShow", { show: "places" }, { cls: `grow${st.log === "places" ? " on" : ""}` })}</div>`;
   if (!shown.length)
-    return `${seg}<div class="scroll"><b class="h">${st.log === "places" ? "No message has named a place yet" : "Nothing read yet"}</b><p class="dim">Every message the game shows is kept here, newest first.</p></div>`;
+    return `${seg}<div class="scroll"><b class="h">${st.log === "places" ? "No message has named a place yet" : "Nothing read yet"}</b><p class="dim">Messages are kept newest first.</p></div>`;
   return (
     seg +
     `<div class="scroll gap tight" data-key="log${st.log}">${shown

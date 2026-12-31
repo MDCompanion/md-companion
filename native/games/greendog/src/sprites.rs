@@ -55,6 +55,10 @@ const CODE: [(u32, u32); 9] = [
     (0x480, 0x40e7_007c),
 ];
 
+pub(super) fn same_code(rom: &[u8]) -> bool {
+    rom.len() >= 0x80000 && CODE.iter().all(|&(at, code)| rom.u32(at as i32) == code)
+}
+
 /// A copy of the cartridge for the second processor.
 fn asking_copy(rom: &[u8]) -> Vec<u8> {
     let mut copy = rom.to_vec();
@@ -84,6 +88,32 @@ fn put(ram: &mut [u8], at: i32, word: i32) {
 /// The low word of the next thing's address in a list.
 fn linked(ram: &[u8], at: i32) -> i32 {
     (ram.u32(at) & 0xffff) as i32
+}
+
+/// The throw check ($1473A) counts kind 13 in turn order, including discs outside the picture.
+/// Only report it while Greendog himself ($AF26) is on that list.
+pub(super) fn discs_in_flight(ram: &[u8]) -> Option<i32> {
+    let player = linked(ram, 0x17e8);
+    if ram.u16(FILLING) != 0 || player == 0 || ram.u16(player + ALIVE) != 10 {
+        return None;
+    }
+    let mut found = false;
+    let mut discs = 0;
+    let mut at = linked(ram, HEAD + 0x72);
+    for _ in 0..COUNT {
+        if at == 0 {
+            break;
+        }
+        if !(THINGS..THINGS + COUNT * THING).contains(&at) || (at - THINGS) % THING != 0 {
+            return None;
+        }
+        found |= at == player;
+        if ram.u16(at + ALIVE) == 13 {
+            discs += 1;
+        }
+        at = linked(ram, at + 0x72);
+    }
+    (found && at == 0).then_some(discs)
 }
 
 /// A thing's sprites as the game's routine lists them ($997A), before it leaves any out.
@@ -127,6 +157,8 @@ fn pieces(ram: &[u8], rom: &[u8], at: i32, out: &mut Vec<Sprite>) {
 /// A thing not yet started: its left in the world, and its sprites from there.
 #[derive(Clone)]
 struct Waiting {
+    /// Kind and starting position in the stage. A stage number alone can refer to two things.
+    origin: (i32, i32, i32),
     x: i32,
     pieces: Vec<Sprite>,
 }
@@ -149,8 +181,7 @@ pub struct Far {
 impl Far {
     /// None for a cartridge whose routines are not the ones this was read from.
     pub fn new(rom: &[u8]) -> Option<Far> {
-        let same = rom.len() >= 0x80000 && CODE.iter().all(|&(at, code)| rom.u32(at as i32) == code);
-        same.then(|| Far {
+        same_code(rom).then(|| Far {
             twin: Twin::new(asking_copy(rom)),
             shown: Vec::new(),
             next: Vec::new(),
@@ -199,6 +230,7 @@ impl Far {
                     self.look(ram, sp, shift, camera, &alive, &before);
                 }
             }
+            self.waiting.retain(|(_, w)| !w.pieces.is_empty());
         }
         let mut listed = Vec::new();
         let mut at = linked(ram, HEAD + 0x10);
@@ -261,26 +293,27 @@ impl Far {
         }
         let ram = self.twin.ram();
         for at in come {
-            let number = ram.u16(at + NUMBER);
-            let held = self.waiting.iter().position(|(n, _)| *n == number);
-            let waiting = if let Some((_, known)) = before.iter().find(|(n, _)| *n == number) {
-                known.clone()
-            } else {
-                if ram.u16(at + FLAGS) & HIDDEN != 0 || ram.u16(at + ALIVE) == 0 {
-                    continue;
-                }
-                let mut of = Vec::new();
-                pieces(ram, self.twin.rom(), at, &mut of);
-                if of.is_empty() {
-                    continue;
-                }
-                of.iter_mut().for_each(|s| s.y += camera.1);
-                Waiting { x: camera.0, pieces: of }
-            };
-            match held {
-                Some(i) => self.waiting[i].1 = waiting,
-                None => self.waiting.push((number, waiting)),
+            let kind = ram.u16(at + ALIVE);
+            if kind == 0 {
+                continue;
             }
+            let number = ram.u16(at + NUMBER);
+            // Keep an empty entry until both sides have been read so a later match cannot win by order.
+            if let Some((_, held)) = self.waiting.iter_mut().find(|(n, _)| *n == number) {
+                held.pieces.clear();
+                continue;
+            }
+            let origin = (kind, ram.s16(at + 0x24), ram.s16(at + 0x28));
+            let mut waiting = Waiting { origin, x: camera.0, pieces: Vec::new() };
+            if ram.u16(at + FLAGS) & HIDDEN == 0 {
+                if let Some((_, known)) = before.iter().find(|(n, w)| *n == number && w.origin == origin) {
+                    waiting = known.clone();
+                } else {
+                    pieces(ram, self.twin.rom(), at, &mut waiting.pieces);
+                    waiting.pieces.iter_mut().for_each(|s| s.y += camera.1);
+                }
+            }
+            self.waiting.push((number, waiting));
         }
     }
 

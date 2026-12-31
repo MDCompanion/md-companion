@@ -19,7 +19,7 @@ export function panel(status: (ram: Uint8Array) => View): PagePanels<View> {
           }
           if (drewAlready(box, view, size)) return;
           if (!view) {
-            box.replaceChildren(el("div", "", "Start a one-player game to see your status."));
+            box.replaceChildren(el("div", "", "Start a one-player game."));
             return;
           }
           box.replaceChildren(el("b", "", "Player 1"));

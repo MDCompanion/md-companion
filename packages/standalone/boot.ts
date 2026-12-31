@@ -102,20 +102,19 @@ const STYLE = `
   html, body { height: 100%; margin: 0; background: #000; overflow: hidden; }
   body { display: flex; flex-direction: column; }
   #game { flex: 1; min-height: 0; display: flex; }
-  .psc-page { margin: auto; min-width: min(22em, 90vw); max-width: min(44em, 94vw); color: #e6e9f0; font: 18px/1.35 system-ui, "Segoe UI", Roboto, sans-serif; overflow: auto; max-height: 100vh; box-sizing: border-box; padding: .5em 0; }
+  .psc-page { margin: auto; min-width: min(22em, 90vw); max-width: min(44em, 94vw); color: #e6e9f0; font: 18px/1.35 system-ui, "Segoe UI", Roboto, sans-serif; overflow: auto; overflow-wrap: anywhere; max-height: 100vh; box-sizing: border-box; padding: .5em 0; }
   .psc-page h1 { font-size: 1.1em; font-weight: 600; color: #fff; margin: 0 0 .3em; }
   .psc-page ul { list-style: none; margin: 0; padding: 0; }
-  .psc-item { display: flex; flex-direction: column; width: 100%; box-sizing: border-box; padding: .35em .8em; margin: .2em 0; border-radius: 8px; color: inherit; font: inherit; text-align: left; text-decoration: none; border: 2px solid #2a3040; background: #1b1f2a; cursor: pointer; }
-  .psc-item.sel, .psc-item:hover { border-color: #6c8be0; background: #263252; }
-  .psc-item:focus { outline: none; }
-  .psc-item .t { color: #fff; }
-  .psc-page .t { font-weight: 600; }
-  .psc-item .n { color: #d5d9e2; }
+  .psc-page .psc-item { display: flex; flex-direction: column; width: 100%; box-sizing: border-box; padding: .35em .8em; margin: .2em 0; border-radius: 8px; color: inherit; font: inherit; text-align: left; text-decoration: none; border: 2px solid #2a3040; background: #191f2b; cursor: pointer; }
+  .psc-page .t { color: #fff; font-weight: 600; }
+  .psc-page .n { color: #bbc9e0; }
+  .psc-page .psc-item[data-id="folder"] { flex-flow: row wrap; align-items: baseline; gap: 0 .8em; }
+  .psc-page [data-id="folder"] .n { margin-left: auto; color: #f2c976; }
   .psc-page li.line { margin: .4em 0; }
   /* One line whatever the file is called, so the row under it stays where it is, above the foot. */
   .psc-page li[data-id="progress"] { width: 0; min-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .psc-page p { margin: .3em 0 .5em; }
-  .psc-page .bad { color: #ee9c9c; }
+  .psc-page .bad { color: #ffb5aa; }
   .psc-page .good { color: #9be39b; }
   .psc-page [hidden] { display: none !important; }
   body.psc-companion { flex-direction: row; }
@@ -220,7 +219,7 @@ function chooser(host: HTMLElement, games: StoredGame[], place: ListPlace): void
     },
     menu: () => [
       { label: "Add games", run: to("/?pick=1") },
-      { label: "Export or import saves", run: to("/?saves=1") },
+      { label: "Saves", run: to("/?saves=1") },
       "sort",
       { label: "About", run: to("/?about=1") },
     ],
@@ -277,11 +276,11 @@ async function removeFromList(game: ListEntry, place: ListPlace, asked: typeof a
 <li><button class="psc-item" value="remove"><span class="t">Remove from list</span></button></li>
 <li><button class="psc-item" value=""><span class="t">Cancel</span></button></li></ul></form>`);
   if ((await asked(menu)) !== "remove") return null;
-  const file = place.folder ? "Your ROM file stays in its folder." : "Your own ROM file is not touched; only the app's copy goes.";
+  const file = place.folder ? "Your ROM stays in its folder." : "Only the app's copy of the ROM is removed.";
   const confirm = dialogOf(`<form method="dialog"><h2>Remove ${esc(game.title)} from the list?</h2>
-<p>${esc(file)} Saves and save states are kept unless you tick the box, so adding it again carries on.</p>
+<p>${esc(file)} Leave the box unticked to keep your saves and states.</p>
 <ul><li><label class="psc-item psc-check" tabindex="0"><input type="checkbox" data-id="saves"> <span>Also remove its saves and states</span></label></li>
-<li><button class="psc-item" value="remove"><span class="t">Remove</span></button></li>
+<li><button class="psc-item" value="remove"><span class="t">Remove from list</span></button></li>
 <li><button class="psc-item" value=""><span class="t">Cancel</span></button></li></ul></form>`);
   const saves = confirm.querySelector<HTMLInputElement>('[data-id="saves"]')!;
   // Start on Cancel: nothing is removed by pressing A twice.
@@ -768,7 +767,7 @@ async function start(): Promise<void> {
   if (api && !(await copyOnce(openStore, disk))) {
     await ask(
       dialogOf(
-        '<form method="dialog"><p>Some old saves could not be copied. The app will try again next time it starts.</p><button class="psc-item">OK</button></form>',
+        '<form method="dialog"><p>Some old saves could not be copied. Check free space and reopen the app to retry before playing.</p><button class="psc-item">OK</button></form>',
       ),
       0,
     );
@@ -781,9 +780,7 @@ async function start(): Promise<void> {
     } catch (error) {
       const skipped = error instanceof SkippedSaves;
       if (!skipped) folder = null;
-      const message = skipped
-        ? error.message
-        : "Could not sync the saves folder. Using the saves on this device only until you reopen the app.";
+      const message = skipped ? error.message : "Sync failed. Only saves on this device are available until you reopen the app.";
       await ask(dialogOf(`<form method="dialog"><p>${esc(message)}</p><button class="psc-item">OK</button></form>`), 0);
     }
     if (folder) disk = withSavesFolder(disk, folder);
@@ -860,8 +857,8 @@ async function start(): Promise<void> {
         const missing =
           away > 0
             ? roms?.folders?.().roms === ""
-              ? `${away} game${away === 1 ? "" : "s"} you added now ${away === 1 ? "loads" : "load"} from your ROM folder: choose the folder, then add ${away === 1 ? "it" : "them"} again. Saves are kept.`
-              : `${away} game${away === 1 ? " isn't" : "s aren't"} listed: ${away === 1 ? "its file is" : "their files are"} not in this ROM folder. Add ${away === 1 ? "it" : "them"} again to play; saves are kept.`
+              ? `Choose your ROM folder and add ${away} game${away === 1 ? "" : "s"} again. Your saves are kept.`
+              : `${away} game${away === 1 ? " is" : "s are"} missing from this ROM folder. Choose the right folder and add ${away === 1 ? "it" : "them"} again. Your saves are kept.`
             : "";
         return picker(host, store, missing, games.length > 0, roms, romFolder);
       }
@@ -871,7 +868,7 @@ async function start(): Promise<void> {
       if (!page.game) {
         const id = new URLSearchParams(location.search).get("play") ?? "";
         const name = ALL_GAMES.find((g) => g.game.id === id)?.game.title ?? "That game";
-        return picker(host, store, `${name} is not on this device yet: choose its ROM file.`, games.length > 0, roms, romFolder);
+        return picker(host, store, `Choose the ROM file for ${name}.`, games.length > 0, roms, romFolder);
       }
       game = page.game;
       romKey = romKeyFor(game, copy);

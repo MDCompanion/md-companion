@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! The Display pages: view, screens and panels, the picture, then the game's own rows.
 
-use super::{View, OFF_ON};
+use super::{View, OFF_ON, UNASSIGNED};
 use crate::facts::Program;
 use crate::layouts::{fill, Fill, Layout, CYCLE, PLACES};
-use crate::rows::{under_game, Block, Do, Page, PageId, Row, RowId};
+use crate::rows::{under_game, Block, Do, Kind, Page, PageId, Row, RowId};
 use mdprogram::settings::{LayoutKeys, When};
 
 /// What the two places show.
@@ -22,22 +22,25 @@ impl View<'_> {
     pub(super) fn display(&self) -> Page {
         let game = &self.facts.game;
         let mut rows: Vec<Row> = ["view", "zoom", "hudZoom"].into_iter().filter_map(|key| self.setting_if(key)).collect();
-        if let Some(first) = rows.first_mut() {
-            first.group = Some("How much you see".into());
-        }
-        let no_panels = self.second_screen().rows.is_empty();
-        let mut second = Row::open(PageId::SecondScreen, "Second screen", "This game's panels: where they go and how they look.")
-            .with(if no_panels { "No panels yet" } else { "" })
-            .greyed(no_panels);
+        // Read the choice the submenu can actually show, including its fallback on this screen.
+        let panels = self.second_screen();
+        let location = match panels.rows.first() {
+            Some(Row { id: RowId::Panels, kind: Kind::Choice(choices, at), .. }) => choices.get(*at),
+            _ => None,
+        };
+        let (place, hint) = match location {
+            Some((value, _)) if value == "second" => ("Auto", "Auto uses the second screen when available."),
+            Some((_, label)) => (label.as_str(), "Choose panel location and style."),
+            None if panels.rows.is_empty() => ("No panels yet", ""),
+            None => ("", "Choose panel style."),
+        };
+        let mut second = Row::open(PageId::SecondScreen, "Second screen", hint).with(place).greyed(panels.rows.is_empty());
         second.group = (!rows.is_empty()).then(|| "Screens and panels".into());
         rows.push(second);
-        rows.push(Row::open(
-            PageId::SingleScreen,
-            "Single screen",
-            "Choose panel shortcuts and whether opening panels over the game pauses play.",
-        ));
+        let pause = if self.value("overPause") == "run" { "Play with panels" } else { "Pause with panels" };
+        rows.push(Row::open(PageId::SingleScreen, "Single screen", "Panel shortcuts and pause options.").with(pause));
         rows.extend(self.layout_row());
-        let full = if self.pad_words() { "Use the whole screen." } else { "Use the whole screen. Also F11, Alt+Enter or a double click on the game." };
+        let full = if self.pad_words() { "" } else { "Press F11, Alt+Enter or double-click the game." };
         let on = if self.facts.device.full_screen { "on" } else { "off" };
         let mut picture = Vec::new();
         if !self.without("fullScreen") {
@@ -84,15 +87,17 @@ impl View<'_> {
         if offered.len() < 2 && beside.is_none() {
             return None;
         }
-        let hint = "How this screen is shared: the game alone, or panels beside it.";
+        let hint = "Show panels beside the game or over it.";
         Some(Row::open(PageId::Layout, "Layout", hint).with(if beside.is_some() { "Beside the game" } else { shown.name() }))
     }
 
     pub(super) fn single_screen(&self) -> Vec<Row> {
-        let mut rows = vec![self.setting("overPause")];
+        let mut pause = self.setting("overPause");
+        pause.hint.push_str(" If a panel over the game pauses play, close it after choosing a game command.");
+        let mut rows = vec![pause];
         rows.extend(self.setting_if("overTabs").map(|mut row| {
             // "on" stands for a small button per panel, which not every game has.
-            if let (false, crate::rows::Kind::Choice(choices, at)) = (self.facts.game.traits.squares, &mut row.kind) {
+            if let (false, Kind::Choice(choices, at)) = (self.facts.game.traits.squares, &mut row.kind) {
                 choices.retain(|(value, _)| value != "on");
                 *at = at.saturating_sub(1);
             }
@@ -107,29 +112,29 @@ impl View<'_> {
         let panels = self.has(When::Panels);
         let third = self.offered().contains(&Layout::Third) && !self.without("beside");
         let mut places = vec![("hidden", "Hidden")];
-        let mut hints = vec!["Hidden: the game only.".to_string()];
+        let mut hints = vec!["Show the game alone.".to_string()];
         if panels && !self.without("beside") {
             places.push(("beside", "Beside the game"));
-            let key = if self.pad_words() { String::new() } else { format!(" ({} shows or hides it)", self.key("companion")) };
-            hints.push(format!("Beside the game: a column of panels{key}."));
+            let key = self.key("companion").map_or(String::new(), |key| format!(" ({key} shows or hides it)"));
+            hints.push(format!("Show a column beside the game{key}."));
         }
         if panels && third {
             places.push(("third", "Wide column"));
-            hints.push("Wide column: a third of the width, two panels stacked, the game a size smaller.".into());
+            hints.push("Stack two panels in a third of the screen. The game shrinks to fit.".into());
         }
         if panels && device.windows {
             places.push(("window", "In its own window"));
-            hints.push("In its own window: a separate window, for a second monitor; close it to bring them back.".into());
+            hints.push("Move the panel window to another monitor. Close it to bring panels back.".into());
         }
         if device.android {
             places.push(("second", "On the second screen"));
-            hints.push("On the second screen: panels, saves and Tweaks on the smaller screen; with one screen, the same as Hidden.".into());
+            hints.push("Show panels, saves and Tweaks on the smaller screen. Hidden on single screens.".into());
         }
         let mut rows = Vec::new();
         if places.len() > 1 {
             let kept = self.program.settings().panels_place(&game.traits, device.shape, device.starting, device.android);
-            let now = if places.iter().any(|(value, _)| *value == kept) { kept } else { "hidden".into() };
-            rows.push(Row::choice(RowId::Panels, "Panels", &places, &now, &hints.join(" ")));
+            let selected = places.iter().position(|(value, _)| *value == kept).unwrap_or(0);
+            rows.push(Row::choice(RowId::Panels, "Panels", &places, places[selected].0, &hints[selected]));
         }
         let own = |(n, own): (usize, &mdprogram::settings::OwnSetting)| {
             Row::choice(RowId::Own(n), &own.label, &own.choices, &self.program.settings().get_own(own), &own.hint)
@@ -154,16 +159,15 @@ impl View<'_> {
         if let Some(kept) = &beside {
             choices.push((kept, "Beside the game"));
         }
-        let f9 = if self.pad_words() { "" } else { " or F9" };
-        let hint = format!("Game alone: panels open over the game (L2 + R2{f9}). A column: panels always on show beside the game. Only layouts that fit this screen are listed.");
-        let mut rows = vec![Row::choice(RowId::Layout, "Layout", &choices, beside.as_deref().unwrap_or(shown.kept()), &hint)];
+        let hint = "Choose a column to keep panels visible beside the game.";
+        let mut rows = vec![Row::choice(RowId::Layout, "Layout", &choices, beside.as_deref().unwrap_or(shown.kept()), hint)];
         if shown != Layout::Alone {
             let mut panels = game.panels.clone();
             panels.push((CYCLE.into(), "Cycling".into()));
             let mut first = true;
             for (n, fill) in fills_of(self.program).iter().enumerate() {
                 let Some(fill) = fill else { continue };
-                let hint = "Pick a panel to pin it here, or Cycling to show the rest in turn (L2 and R2 step them). Only one place can cycle.";
+                let hint = "Pin a panel or cycle through unpinned panels. Only one place can cycle.";
                 let mut row = Row::choice(RowId::LayoutPlace(n), PLACES[n], &panels, fill.kept(), hint);
                 row.group = std::mem::take(&mut first).then(|| "Places".into());
                 rows.push(row);
@@ -175,15 +179,17 @@ impl View<'_> {
                 "Panels side",
                 &[("right", "Right"), ("left", "Left")],
                 side,
-                "Which side of the screen the panels are on.",
+                "Move the panel column.",
             ));
             let sizes = [("small", "Small"), ("normal", "Normal"), ("large", "Large")];
-            let hint = "Text size in the panels beside the game, for every game on this screen shape. Normal matches a handheld's second screen.";
+            let hint = "Applies to all games on this screen shape. Normal matches a handheld's second screen.";
             let letters = if sizes.iter().any(|(v, _)| *v == letters) { letters } else { "normal" };
             rows.push(Row::choice(RowId::LayoutLetters, "Panel text size", &sizes, letters, hint));
         }
-        rows.push(Row::action(Do::ResetLayout, "Reset this game's layout", "Restore this game's default layout on this screen shape."));
-        let text = format!("L2 and R2 (Panel left and right) step through the panels not pinned anywhere. L2 + R2{f9} opens any panel over the game.");
+        rows.push(Row::action(Do::ResetLayout, "Reset this game's layout", "Restore the default for this screen shape."));
+        let [before, after] = ["panelPrev", "panelNext"].map(|action| self.on_pad(action));
+        let cycle = if [&before, &after].iter().any(|way| *way == UNASSIGNED) { String::new() } else { format!("{before} and {after} cycle through unpinned panels. ") };
+        let text = format!("{cycle}{}", self.panels_how());
         Page::new("Layout", rows).says(vec![Block::Words(text)])
     }
 }

@@ -4,6 +4,7 @@
 //!
 //! Every screen of the game is 256 dots wide on planes one screen wide, so there is nothing to add beside it.
 
+pub mod added;
 mod compare;
 mod game;
 pub mod pages;
@@ -19,7 +20,7 @@ static PAGES: Pages = Pages {
     rows: &[THEME],
     squares: Squares { left: false, top: false },
     open: |with| {
-        let game = pages::Pages::new();
+        let game = pages::Pages::new().with_rom(with.rom);
         with.show(game)
     },
     earlier: None,

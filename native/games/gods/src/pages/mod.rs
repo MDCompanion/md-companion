@@ -12,7 +12,7 @@ use mdpages::console::is_dark;
 use mdpages::gamestyle::{read_from, Source, StyleFacts};
 use mdpages::map::MapView;
 use mdpages::ui::{contrast, when, Gesture, Look, Page, Tap};
-use mdpages::{Act, Console, Entry, Game, Kept, Room, Shelf, Style, Wanted};
+use mdpages::{Act, Console, Entry, Game, Kept, Now, Room, Shelf, Style, Wanted};
 use shared::watched::Watched;
 use shared::{Bytes, View};
 use std::cell::Cell;
@@ -40,6 +40,23 @@ const fn facts(line: usize) -> StyleFacts {
 /// The box as a level shows it, and as a shop does.
 const LEVEL_FACTS: StyleFacts = facts(1);
 const SHOP_FACTS: StyleFacts = facts(3);
+
+// The frame precedes the alphabet. Read both together, even before the game has opened a box.
+fn box_look(rom: &[u8], cram: &[u16; 64], facts: &StyleFacts) -> Option<Look> {
+    let tiles = rom.get(BOX_TILES..BOX_TILES + 32 * (AFTER_TILE - FIRST_TILE))?;
+    let mut vram = vec![0; 0x10000];
+    vram[32 * FIRST_TILE..][..tiles.len()].copy_from_slice(tiles);
+    read_from(facts, &Source { vram: &vram, cram, reg: &[0; 24] })
+        .filter(|look| contrast(look.text, look.back) >= 4.5)
+}
+
+fn shop_look(rom: &[u8]) -> Option<Look> {
+    let mut cram = [0; 64];
+    for (colour, pair) in cram[48..].iter_mut().zip(rom.get(0xaa2..0xac2)?.chunks_exact(2)) {
+        *colour = u16::from_be_bytes([pair[0], pair[1]]);
+    }
+    box_look(rom, &cram, &SHOP_FACTS)
+}
 
 fn letter(code: usize) -> Option<char> {
     let code = code as u8;
@@ -107,6 +124,8 @@ pub struct Pages {
     read: Option<Look>,
     land: Builder<Land>,
     view: MapView,
+    /// Foreground scroll sampled with the hero, independent of any widescreen margins.
+    original: Option<[i32; 2]>,
     /// The whole level instead of the part round the hero.
     whole: bool,
     /// The mark the player tapped and which of its spots.
@@ -116,6 +135,8 @@ pub struct Pages {
     /// The hints on show, the level they belong to and the last frame seen.
     hints: Hints,
     hinted: (i32, u64),
+    /// The cartridge has the shop's tables where they are read from.
+    tables: bool,
 }
 
 const PUZZLES: &str = "puzzles";
@@ -130,6 +151,12 @@ pub fn earlier(record: &mut dyn FnMut(&str) -> Option<Vec<u8>>, kept: &mut Kept)
 }
 
 impl Pages {
+    pub(crate) fn with_rom(mut self, rom: &[u8]) -> Self {
+        self.look = shop_look(rom);
+        self.tables = crate::shop::known(rom);
+        self
+    }
+
     /// `ratio` is that of the screen; `run` any number, another one each time the program runs.
     pub fn new(kept: &Kept, ratio: f32, run: u32) -> Pages {
         let mut reader = Reader::default();
@@ -141,11 +168,13 @@ impl Pages {
             read: None,
             land: Builder::new(Land, Pace::default(), run),
             view: MapView::new(ratio),
+            original: None,
             whole: false,
             picked: None,
             reach: Cell::new(40.0),
             hints: Hints::None,
             hinted: (0, 0),
+            tables: false,
         }
     }
 
@@ -155,20 +184,15 @@ impl Pages {
         if c.frame % 20 != 0 || !buying && area::level(c.ram) == 0 {
             return;
         }
-        let mut vram = vec![0; 0x10000];
-        let tiles = c.rom.get(BOX_TILES..BOX_TILES + 32 * (AFTER_TILE - FIRST_TILE));
-        let Some(tiles) = tiles else { return };
-        vram[32 * FIRST_TILE..][..tiles.len()].copy_from_slice(tiles);
         let facts = if buying { &SHOP_FACTS } else { &LEVEL_FACTS };
-        let read = read_from(facts, &Source { vram: &vram, cram: &c.vdp.cram, reg: &[0; 24] })
-            .filter(|look| contrast(look.text, look.back) >= 4.5);
+        let read = box_look(c.rom, &c.vdp.cram, facts);
         if read.is_some() && read == self.read {
             self.look.clone_from(&read);
         }
         self.read = read;
     }
 
-    fn status<'a>(&'a self, p: &mut P<'a>, v: &'a Seen) {
+    fn status<'a>(&'a self, p: &mut P<'a>, v: &'a Seen, room: Room<'a>) {
         p.el("div", &["gods"], |p| {
             if v.shop {
                 p.say("strong", &[], "Shop");
@@ -187,10 +211,19 @@ impl Pages {
             p.say("strong", &[], &format!("Level {}", v.level));
             p.say("div", &[], &format!("Energy {} / {}", v.energy, crate::shop::FULL));
             let share = (v.energy as f32 / crate::shop::FULL as f32).min(1.0);
+            let look = room.look.map(|l| (l.back, l.text));
             p.drawing(&["meter"], move |pen| {
                 let (w, h) = (pen.width, pen.height);
-                pen.fill(0.0, 0.0, w, h, [0x29, 0x2b, 0x38, 255]);
-                pen.fill(0.0, 0.0, (w * share).round(), h, [0xee, 0xb5, 0x52, 255]);
+                let Some((back, text)) = look else {
+                    pen.fill(0.0, 0.0, w, h, [0x29, 0x2b, 0x38, 255]);
+                    pen.fill(0.0, 0.0, (w * share).round(), h, [0xee, 0xb5, 0x52, 255]);
+                    return;
+                };
+                // A line round the empty part, on the ground of the game's box.
+                let line = (h / 8.0).round().max(1.0);
+                pen.fill(0.0, 0.0, w, h, text);
+                pen.fill(line, line, w - 2.0 * line, h - 2.0 * line, back);
+                pen.fill(0.0, 0.0, (w * share).round(), h, text);
             });
             p.say("div", &[], &format!("Spare lives {}", v.lives));
             p.say("div", &[], &format!("Score {}", v.score));
@@ -269,17 +302,41 @@ impl Game for Pages {
         self.read_look(c);
         self.land.after_frame(c);
         self.watched.view.playing = self.land.facts.in_play(c);
-        self.watched.after_frame(c);
+        let sampled = self.watched.after_frame(c);
         // Another world, or a jump in time, closes the hints.
         let level = area::level(c.ram);
         if level != self.hinted.0 || c.frame < self.hinted.1 {
             self.hints = Hints::None;
+            self.original = None;
         }
         self.hinted = (level, c.frame);
+        if !self.watched.view.playing || self.watched.view.shopping() {
+            self.original = None;
+        } else if sampled {
+            self.original = Some(area::corner(c.ram, c.vdp, 0));
+        }
     }
 
     fn look(&self) -> Option<&Look> {
         self.look.as_ref()
+    }
+
+    fn added_now(&self, key: &str) -> Now {
+        let chosen = |on: bool| Now::Chosen(if on { "On" } else { "Off" }.into());
+        match key {
+            // What the shop and the marks tell, and what comes forward for a shop, needs the shop's tables.
+            "panel-shop" | "panel-compare" | "puzzles" | "secrets" | "look-first" | "needs" | "routes" | "ready"
+            | "lying" | "warnings" | "trade-in" | "better" | "left-out" | "weak-help" | "forward"
+                if !self.tables =>
+            {
+                Now::Absent
+            }
+            "puzzles" => chosen(self.watched.view.guide.puzzles),
+            "secrets" => chosen(self.watched.view.guide.secrets),
+            "whole-map" => chosen(self.whole),
+            "replay" => chosen(self.hints == Hints::All),
+            _ => Now::Unknown,
+        }
     }
 
     fn entries(&self) -> Vec<Entry> {
@@ -294,8 +351,8 @@ impl Game for Pages {
     }
 
     fn wanted(&self) -> Option<Wanted> {
-        let page = self.watched.seen()?.wants?;
-        Some(Wanted { page, scene: "" })
+        // The map comes up after a shop, and stays.
+        Some(self.watched.seen()?.wants.map_or(Wanted::STAY, |page| Wanted { page, scene: "" }))
     }
 
     fn pictures(&self, shelf: &mut Shelf<Ask>) {
@@ -315,7 +372,7 @@ impl Game for Pages {
             "goals" => self.goals(p, v),
             "shop" => self.shelf(p, v, room),
             "compare" => self.before(p, v, room),
-            _ => self.status(p, v),
+            _ => self.status(p, v, room),
         }
     }
 
@@ -356,6 +413,7 @@ impl Game for Pages {
 
     fn set_state(&mut self, _state: &str, _frame: u64) {
         self.land.reset();
+        self.original = None;
         self.picked = None;
     }
 

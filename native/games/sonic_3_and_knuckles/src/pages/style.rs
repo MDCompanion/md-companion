@@ -31,7 +31,7 @@ pub const STYLE: &str = "
 .s3 .taps button { flex: 1; }
 .s3 button.on, .s3 button.now { background: #0c4a22; border-color: #5dff8a; }
 .s3 button.wait { background: #5a2410; border-color: #ff9a5a; }
-.s3 .guardian { flex: none; display: flex; align-items: center; justify-content: space-between; gap: .5em; padding-top: calc(var(--mm) * 1); white-space: nowrap; }
+.s3 .guardian { flex: none; display: flex; flex-wrap: wrap; align-items: center;justify-content: space-between; gap: .5em; padding-top: calc(var(--mm) * 1); white-space: nowrap; }
 .s3 .guardian b { font-size: 1.6em; line-height: 1; color: #ffda58; }
 .s3.field { gap: calc(var(--mm) * 3); }
 .s3.field.wide { flex-direction: row; }
@@ -59,7 +59,7 @@ pub const STYLE: &str = "
 ";
 
 pub const LOOK: &str = "
-.themed .pp-nav .pp-name, .themed .pp-nav .pp-chev, .themed .pp-list button, .themed .pp-list button.on { font-size: var(--gs-body); border: 2px solid var(--gs-sky); border-radius: calc(var(--mm) * 1.4); frame: none; }
+.themed .pp-nav .pp-name, .themed .pp-nav .pp-chev, .themed .pp-list button, .themed .pp-list button.on { font-size: var(--gs-body); border: 2px solid var(--gs-sky); border-radius: 0; frame: none; }
 .themed .pp-list button.on { border-color: var(--gs-gold); color: var(--gs-text); }
 .look .s3 { line-height: 1.2; color: var(--gs-text); }
 .look .s3.status { color: var(--gs-gold); line-height: 1.4; }
@@ -70,6 +70,15 @@ pub const LOOK: &str = "
 .look .s3 .legend { color: var(--gs-text); }
 .look .s3 .guardian b, .look .s3 .counts b, .look .s3.gems p.lead { font-size: var(--gs-large); }
 .look .s3 .count b { font-size: calc(var(--gs-large) * 2); }
-.look .s3 i { font-size: calc(var(--mm) * 5.2); font-weight: bold; }
-.look .s3 .room { font-weight: bold; }
+.look .s3 i { font-family: game; font-size: calc(var(--mm) * 5.2); font-weight: bold; }
+.look .s3 .room { font-family: game; font-weight: bold; }
+.look .s3 button { background: transparent; color: var(--gs-text); border: 2px solid var(--gs-sky); border-radius: 0; }
+.look .s3 button.on { border-color: var(--gs-gold); color: var(--gs-gold); }
+.look .s3 button.now { border-color: #5dff8a; }
+.look .s3 button.wait { border-color: var(--gs-orange); }
+.look .s3 .heroes div, .look .s3 .counts div { border-color: var(--gs-sky); }
+.look .s3 .heroes .now { border-color: var(--gs-gold); background: transparent; }
+.look .s3 .heroes .now b, .look .s3 .shields .now { color: var(--gs-gold); }
+.look .s3 .count b { color: var(--gs-text); }
+.look .s3 .count b.rings, .look .s3 .guardian b, .look .s3 .counts b, .look .s3.moves b, .look .s3.gems p.lead { color: var(--gs-gold); }
 ";

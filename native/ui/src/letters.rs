@@ -16,10 +16,10 @@ pub struct PictureId(u32);
 /// One RGBA texture, filled from the top in rows of similar height (shelf packing).
 pub struct Atlas {
     /// Unique for each atlas, so that a painter knows whose pixels it holds.
-    #[cfg_attr(not(any(target_os = "android", target_os = "linux")), allow(dead_code))]
+    #[cfg_attr(not(any(target_os = "android", target_os = "linux", target_os = "windows")), allow(dead_code))]
     pub(crate) number: u32,
     /// A picture was repainted since a painter last checked: equal shapes may look different.
-    #[cfg_attr(not(any(target_os = "android", target_os = "linux")), allow(dead_code))]
+    #[cfg_attr(not(any(target_os = "android", target_os = "linux", target_os = "windows")), allow(dead_code))]
     pub(crate) repainted: bool,
     pub pixels: Vec<u8>,
     /// The rows changed since the last upload.
@@ -155,6 +155,13 @@ const EM: f32 = 10.0;
 /// The space between two words, in the game's pixels.
 const SPACE: f32 = 4.0;
 
+impl Look {
+    /// Font size at which a source pixel occupies one screen pixel.
+    pub fn em(&self) -> f32 {
+        if self.wide.is_empty() { EM } else { 2.0 * EM }
+    }
+}
+
 /// Characters that some games' fonts lack, drawn in the two-pixel strokes of such fonts.
 const MARKS: [(char, [u8; 8]); 7] = [
     ('/', [0x03, 0x06, 0x0c, 0x18, 0x30, 0x60, 0xc0, 0]),
@@ -202,19 +209,43 @@ impl GlyphCache {
                 (c, rows)
             };
             let all: Vec<_> = look.letters.iter().copied().chain(missing.map(own)).collect();
-            // Digits share the width of the widest, so that a number keeps its width when it changes.
+            // Digits share the width of the widest, so that a number keeps its width when it changes. A look with the
+            // accent "close-figures" sets them as close as its letters instead.
+            let close = look.accents.iter().any(|(name, _)| name == "close-figures");
             let digits = all.iter().filter(|(c, _)| c.is_ascii_digit());
             let widest = digits.map(|(_, rows)| ends(rows).1).max().unwrap_or(0) as f32;
+            // Leaning letters need more room between them, or their strokes run together.
+            let gap = if look.slant == [0; 8] { 1.0 } else { 2.0 };
             for (letter, rows) in &all {
                 let (first, end) = ends(rows);
                 let top = rows.iter().take_while(|r| **r == 0).count().min(15);
                 let high = 16 - top - rows.iter().rev().take_while(|r| **r == 0).count().min(15 - top);
-                let lit = |x: usize, y: usize| rows[top + y] >> (7 - first as usize - x) & 1 == 1;
-                let from = atlas.add((end - first) as usize, high, |x, y| [255, 255, 255, if lit(x, y) { 255 } else { 0 }]);
+                let slant = |y: usize| usize::from(look.slant.get(top + y).copied().unwrap_or(0));
+                let lean = (0..high).map(slant).max().unwrap_or(0);
+                let wide = (end - first) as usize;
+                let lit = |x: usize, y: usize| (0..wide).contains(&x.wrapping_sub(slant(y))) && rows[top + y] >> (7 - first as usize - (x - slant(y))) & 1 == 1;
+                let from = atlas.add(wide + lean, high, |x, y| [255, 255, 255, if lit(x, y) { 255 } else { 0 }]);
                 let up = top as f32 - base as f32;
-                // A letter starts at its first lit column; a digit keeps its offset.
-                let one = if letter.is_ascii_digit() { (from, [first as f32, up], widest + 1.0) } else { (from, [0.0, up], (end - first) as f32 + 1.0) };
+                // A letter starts at its first lit column; a digit of the common width keeps its offset.
+                let one = if letter.is_ascii_digit() && !close { (from, [first as f32, up], widest + gap) } else { (from, [0.0, up], (end - first) as f32 + gap) };
                 tiles.entry(*letter).or_insert(one);
+            }
+            // Two-tile cells already include the game's bearings and spacing. In particular a
+            // punctuation mark can advance just one tile without shrinking the rest of the font.
+            // A letter wider than sixteen dots goes on in the next entry.
+            for (n, &(letter, rows, advance)) in look.wide.iter().enumerate() {
+                if let Some(&(_, more, rest)) = look.wide.get(n + 1).filter(|next| next.0 == letter && advance == 16) {
+                    let row = |y: usize| u32::from(rows[y]) << 16 | u32::from(more[y]);
+                    let from = atlas.add(32, 16, |x, y| [255, 255, 255, if row(y) & (0x8000_0000 >> x) != 0 { 255 } else { 0 }]);
+                    tiles.entry(letter).or_insert((from, [0.0, -16.0], f32::from(advance + rest)));
+                    continue;
+                }
+                let from = if rows == [0; 16] {
+                    [0; 4]
+                } else {
+                    atlas.add(16, 16, |x, y| [255, 255, 255, if rows[y] & (0x8000u16 >> x) != 0 { 255 } else { 0 }])
+                };
+                tiles.entry(letter).or_insert((from, [0.0, -16.0], f32::from(advance)));
             }
             // Many games have capitals only, which then also serve as small letters.
             for small in 'a'..='z' {
@@ -242,6 +273,11 @@ impl GlyphCache {
     /// Index of a set of glyphs, made when first used.
     pub fn set(&mut self, game: bool, bold: bool, size: f32) -> u16 {
         let kind = if game && !self.tiles.is_empty() { Kind::Game } else { Kind::Plain { bold } };
+        // Tabs and page styles can request intermediate sizes. Measure and paint at the same whole scale.
+        let size = match &self.look {
+            Some(look) if kind == Kind::Game && !look.wide.is_empty() => (size / look.em()).floor().max(1.0) * look.em(),
+            _ => size,
+        };
         if let Some(at) = self.sets.iter().position(|s| s.kind == kind && s.size == size) {
             return at as u16;
         }
@@ -286,7 +322,7 @@ impl GlyphCache {
         let (kind, size) = (self.sets[set as usize].kind, self.sets[set as usize].size);
         let glyph = match (kind, self.tiles.get(&letter)) {
             (Kind::Game, Some(&(from, at, advance))) => {
-                let k = size / EM;
+                let k = size / self.look.as_ref().map_or(EM, Look::em);
                 Glyph { from, at: at.map(|n| n * k), size: [from[2] as f32 * k, from[3] as f32 * k], advance: advance * k }
             }
             (Kind::Game, None) if letter == ' ' => {

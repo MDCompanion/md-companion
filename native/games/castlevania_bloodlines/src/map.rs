@@ -271,7 +271,7 @@ impl View for Reader {
     fn read(&mut self, rom: &[u8], ram: &[u8], frame: u64) -> Seen {
         let status = status(ram, self.enemy);
         let part = part(ram, rom).filter(|_| status.on && has_sprite_layout(rom));
-        let guardians = if status.on { guardians(ram) } else { Vec::new() };
+        let guardians = if status.on { guardians(rom, ram) } else { Vec::new() };
         let choice = choosing(ram).filter(|_| !status.on);
         if choice.is_some() || !guardians.is_empty() {
             (self.busy, self.since) = (true, None);

@@ -46,7 +46,7 @@ pub struct StageMap<F> {
 impl<F: Facts> StageMap<F> {
     /// `ratio` is that of the screen; `run` any number, another one each time the program runs.
     pub fn new(facts: F, ratio: f32, run: u32) -> StageMap<F> {
-        let words = ["The map shows while you play a stage that scrolls.", "Drawing the stage…"];
+        let words = ["Maps appear in scrolling stages.", "Drawing the stage…"];
         StageMap { builder: Builder::new(facts, Pace::default(), run), view: MapView::new(ratio), playing: false, words }
     }
 

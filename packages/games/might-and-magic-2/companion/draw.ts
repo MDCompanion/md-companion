@@ -314,7 +314,7 @@ const div = (className: string, text = ""): HTMLDivElement => {
 export function drawJournal(host: HTMLElement, v: JournalView): void {
   host.replaceChildren();
   if (v.total === 0) {
-    host.textContent = "Nothing yet: every message the game shows is kept here, with its square.";
+    host.textContent = "No messages yet. Each one is saved with its map square.";
     return;
   }
   if (v.lines.length === 0) host.textContent = v.search ? `No line holds "${v.search}".` : "No line in this area yet.";

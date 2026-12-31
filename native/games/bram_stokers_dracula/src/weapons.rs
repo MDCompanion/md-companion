@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! The Weapons page, drawn pixel by pixel in our own letters.
+//! The Weapons page, measured and drawn in the letters the player chose.
 
 use crate::facts::Table;
 use crate::stage::{name_of, Arms, DAGGER, SWORD};
-use mdpages::sheet::{width, Sheet};
-use mdpages::ui::{Pen, SMALL_HIGH};
+use mdpages::sheet::Sheet;
+use mdpages::ui::{Look, Pen, SMALL_HIGH};
 use shared::Bytes;
 
 /// Pictures of the things to pick up, 32 x 32 in 16 tiles, down and then across, and the colours the stages give them.
@@ -54,11 +54,9 @@ pub fn pictures(rom: &[u8]) -> Pictures {
 }
 
 /// The biggest letters, up to `k`, at which the words fit into `wide`; `side` is how much of them lies left of `x`.
-fn words(s: &mut Sheet, text: &str, x: i32, y: i32, mut k: i32, rgb: u32, wide: i32, side: i32) {
-    while k > 1 && width(text, k) > wide {
-        k -= 1;
-    }
-    s.text(text, x - width(text, k) * side, y, k, rgb);
+fn words(s: &mut Sheet, text: &str, x: i32, y: i32, k: i32, rgb: u32, wide: i32, side: i32) {
+    let fit = s.fitting(text, wide, k);
+    s.text(text, x - s.width(text, fit) * side, y, fit, rgb);
 }
 
 /// A thing's picture about a middle, as large as fits in whole pixels, without the empty rows and columns round it.
@@ -83,10 +81,18 @@ fn mark(s: &mut Sheet, art: &Pictures, kind: i32, x: f32, y: f32, size: f32) {
 
 /// The Weapons page: the missile weapon in hand with what is left of it, the blade, and what each of the five missile
 /// weapons does. `unit` is the layout unit in screen pixels.
-pub fn draw(pen: &mut Pen, game: &Arms, feared: i32, guardian: bool, art: &Pictures, unit: f32) {
-    let s = &mut Sheet::new(pen, BACK as u32);
-    let (white, gold, green, red) = (WHITE as u32, GOLD as u32, GREEN as u32, RED as u32);
-    let word = ((unit * 0.5).round() as i32).max(1);
+pub fn draw(pen: &mut Pen, game: &Arms, feared: i32, guardian: bool, art: &Pictures, unit: f32, look: Option<&Look>) {
+    let themed = look.is_some();
+    let rgb = |[r, g, b, _]: [u8; 4]| u32::from_be_bytes([0, r, g, b]);
+    let (back, white, gold, red) = match look {
+        Some(l) => (rgb(l.back), rgb(l.text), rgb(l.palette[7]), rgb(l.palette[2])),
+        None => (BACK as u32, WHITE as u32, GOLD as u32, RED as u32),
+    };
+    let green = GREEN as u32;
+    let held = if themed { back } else { 0x33200a };
+    let s = &mut Sheet::dressed(pen, back, look);
+    // The prompt's capitals are ten pixels high. Aim for a whole two dots per pixel on the handheld.
+    let word = ((unit * if themed { 0.37 } else { 0.5 }).round() as i32).max(1);
     let head = ((unit * 0.8).round() as i32).max(1);
     let px = |units: f32| (units * unit).round() as i32;
     let frame = |s: &mut Sheet, at: [i32; 4], back: u32, rim: u32| {
@@ -100,7 +106,7 @@ pub fn draw(pen: &mut Pen, game: &Arms, feared: i32, guardian: bool, art: &Pictu
     let top = [pad, pad, w, high];
     let low = game.left <= 3;
     let has = game.missile > 0;
-    frame(s, top, 0x33200a, if has && !low { gold } else { red });
+    frame(s, top, held, if has && !low { gold } else { red });
     let size = (high as f32 * 0.85).min(24.0 * unit);
     let at = pad as f32 + 2.0 * unit + size / 2.0;
     mark(s, art, if has { game.missile } else { game.sword }, at, pad as f32 + high as f32 / 2.0, size);
@@ -113,14 +119,20 @@ pub fn draw(pen: &mut Pen, game: &Arms, feared: i32, guardian: bool, art: &Pictu
     words(s, name, left, row(1, 0), head, white, wide, 0);
     let count = if has { format!("{} left", game.left) } else { game.none.to_string() };
     words(s, &count, left, row(2, SMALL_HIGH * head), head, if has && !low { gold } else { red }, wide, 0);
-    let blade = format!("{}: never runs out", name_of(game.sword));
+    let sep = if themed { "" } else { ":" };
+    let blade = format!("{}{sep} never runs out", name_of(game.sword));
     words(s, &blade, left, row(3, 2 * SMALL_HIGH * head), word, white, wide, 0);
     // What picking one up means.
     let foot = (2 * SMALL_HIGH * word) as f32 + 1.5 * unit;
     let under = s.h - pad;
     let first = (under as f32 - foot).round() as i32;
-    words(s, "Hold Down on a weapon to pick it up. You get ten,", pad, first, word, white, w, 0);
-    words(s, "and it replaces the missiles you carry.", pad, under - SMALL_HIGH * word, word, white, w, 0);
+    let (take, replace) = if themed {
+        ("Hold Down on a weapon to pick it up", "Ten shots replace your missiles")
+    } else {
+        ("Hold Down on a weapon to pick it up. You get ten,", "and it replaces the missiles you carry.")
+    };
+    words(s, take, pad, first, word, white, w, 0);
+    words(s, replace, pad, under - SMALL_HIGH * word, word, white, w, 0);
     // All five.
     let from = pad + high + pad;
     let each = ((under - pad - from) as f32 - foot) / ORDER.len() as f32;
@@ -130,7 +142,7 @@ pub fn draw(pen: &mut Pen, game: &Arms, feared: i32, guardian: bool, art: &Pictu
         let mine = kind == game.missile;
         let best = kind == feared;
         if mine || best {
-            frame(s, [pad, y, w, tall], if best { 0x0c2a18 } else { 0x33200a }, if best { green } else { gold });
+            frame(s, [pad, y, w, tall], if best && !themed { 0x0c2a18 } else { held }, if best { green } else { gold });
         }
         let at = pad as f32 + 7.0 * unit;
         mark(s, art, kind, at, y as f32 + tall as f32 / 2.0, (tall as f32).min(11.0 * unit));
@@ -141,10 +153,29 @@ pub fn draw(pen: &mut Pen, game: &Arms, feared: i32, guardian: bool, art: &Pictu
         let colour = if best { green } else if mine { gold } else { white };
         words(s, name_of(kind), x, line, word, colour, room * 2 / 5, 0);
         if best {
-            let words_of = if guardian { "Best on this guardian" } else { "Best on the next guardian" };
-            words(s, words_of, pad + w - px(2.0), line, word, green, room * 31 / 50, 1);
+            let (bonus, ink) = match (guardian, mine, game.left) {
+                (false, _, _) => ("Best on the next guardian", green),
+                (true, true, 1..=10) => ("Double damage - ready", green),
+                (true, true, 0) => ("Double damage - empty", red),
+                (true, false, 0..=10) if ORDER.contains(&game.missile) || (!has && game.left == 0) => {
+                    ("Double damage - not held", red)
+                }
+                _ => ("Best on this guardian", green),
+            };
+            if themed {
+                let space = room - s.width(name_of(kind), word) - px(2.0);
+                words(s, &bonus.replace(" - ", "  "), pad + w - px(2.0), line, word, ink, space, 1);
+            } else {
+                words(s, bonus, pad + w - px(2.0), line, word, ink, room * 31 / 50, 1);
+            }
         }
         let line = (y as f32 + 2.0 * space + (SMALL_HIGH * word) as f32).round() as i32;
-        words(s, DOES.get(kind).copied().unwrap_or(""), x, line, word, white, room, 0);
+        let action = match (themed, kind) {
+            (true, 2) => "Lobbed far then bursts into four",
+            (true, 3) => "Straight and fires again fastest",
+            (true, 6) => "Five pellets spread in flight",
+            _ => DOES.get(kind).copied().unwrap_or(""),
+        };
+        words(s, action, x, line, word, white, room, 0);
     }
 }

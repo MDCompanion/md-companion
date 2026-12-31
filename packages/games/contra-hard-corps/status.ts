@@ -78,9 +78,9 @@ export function status(ram: Uint8Array): StatusView {
   // Ending the game on the continue screen sets the stage back before the step changes.
   const ended = (step === 0x0f || step === 0x10) && stage === STAGE_MENUS;
   if (ram[DEMO] !== 0 || !IN_GAME.has(step) || stage === 0 || ended) {
-    return { scene: "other", note: "Title or demo: start a game to see each player." };
+    return { scene: "other", note: "Start a game to see each player." };
   }
-  if (stage === STAGE_MENUS) return { scene: "other", note: "The status shows when the stage starts." };
+  if (stage === STAGE_MENUS) return { scene: "other", note: "Enter a stage." };
   const players = [player(ram, 1), player(ram, 2)].filter((p): p is PlayerStatus => p !== null);
   if (players.length === 0) return { scene: "other", note: "Out of lives." };
   return { scene: "play", players, continues: Math.max(0, u16(ram, RAM.continuesWord) - 1) };

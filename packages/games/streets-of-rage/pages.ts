@@ -107,7 +107,7 @@ const table = (...rows: HTMLElement[]): HTMLElement => {
   t.append(...rows);
   return t;
 };
-const WAIT = "This page fills when a one-player street starts.";
+const WAIT = "Enter a one-player stage.";
 
 function pages<S>(status: PagePanel<S>, sheet: Sheet): PagePanel<View<S>>[] {
   return [
@@ -119,7 +119,7 @@ function pages<S>(status: PagePanel<S>, sheet: Sheet): PagePanel<View<S>>[] {
         const b = box(root, street?.foes ?? null, size);
         if (!b) return;
         if (!street) return void b.append(el("p", "", WAIT));
-        if (!street.foes.length) return void b.append(el("p", "", "Nobody on the screen."));
+        if (!street.foes.length) return void b.append(el("p", "", "No enemies in sight."));
         for (const f of street.foes) {
           const row = el("div", f.guardian ? "foe big" : "foe", "");
           const bar = el("progress", "");

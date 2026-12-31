@@ -11,10 +11,11 @@ pub static GAME: Game = Game {
         ("A", "Choose a beast"),
         ("B", "Thunder"),
         ("C", "Jump"),
-        ("X", "Dragon Frye"),
-        ("Y", "Ball O’ Fire"),
-        ("Z", "Thunder Raven"),
-        ("Mode", "Boomerang Lizard"),
+        // "+": the app's own button, which the game never reads.
+        ("X", "+Dragon Frye"),
+        ("Y", "+Ball O’ Fire"),
+        ("Z", "+Thunder Raven"),
+        ("Mode", "+Boomerang Lizard"),
     ]),
     touch_names: Table(&[
         ("A", "A"),

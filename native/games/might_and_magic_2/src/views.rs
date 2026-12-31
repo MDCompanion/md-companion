@@ -8,7 +8,7 @@
 use crate::codex::{codex_section, codex_view, CodexSources, CodexView};
 use crate::flags::flag_set;
 use crate::foes::{battle_view, bestiary_view, foe_level, gear_view, read_tables, Bestiary, BattleView, BestiaryView, Foe, GearView, Tables};
-use crate::gear::{blow_odds, compare_view, focus_of, Counters, Focus, GearSource, MmCompare};
+use crate::gear::{blow_odds, compare_view, focus_of, At, Counters, Focus, GearSource, MmCompare};
 use crate::layout::{layout_view, LayoutView};
 use crate::mend::{marked, mend_automap, mend_hirelings, open_record, way_before};
 use crate::panels::{area_of, automap_mode, calendar_of, is_demo, on_map, party_view, plain_words, whole, Automap, AutomapView, MemberView, Square};
@@ -68,12 +68,15 @@ say::fields!(Settings {
     codex_query, codex_entry
 });
 
+/// The most letters of a search: typing stops here, and kept words are cut to it.
+pub(crate) const SEARCH_MOST: usize = 40;
+
 impl Settings {
     /// Settings from a saved record. An unknown value becomes its default.
     pub fn from(saved: &Value) -> Self {
         let text = |name: &str| saved[name].as_str();
         let on = |name: &str| saved[name] == true || text(name) == Some("on");
-        let words = |name: &str| plain_words(text(name).unwrap_or(""), 40);
+        let words = |name: &str| plain_words(text(name).unwrap_or(""), SEARCH_MOST);
         let number = |name: &str, least: i32, none: i32| whole(&saved[name]).filter(|n| (least..256).contains(n)).unwrap_or(none);
         Settings {
             automap: automap_mode(text("automap")),
@@ -508,6 +511,7 @@ impl Companion {
             ram,
             town: area_of(ram),
             day: calendar_of(ram).map_or(1, |c| c.0),
+            inventory_visible: self.settings.compare,
             told: self.settings.secrets,
         };
         compare_view(&source, self.focus)
@@ -663,6 +667,10 @@ impl Follow for Reader {
 
     fn jumped(&mut self, at: Frame, name: &str) {
         if let Some(c) = &mut self.0 {
+            // The recipient cursor alone cannot identify the item after a load or rewind.
+            if matches!(c.focus, Some(Focus { at: At::Sheet { doing: "Trade", .. }, .. })) {
+                c.focus = None;
+            }
             c.watch.jumped(at, name);
             c.bestiary.jumped();
         }

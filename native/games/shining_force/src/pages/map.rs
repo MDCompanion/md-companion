@@ -31,7 +31,7 @@ fn slot_name(s: Sight, f: &Field, slot: i32) -> String {
 pub fn turn_line(s: Sight, f: &Field, most: usize) -> Option<String> {
     let names: Vec<String> = f.turns.iter().take(most).map(|&slot| slot_name(s, f, slot)).collect();
     let (now, next) = names.split_first()?;
-    let more = if f.turns.len() > most { ", …" } else { "" };
+    let more = if f.turns.len() > most { ", ..." } else { "" };
     Some(if next.is_empty() { format!("Now {now}, last this round") } else { format!("Now {now}, then {}{more}", next.join(", ")) })
 }
 

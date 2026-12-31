@@ -5,6 +5,7 @@
 
 extern crate alloc;
 
+pub mod addon;
 pub mod cartridge;
 pub mod cells;
 pub mod div_timing;

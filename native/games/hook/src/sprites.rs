@@ -27,8 +27,8 @@ pub const USED: i32 = 0x8862;
 const COUNT: usize = 64;
 const OWN: usize = 16;
 const PICTURE: i32 = 0x8322;
-const X: i32 = 0x8ca2;
-const Y: i32 = 0x8da2;
+pub(crate) const X: i32 = 0x8ca2;
+pub(crate) const Y: i32 = 0x8da2;
 /// Lines between a piece's place and the chip's.
 const RISE: i32 = 11;
 /// The room goes by its height, not its length ($1A7FA); the edges things are woken at ($73BC).

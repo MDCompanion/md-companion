@@ -18,13 +18,13 @@ use std::time::Duration;
 
 /// The largest file that is written or read, far more than the saves of all games.
 const MOST: u64 = if cfg!(test) { 1 << 20 } else { 1 << 30 };
-const TOO_LARGE: &str = "all of it is more than the 1 GB one file may hold";
+const TOO_LARGE: &str = "the backup exceeds 1 GB";
 /// How long to wait for pending writes: they belong in an export, and must not overwrite what an import brings.
 const PATIENCE: Duration = Duration::from_secs(10);
 /// How often an export begins again because a save changed meanwhile.
 const TRIES: usize = 3;
-const MISSING: &str = "A save from just before could not be written on this device yet, so it is not in the file.";
-const WAITS: &str = "a save from just before could not be written yet. Free some space and try again.";
+const MISSING: &str = "A recent save couldn't be written and is missing.";
+const WAITS: &str = "a recent save is still pending. Free space and try again.";
 /// The most games named in one message.
 const NAMED: usize = 8;
 
@@ -121,12 +121,12 @@ fn write(keeper: &Keeper, settings: &Settings, title: Title, open: &dyn Fn(How) 
             if read.files.len() != written.count {
                 return Err(Failed::Other("not every save is in the file".into()));
             }
-            let damaged = || format!("Damaged or not to be read here, and so not in the file: saves of {}.", games(&written.left_out, title));
+            let damaged = || format!("Skipped damaged or unreadable saves for {}.", games(&written.left_out, title));
             let lines = [waits.then(|| MISSING.to_string()), (!written.left_out.is_empty()).then(damaged)];
             return Ok((written.count, lines.into_iter().flatten().collect::<Vec<_>>().join(" ")));
         }
     }
-    Err(Failed::Other("your saves changed all the while. Try again".into()))
+    Err(Failed::Other("saves changed during export. Try again".into()))
 }
 
 /// Flushes the file to its storage, so that a memory card can be removed once the player is told.
@@ -145,22 +145,22 @@ fn is_empty(shell: &dyn Shell, place: &str) -> bool {
 /// The export when no private file could be made: straight into the player's file, if that is empty.
 pub fn export_unprepared(shell: &dyn Shell, keeper: &Keeper, settings: &Settings, place: &str, title: Title, why: Failed) -> String {
     let why = match why {
-        Failed::Other(why) => return format!("The export did not work: {why}. The file you chose is as it was."),
+        Failed::Other(why) => return format!("Export failed: {why}. Existing file unchanged."),
         Failed::File(why) => why,
     };
     if !is_empty(shell, place) {
-        return format!("There is too little room on this device to prepare the export ({why}). The file you chose is as it was. Export to a new file name instead.");
+        return format!("Not enough space for export ({why}). Existing file unchanged. Export to a new file name.");
     }
     match write(keeper, settings, title, &|how| shell.open(place, how)) {
         Ok((count, lacks)) if lacks.is_empty() => format!("Exported {} and your settings.", saves(count)),
-        Ok((count, lacks)) => format!("Not everything is in the file. Exported {} and your settings. {lacks}", saves(count)),
+        Ok((count, lacks)) => format!("Backup incomplete. Exported {} and your settings. {lacks}", saves(count)),
         Err(Failed::File(why)) => not_complete(why),
         Err(Failed::Other(why)) => not_complete(why),
     }
 }
 
 fn not_complete(why: impl std::fmt::Display) -> String {
-    format!("The export did not work, and its file is not complete: {why}")
+    format!("Export failed. Backup incomplete: {why}")
 }
 
 /// Copies the backup to the player's file. `anyway`: the player agreed that an incomplete one may replace the file there.
@@ -188,18 +188,30 @@ pub struct Taken {
     saves: usize,
     /// Newer saves here stayed.
     stayed: bool,
+    /// The games with a save that the import left alone, because it changed here while the player was being asked.
+    changed: Option<String>,
     pub settings: BTreeMap<String, String>,
 }
 
 impl Taken {
     pub fn said(&self) -> String {
-        let stayed = if self.stayed { " The newer ones here stayed." } else { "" };
-        match self.saves {
-            0 if self.stayed => "The newer saves here stayed. The file's settings were taken over.".into(),
-            0 => "Every save in the file was here already. Its settings were taken over.".into(),
-            1 => format!("1 save was taken in, and the settings.{stayed}"),
-            n => format!("{n} saves were taken in, and the settings.{stayed}"),
+        let mut parts = Vec::new();
+        if self.saves > 0 {
+            parts.push(format!("Imported {}.", saves(self.saves)));
         }
+        if self.stayed {
+            parts.push("Kept newer saves.".into());
+        }
+        if let Some(games) = &self.changed {
+            parts.push(format!("Not replaced because the save here is newer or changed meanwhile: {games}."));
+        }
+        if parts.is_empty() {
+            parts.push("No saves changed.".into());
+        }
+        if self.settings.keys().any(|key| key.starts_with("sfp.") || key.starts_with("psc.")) {
+            parts.push("Imported settings.".into());
+        }
+        parts.join(" ")
     }
 }
 
@@ -283,41 +295,45 @@ pub fn take_in(keeper: &Keeper, waiting: Waiting, title: Title, replace: bool) -
     let stayed = !replace && !waiting.coming.newer().is_empty();
     let mut store = keeper.store();
     match waiting.coming.take_in(&mut store, replace) {
-        Ok(saves) => Ok(Taken { saves, stayed, settings: waiting.settings }),
+        Ok((saves, changed)) => {
+            drop(store);
+            let changed = (!changed.is_empty()).then(|| games(&changed, title));
+            Ok(Taken { saves, stayed, changed, settings: waiting.settings })
+        }
         Err(Stopped::Unchanged(why)) => Err(failed(no_room(&why))),
-        Err(Stopped::HalfWay(why)) => Err(format!("The import stopped half way: a save {why}. {}", not_back(store.held(), title))),
+        Err(Stopped::HalfWay(why)) => Err(format!("Import stopped partway: a save {why}. {}", not_back(store.held(), title))),
     }
 }
 
 /// The message for the player while `Store::holds`.
 pub fn not_back<'a>(held: impl Iterator<Item = &'a str>, title: Title) -> String {
     let games = listed(held.map(|id| if id.is_empty() { "every game".into() } else { title(id) }).collect());
-    format!("The saves it replaced are not all back yet, and until then nothing is saved over them. Free some space, then open the game: {games}.")
+    format!("Some saves still need restoring. Overwrites are blocked. Free space and reopen {games}.")
 }
 
 /// Puts back what the last import replaced.
 pub fn undo(keeper: &Keeper, title: Title) -> String {
     if !keeper.flush(PATIENCE) {
-        return format!("The import was not undone: {WAITS}");
+        return format!("Couldn't undo import: {WAITS}");
     }
     let undone = match carry::undo_import(&mut keeper.store()) {
         Ok(undone) => undone,
-        Err(why) => return format!("Not every save is back: {}", no_room(&why)),
+        Err(why) => return format!("Restore incomplete: {}", no_room(&why)),
     };
     let mut said = match undone.back {
         0 => String::new(),
-        1 => "1 save is as it was before the import. ".into(),
-        n => format!("{n} saves are as they were before the import. "),
+        1 => "Restored 1 save. ".into(),
+        n => format!("Restored {n} saves. "),
     };
     if !undone.beside.is_empty() {
-        said += "You have played on since. That stays, and the saves from before go to free state slots when you open the game: ";
+        said += "Kept later progress. Open these games to put earlier saves in free slots: ";
         said += &format!("{}. ", games(&undone.beside, title));
     }
     if !undone.waiting.is_empty() {
-        said += "There is no free state slot for saves from before. Open the game, free some, then undo the import again: ";
+        said += "Free state slots in these games, then undo the import again: ";
         said += &format!("{}. ", games(&undone.waiting, title));
     }
-    if said.is_empty() { "Every save is as it was before the import already.".into() } else { said.trim_end().into() }
+    if said.is_empty() { "No saves needed restoring.".into() } else { said.trim_end().into() }
 }
 
 #[cfg(test)]
@@ -399,6 +415,15 @@ pub(crate) mod tests {
     const SLOT: &str = "save/dune/state0.bin";
 
     #[test]
+    fn import_message_counts_other_saves_and_names_imported_settings() {
+        let settings = BTreeMap::from([("sfp.zoom".into(), "2".into())]);
+        let mut taken = Taken { saves: 0, stayed: true, changed: None, settings };
+        assert_eq!(taken.said(), "Kept newer saves. Imported settings.");
+        taken.saves = 2;
+        assert_eq!(taken.said(), "Imported 2 saves. Kept newer saves. Imported settings.");
+    }
+
+    #[test]
     fn an_incomplete_backup_says_so_and_takes_no_whole_ones_place() {
         let (files, at, full) = device("incomplete");
         let here = keeper(&at, &full);
@@ -423,12 +448,39 @@ pub(crate) mod tests {
         let waiting = read(&files, &here, "first.json").unwrap();
         assert_eq!(waiting.newer(&name).unwrap(), name("dune"));
         let taken = take_in(&here, waiting, &name, false).unwrap();
-        assert_eq!(taken.said(), "The newer saves here stayed. The file's settings were taken over.");
+        assert_eq!(taken.said(), "Kept newer saves.");
         assert_eq!(here.get(SLOT, None).unwrap().unwrap().bytes, [2; 64]);
-        assert_eq!(import(&files, &here, "first.json", true).unwrap().said(), "1 save was taken in, and the settings.");
+        assert_eq!(import(&files, &here, "first.json", true).unwrap().said(), "Imported 1 save.");
         assert_eq!(here.get(SLOT, None).unwrap().unwrap().bytes, [1; 64]);
-        assert_eq!(undo(&here, &name), "1 save is as it was before the import.");
+        assert_eq!(undo(&here, &name), "Restored 1 save.");
         assert_eq!(here.get(SLOT, None).unwrap().unwrap().bytes, [2; 64]);
+    }
+
+    #[test]
+    fn a_save_that_changed_while_the_player_was_asked_is_named() {
+        let (files, at, full) = device("meanwhile");
+        let here = keeper(&at, &full);
+        let other = "save/starflight/state0.bin";
+        for key in [SLOT, other] {
+            here.keep(key, vec![1; 64], None);
+        }
+        std::fs::write(at.join("whole.json"), "").unwrap();
+        export_to(&files, &here, "whole.json", false).unwrap();
+        for key in [SLOT, other] {
+            here.keep(key, vec![2; 64], None);
+        }
+        let waiting = read(&files, &here, "whole.json").unwrap();
+        here.keep(SLOT, vec![3; 64], None);
+        let said = take_in(&here, waiting, &name, true).unwrap().said();
+        let left = format!("Not replaced because the save here is newer or changed meanwhile: {}.", name("dune"));
+        assert_eq!(said, format!("Imported 1 save. {left}"));
+        assert_eq!(here.get(SLOT, None).unwrap().unwrap().bytes, [3; 64]);
+        assert_eq!(here.get(other, None).unwrap().unwrap().bytes, [1; 64]);
+
+        // Without another save to import, it doesn't say that no save changed.
+        let waiting = read(&files, &here, "whole.json").unwrap();
+        here.keep(SLOT, vec![4; 64], None);
+        assert_eq!(take_in(&here, waiting, &name, true).unwrap().said(), left);
     }
 
     #[test]
@@ -441,13 +493,13 @@ pub(crate) mod tests {
         }
         assert_eq!(export_to(&files, &here, "whole.json", false).unwrap(), "Exported 2 saves and your settings.");
         let there = keeper(&at.join("there"), &full);
-        assert_eq!(import(&files, &there, "whole.json", false).unwrap().said(), "2 saves were taken in, and the settings.");
+        assert_eq!(import(&files, &there, "whole.json", false).unwrap().said(), "Imported 2 saves.");
         assert!((0..2).all(|n| there.get(&format!("save/dune/state{n}.bin"), None).unwrap().unwrap().bytes == state(n)));
 
         // One more is too much for a file: the export does not begin, and an import of a file that large is refused.
         here.keep("save/dune/state2.bin", state(2), None);
         let said = export_to(&files, &here, "whole.json", false).unwrap_err();
-        assert!(said.starts_with("The export did not work") && said.contains(TOO_LARGE), "{said}");
+        assert!(said.starts_with("Export failed") && said.contains(TOO_LARGE), "{said}");
         assert!(import(&files, &there, "whole.json", false).is_ok());
         let mut large = std::fs::read(at.join("whole.json")).unwrap();
         large.resize(MOST as usize + 1, b' ');
@@ -472,13 +524,13 @@ pub(crate) mod tests {
         fs::write(at.join("new.json"), "").unwrap();
         assert_eq!(export_to(&files, &here, "new.json", false).unwrap_err(), "Exported 1 save and your settings.");
         let there = keeper(&at.join("there"), &Arc::default());
-        assert_eq!(import(&files, &there, "new.json", false).unwrap().said(), "1 save was taken in, and the settings.");
+        assert_eq!(import(&files, &there, "new.json", false).unwrap().said(), "Imported 1 save.");
         // A save that waits for room is not in the file.
         full.store(true, Ordering::SeqCst);
         here.keep(SLOT, vec![2; 64], None);
         fs::write(at.join("later.json"), "").unwrap();
         let said = export_to(&files, &here, "later.json", false).unwrap_err();
-        assert_eq!(said, format!("Not everything is in the file. Exported 1 save and your settings. {MISSING}"));
+        assert_eq!(said, format!("Backup incomplete. Exported 1 save and your settings. {MISSING}"));
     }
 
     #[test]
@@ -486,7 +538,7 @@ pub(crate) mod tests {
         let (files, at, _, here) = without_room("older");
         fs::write(at.join("old.json"), "an older backup").unwrap();
         let said = export_to(&files, &here, "old.json", true).unwrap_err();
-        assert!(said.contains("too little room") && said.contains("is as it was") && said.contains("new file name"), "{said}");
+        assert!(said.contains("Not enough space") && said.contains("Existing file unchanged") && said.contains("new file name"), "{said}");
         assert_eq!(fs::read(at.join("old.json")).unwrap(), b"an older backup");
     }
 }

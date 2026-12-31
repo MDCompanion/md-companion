@@ -12,7 +12,7 @@ use shared::ecco::{move_meters, Ecco, BLOCK, SCREEN_HEIGHT, SCREEN_WIDTH};
 use shared::Bytes;
 use widescreen::{Machine, Round};
 
-const MAP: blocks::Level = blocks::Level { planes: [0xdcc6, 0xdcf0], table: 0xdd1a, pictures: 0xa568 };
+const MAP: blocks::Level = blocks::Level { base: shared::ecco::WORK, planes: [0xdcc6, 0xdcf0], table: 0xdd1a, pictures: 0xa568 };
 /// The level's number, a byte: 0 at the title.
 pub const LEVEL: i32 = 0xa7d0;
 /// This level scrolls plane B by lines.

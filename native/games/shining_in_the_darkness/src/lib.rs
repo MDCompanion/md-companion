@@ -4,6 +4,7 @@
 //!
 //! No widescreen: the game draws its view of the labyrinth at one fixed size.
 
+pub mod added;
 pub mod battle;
 pub mod companion;
 pub mod compare;
@@ -37,7 +38,7 @@ static PAGES: Pages = Pages {
     rows: &[THEME, HELPER, options::LAYOUT, options::NAMES, options::WAY, options::WALLS, options::CHESTS, options::VIEW],
     squares: Squares { left: false, top: false },
     open: |with| {
-        let game = pages::Pages::new(&with.kept);
+        let game = pages::Pages::new(&with.kept).with_rom(with.rom);
         with.show(game)
     },
     earlier: Some(options::earlier),

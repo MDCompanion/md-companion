@@ -13,7 +13,7 @@ mod tables;
 
 use mdpages::map::MapView;
 use mdpages::ui::{Gesture, Land, Look, Page};
-use mdpages::{Act, Console, Entry, Game, Kept, Room, Shelf, Style, Wanted};
+use mdpages::{Act, Console, Entry, Game, Kept, Now, Room, Shelf, Style, Wanted};
 use read::{Guide, Reader, Seen};
 use shared::lookwatch::LookWatch;
 use shared::pages::button_names;
@@ -49,7 +49,9 @@ pub struct Pages {
     reader: Reader,
     seen: Option<Seen>,
     changed: bool,
-    look: LookWatch,
+    /// The cartridge's look. In a version that keeps it elsewhere `watch` reads it from the running game.
+    look: Option<Look>,
+    watch: LookWatch,
     food: Vec<(i32, Vec<&'static str>)>,
     wraps: Vec<land::Picture>,
     shapes: Vec<u8>,
@@ -89,7 +91,8 @@ impl Pages {
             reader,
             seen: None,
             changed: false,
-            look: look::watch(kept),
+            look: look::from_rom(rom),
+            watch: look::watch(kept),
             food: read::food_rows(rom),
             wraps: land::wrappings(rom),
             shapes: land::shapes(rom),
@@ -117,24 +120,45 @@ impl Game for Pages {
     const STYLE: Style = Style { sheets: &[style::STYLE], letters: [5.2, 6.4], look: &[style::LOOK] };
 
     fn after_frame(&mut self, c: &Console, kept: &mut Kept) {
-        self.look.after_frame(c);
-        if c.frame % EVERY == EVERY - 1 {
+        if self.look.is_none() {
+            self.watch.after_frame(c);
+        }
+        let rewound = self.reader.records.begin_frame(c.frame);
+        if rewound || c.frame % EVERY == EVERY - 1 {
             self.update(c.rom, c.ram, c.frame);
             let buttons = button_names(kept);
             self.changed |= buttons != self.buttons;
             self.buttons = buttons;
         }
-        if c.frame % SAVE_EVERY < EVERY {
+        if rewound || c.frame % SAVE_EVERY < EVERY {
             self.reader.records.save(kept);
         }
     }
 
+    fn set_state(&mut self, _: &str, _: u64) {
+        self.reader.records.load();
+    }
+
     fn look(&self) -> Option<&Look> {
-        self.look.look()
+        self.look.as_ref().or(self.watch.look())
     }
 
     fn changed(&mut self) -> bool {
         std::mem::take(&mut self.changed)
+    }
+
+    fn added_now(&self, key: &str) -> Now {
+        let chosen = |on: bool| Now::Chosen(if on { "On" } else { "Off" }.into());
+        let guide = self.reader.guide;
+        match key {
+            "secrets" => chosen(guide.secrets),
+            "inside" => chosen(guide.inside),
+            "above" => chosen(guide.above),
+            "zero" => chosen(guide.zero),
+            "track" => chosen(self.track),
+            "levels" => Now::Chosen(self.reader.look.map_or_else(|| "Your level".into(), draw::level_name)),
+            _ => Now::Unknown,
+        }
     }
 
     fn entries(&self) -> Vec<Entry> {

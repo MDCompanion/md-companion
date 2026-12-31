@@ -9,6 +9,7 @@ pub use pages::SAVES;
 pub use screens::Saved;
 
 use self::pages::{following, Paged};
+use crate::find::Inserted;
 use crate::follow;
 use crate::games::{FACTS, GAMES};
 use crate::marks;
@@ -25,7 +26,7 @@ use mdprogram::keeper::Keeper;
 use mdprogram::keys::{Keymap, Places, System, KEPT_PAD};
 use mdprogram::rewind::{self, Rewind};
 use mdprogram::rom::{Console, Copy};
-use mdprogram::saves::{not_read, step_slot, Moment, Now, Place, Playing, Read, Reason, Saves, Say, NOT_TAKEN, OTHER_COPY_ASK};
+use mdprogram::saves::{disc_copy, not_read, step_slot, Moment, Now, Place, Playing, Read, Reason, Saves, Say, NOT_TAKEN, OTHER_COPY_ASK};
 use mdprogram::settings::{Device, GameTraits, Settings};
 use mdprogram::store::Trouble;
 use mdprogram::tweaks::Tweak;
@@ -37,7 +38,7 @@ use shared::touch::{Playing as InConsole, Touch};
 use shared::{LookOut, Module, Said};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use widescreen::{Asked, Machine, Seen, Spot};
+use widescreen::{Asked, Machine, OwnPiece, Seen, Spot};
 
 const LINE_CLOCKS: f64 = 3420.0;
 /// Frames after the game's last write to battery RAM, and after the first, when it is written to its file.
@@ -54,7 +55,7 @@ const LONGEST_OPENING: u64 = 2000;
 const WORTH: u64 = 1800;
 /// Frames that the world map must be shown, or gone, before the zoom changes.
 const TURNS: u32 = 4;
-const STOPPED: &str = "The game has stopped. Reset it to go on.";
+const STOPPED: &str = "Game stopped. Reset to continue.";
 
 /// The settings that play depends on, read again after a change.
 struct Choices {
@@ -69,6 +70,8 @@ struct Choices {
     quiet: bool,
     slot: u8,
     view: PictureSettings,
+    /// The zoom of the game's status and speech where they have a size of their own; 0 is Auto.
+    own_size: i32,
     displays_at_edges: bool,
     sprite_limit: bool,
     hide_unseen: bool,
@@ -105,6 +108,7 @@ impl Choices {
                 tv: get("shape") == "tv",
                 whole: get("scaling") == "whole",
             },
+            own_size: number("hudZoom") as i32,
             displays_at_edges: if game.panel_at_right { get("panelright") == "on" } else { get("panels") != "middle" },
             sprite_limit: get("sprites") != "all",
             hide_unseen: get("unexplored") == "off",
@@ -121,6 +125,8 @@ impl Choices {
 /// A copy of the last picture, because the console draws the next one over its own.
 #[derive(Clone, Default)]
 struct Shown {
+    /// `Picture::part`, when only that part was copied.
+    part: Option<[usize; 4]>,
     width: usize,
     height: usize,
     dots: Vec<u8>,
@@ -130,25 +136,43 @@ struct Shown {
 }
 
 impl Shown {
-    /// Copies the picture. False when it is the same one: then nothing has to go to the screen.
-    fn take(&mut self, image: &Image) -> bool {
-        let same = (self.width, self.height) == (image.width, image.height)
-            && self.dots == image.dots
-            && self.second == image.second
-            && self.rows == image.rows
-            && self.palettes == image.palettes;
+    /// Copies the picture, or only `part` of it, which lies inside it. False when it is the same one: then nothing has
+    /// to go to the screen.
+    fn take(&mut self, image: &Image, part: Option<[usize; 4]>) -> bool {
+        let Some([x, y, width, height]) = part else {
+            let same = self.part.is_none()
+                && (self.width, self.height) == (image.width, image.height)
+                && self.dots == image.dots
+                && self.second == image.second
+                && self.rows == image.rows
+                && self.palettes == image.palettes;
+            if !same {
+                (self.part, self.width, self.height) = (None, image.width, image.height);
+                image.dots.clone_into(&mut self.dots);
+                image.second.clone_into(&mut self.second);
+                image.rows.clone_into(&mut self.rows);
+                image.palettes.clone_into(&mut self.palettes);
+            }
+            return !same;
+        };
+        let cut = |dots: &[u8]| -> Vec<u8> {
+            let rows = dots.chunks_exact(image.width).skip(y).take(height);
+            rows.flat_map(|row| &row[x..x + width]).copied().collect()
+        };
+        let (dots, second, rows) = (cut(image.dots), cut(image.second), &image.rows[y..y + height]);
+        let same = self.part == part && self.dots == dots && self.second == second && self.rows == rows && self.palettes == image.palettes;
         if !same {
-            (self.width, self.height) = (image.width, image.height);
-            image.dots.clone_into(&mut self.dots);
-            image.second.clone_into(&mut self.second);
-            image.rows.clone_into(&mut self.rows);
+            (self.part, self.width, self.height) = (part, width, height);
+            (self.dots, self.second) = (dots, second);
+            rows.clone_into(&mut self.rows);
             image.palettes.clone_into(&mut self.palettes);
         }
         !same
     }
 
-    /// The small picture of a saved state.
-    fn small(&self) -> Vec<u8> {
+    /// The small picture of a saved state. The pieces that the screen shows at a size of their own are put back where the game
+    /// has them; `corner` is what `Picture::spot` tells of the picture's first pixel.
+    fn small(&self, own: &[OwnPiece], corner: Spot) -> Vec<u8> {
         if self.dots.is_empty() {
             return Vec::new();
         }
@@ -161,8 +185,23 @@ impl Shown {
             palettes: &self.palettes,
             changed: false,
         };
-        let pixels: Vec<u8> = image.colours().iter().flat_map(|c| c.to_le_bytes()).collect();
+        let mut colours = image.colours();
+        own.iter().for_each(|piece| put_back(piece, corner, &mut colours, self.width));
+        let pixels: Vec<u8> = colours.iter().flat_map(|c| c.to_le_bytes()).collect();
         picture::small_png(&pixels, self.width, self.height).unwrap_or_default()
+    }
+}
+
+/// Draws a piece into a picture `width` pixels wide, at the game's own size. What lies outside is left out.
+fn put_back(piece: &OwnPiece, corner: Spot, colours: &mut [u32], width: usize) {
+    let [left, top, wide, _] = piece.at;
+    for (y, row) in (top - corner.y..).zip(piece.dots.chunks_exact(wide as usize)) {
+        let Some(line) = usize::try_from(y).ok().and_then(|y| colours.get_mut(y * width..(y + 1) * width)) else { continue };
+        for (x, &dot) in (left - corner.x..).zip(row).filter(|(_, &dot)| dot != 0) {
+            if let Some(to) = usize::try_from(x).ok().and_then(|x| line.get_mut(x)) {
+                *to = dot;
+            }
+        }
     }
 }
 
@@ -187,10 +226,12 @@ pub struct Play {
     traits: GameTraits,
     /// The game's own facts, also for a release that its features do not support.
     game: Option<&'static Game>,
-    console: Box<Genesis<InConsole>>,
+    pub(crate) console: Box<Genesis<InConsole>>,
     tweaks: Tweaks,
     /// The game's module, for a release that it supports.
     module: Option<&'static Module>,
+    /// The copy is one of the files checked for the game.
+    verified: bool,
     /// The picture's size as last passed to the pages.
     told_picture: Option<shared::pages::PictureShown>,
     /// Checks since the game last asked for a name; None while it does not ask.
@@ -230,15 +271,21 @@ pub struct Play {
     shown: Shown,
     /// The picture was not uploaded yet.
     new: bool,
-    /// What the picture's size was last requested for.
-    sized: Option<(Option<Size>, ConsoleSize)>,
+    /// What the picture was last requested for: the screen, the console's size and `status_below`.
+    sized: Option<(Option<Size>, ConsoleSize, u8)>,
+    /// What `Panels::status_drawn` gave last.
+    status_drawn: u8,
     /// The zoom for the world map is in use, and for how many frames a change has been due.
     on_world_map: bool,
     turning: u32,
     screen: Option<Size>,
+    /// Whether the game's pages are in view beside the game: on a second screen, or in a column of this one.
+    pages_beside: bool,
     /// The program's clock at the last frame.
     last: u64,
     halted: bool,
+    /// What the state just loaded holds for the pages, until a frame is played or `redraw` has shown them the moment.
+    loaded: Option<String>,
     /// The state of another copy, until the player answers.
     asking: Option<(Place, Box<Moment>)>,
     /// Lines for the player.
@@ -256,6 +303,8 @@ pub struct Unreadable {
 pub struct Start<'a> {
     pub copy: &'a Copy,
     pub rom: &'a Arc<Vec<u8>>,
+    /// The ROM is then the BIOS of the Sega CD.
+    pub disc: Option<&'a Inserted>,
     pub keeper: &'a Arc<Keeper>,
     pub settings: &'a Settings,
     pub device: Device,
@@ -278,31 +327,41 @@ pub enum Begin {
 impl Play {
     /// Switches the console on. Nothing runs before the game's own save has been read.
     pub fn start(start: Start) -> Result<Play, Unreadable> {
-        let Start { copy, rom, keeper, settings, device, version, begin } = start;
+        let Start { copy, rom, disc, keeper, settings, device, version, begin } = start;
         let without_saving = begin == Begin::WithoutSaving;
         let module: Option<&'static Module> = copy.game.filter(|_| copy.extras).map(|n| GAMES[n]);
         let traits = match copy.game {
-            Some(n) => screens::traits(&FACTS[n], copy.extras),
+            Some(n) => screens::traits(&FACTS[n], copy.extras, &copy.version),
             None => GameTraits { id: copy.id.clone(), ..Default::default() },
         };
         let choices = Choices::read(settings, &traits, device);
         // The cartridge's hardware is the same in every copy, also in one the game's features do not fit.
         let game = copy.game.map(|n| GAMES[n].game);
+        // A disc runs only on the console it was made for.
+        let console = if disc.is_some() { "auto".into() } else { settings.get("console", &traits, device) };
         let setup = mdengine::genesis::Settings {
-            region: match Console::choose(copy.console, rom, &settings.get("console", &traits, device)) {
+            region: match Console::choose(copy.console, rom, &console) {
                 Console::Overseas => Region::Overseas,
                 Console::Japan => Region::Japan,
                 Console::Europe => Region::Europe,
             },
             six_button: game.is_some_and(|g| g.six_button),
             saves: game.and_then(shared::saves),
+            addon: match disc {
+                Some(_) => Some(mdcd::plugged),
+                #[cfg(feature = "mars")]
+                None => md32x::is_32x(rom).then_some(md32x::plugged),
+                #[cfg(not(feature = "mars"))]
+                None => None,
+            },
         };
         let window = older::window(rom, setup.saves);
         let all = module.map_or(&[][..], |m| m.tweaks);
         let playing = Playing {
             id: copy.id.clone(),
             rom: rom.clone(),
-            copy: rom::copy_mark(rom),
+            copy: disc.map_or_else(|| rom::copy_mark(rom), |disc| disc_copy(&disc.mark, rom)),
+            disc: disc.is_some(),
             proof: proof::of(&copy.id),
             tweaked: Box::new({
                 let rom = rom.clone();
@@ -312,55 +371,66 @@ impl Play {
             program: version.into(),
         };
         let cartridge = rom.clone();
+        #[cfg(feature = "mars")]
+        let is_32x = md32x::is_32x(rom);
         let make = move || {
-            let plain = || InConsole::plain(Box::new(Renderer::new()));
+            let plain = || {
+                #[cfg(feature = "mars")]
+                if is_32x {
+                    return InConsole::plain(Box::new(md32x::Picture::default()));
+                }
+                InConsole::plain(Box::new(Renderer::new()))
+            };
             let game = module.map_or_else(plain, |m| InConsole::new(m, &cartridge));
             Genesis::new(cartridge.to_vec(), setup, game)
         };
         let mut console = Box::new(make());
+        if let (Some(disc), Some(addon)) = (disc, console.board.mem.addon_mut()) {
+            mdcd::insert(addon, Some(disc.disc.clone()));
+        }
         let mut said = Vec::new();
-        if copy.known.is_some() && !without_saving {
+        // Only cartridges used the ROM checksum as their old save id. For a disc the ROM is the shared BIOS.
+        if disc.is_none() && copy.known.is_some() && !without_saving {
             // It may have been played before the program knew it, under another name.
-            let moved = library::become_known(&mut keeper.store(), rom, &copy.id).map_err(|_| Unreadable { damaged: false })?;
+            let (moved, separate) =
+                library::become_known_with_notice(&mut keeper.store(), rom, &copy.id).map_err(|_| Unreadable { damaged: false })?;
+            if separate {
+                said.push("Some older saves for this copy stayed separate. You may see another copy's progress. Check before saving.".into());
+            }
             if moved.unread {
-                said.push("Some of this game's saves from an earlier version can't be read. They are kept as they are.".into());
+                said.push("Some older saves are unreadable. Originals kept.".into());
             }
         }
         let mut saves = Saves::new(keeper.clone(), playing);
         let size = console.board.mem.battery.len();
-        let kept = if begin == Begin::NewGame { saves.put_cartridge_aside(size) } else { saves.cartridge() };
+        let kept = if begin == Begin::NewGame { saves.put_cartridge_aside(size) } else { saves.cartridge_of(size) };
         if without_saving {
             saves.play_without_saving();
         }
-        let memory = &mut console.board.mem.battery;
         match kept {
-            Ok(Some(kept)) if kept.bytes.len() == memory.len() => {
-                memory.copy_from_slice(&kept.bytes);
+            Ok(Some(kept)) if console.set_battery(&kept.bytes) => {
                 if copy.known == Some(rom::Known::Likely) && !without_saving {
                     // An unverified copy could spoil the save of the real game: the one from before its first run is kept.
-                    let aside = format!("save/{}/battery.bin.{}", copy.id, &rom::sha1(rom)[..8]);
+                    let aside = format!("{}.{}", saves.cartridge_key(), &rom::sha1(rom)[..8]);
                     keeper.store().copy_aside_once(&aside, &kept.bytes).map_err(|_| Unreadable { damaged: false })?;
                 }
                 if kept.earlier {
-                    said.push("One copy of the game's save is damaged. The one before it is used.".into());
+                    said.push("Damaged save. Using the previous copy.".into());
                 }
             }
-            Ok(None) => {}
+            Ok(None) => said.extend(saves.other_size().map(String::from)),
             _ if without_saving => {}
-            // A save of another size was cut short, or is not this cartridge's.
+            // A save that was cut short: no copy's memory has its size.
             why => return Err(Unreadable { damaged: matches!(why, Ok(Some(_)) | Err(Trouble::Damaged)) }),
         }
         // A state in which the game starts with this memory.
         let state = |memory: &[u8]| {
             let mut fresh = make();
-            let room = &mut fresh.board.mem.battery;
-            (memory.len() == room.len()).then(|| room.copy_from_slice(memory))?;
-            Some(fresh.save_state())
+            fresh.set_battery(memory).then(|| fresh.save_state())
         };
         said.extend(saves.place_earlier(state));
         saves.refresh();
-        let paged = Paged::open(module, rom, &saves, settings);
-        let view = module.filter(|_| !paged.own).map(|m| (m.view)());
+        let (paged, view) = Paged::open(module, rom, disc.map(|inserted| &inserted.disc), &saves, settings);
         let notes = follow::around(saves.notebook());
         let mut play = Play {
             title: copy.title.clone(),
@@ -370,6 +440,7 @@ impl Play {
             console,
             tweaks: Tweaks::new(all, rom),
             module,
+            verified: copy.known == Some(rom::Known::Verified),
             paged,
             view,
             look_out: module.and_then(|m| (m.slow_down?.open)(rom)),
@@ -395,11 +466,14 @@ impl Play {
             shown: Shown::default(),
             new: false,
             sized: None,
+            status_drawn: 0,
             on_world_map: false,
             turning: 0,
             screen: None,
+            pages_beside: false,
             last: 0,
             halted: false,
+            loaded: None,
             asking: None,
             said,
             room: Vec::new(),
@@ -421,22 +495,37 @@ impl Play {
         Ok(play)
     }
 
-    /// To be called after a change of any setting. The console's region counts from the next start.
-    pub fn settings_changed(&mut self, settings: &Settings, device: Device) {
+    /// To be called after a change of any setting. The console's region counts from the next start. True when a choice of
+    /// the pages changed.
+    pub fn settings_changed(&mut self, settings: &Settings, device: Device) -> bool {
         self.choices = Choices::read(settings, &self.traits, device);
-        self.tell_pages(settings);
+        let paged = self.tell_pages(settings);
         self.tweaks.choose(settings, &self.traits);
-        let mut map = Keymap::pad(device.a_right, &self.own_places().1);
+        let mut map = Keymap::pad_on(device, &self.own_places().1);
         map.load(settings.raw(KEPT_PAD));
         self.pad_reader.set_map(map);
+        self.set_stick_tabs(self.traits.chooses_right_stick() && settings.get("rightStick", &self.traits, device) == "tabs");
         self.pad_reader.marks = settings.get("markbutton", &self.traits, device) == "on";
-        if !self.choices.touches {
-            self.console.game.cancel();
-        }
+        self.console.game.let_touches(self.choices.touches);
         self.rewind.set_length(self.choices.rewind);
         self.console.cpu_speed = settings.get("cpuSpeed", &self.traits, device).parse().unwrap_or(1.0);
         self.sized = None;
         self.new = true;
+        paged
+    }
+
+    /// Whether the right stick changes the tabs, and nothing of it reaches the game. The change waits for the stick's middle.
+    pub fn set_stick_tabs(&mut self, on: bool) {
+        self.pad_reader.set_tabs(on);
+    }
+
+    /// The tab that a push of the right stick to this side leads to: -1 for the previous, 1 for the next, 0 for none.
+    pub fn stick_tab(&self, side: &str) -> i32 {
+        match self.pad_reader.right_stick().iter().find(|(to, _)| *to == side) {
+            Some((_, "panelPrev")) => -1,
+            Some((_, "panelNext")) => 1,
+            _ => 0,
+        }
     }
 
     /// The Tweaks of the game, and the names of those that do not fit this copy.
@@ -510,6 +599,7 @@ impl Play {
     pub fn frame(&mut self, pads: &[mdhost::Pad], more: Held, seen: bool, now: u64, sound: &mut Vec<[i16; 2]>) -> Option<System> {
         let elapsed = now.saturating_sub(self.last).min(250);
         self.last = now;
+        self.loaded = None;
         self.request_size();
         let held = self.pad_reader.read(pads).and(more);
         self.received = held.console;
@@ -577,7 +667,7 @@ impl Play {
             }
             self.console.run_frame();
             let [left, right] = &mut *self.sides;
-            let count = self.console.board.sound.drain(left, right);
+            let count = self.console.drain_sound(left, right);
             if speed::sound_plays(speed) {
                 let level = 32767.0 * self.choices.volume;
                 sound.extend(left[..count].iter().zip(&right[..count]).map(|(l, r)| [(l * level) as i16, (r * level) as i16]));
@@ -654,10 +744,18 @@ impl Play {
 
     /// Copies the picture just drawn, and notes whether it differs from the one on the screen.
     fn take_picture(&mut self) {
+        // Only with View on Fill: Original always shows the whole frame. And only while the pages are in view, as they
+        // show what the part leaves out. Where that is empty, the part needs no pages, but it has to come out larger.
+        let picture = &self.console.game.picture;
+        let part = picture.part().filter(|&[_, _, width, height]| {
+            let larger = || self.screen.is_some_and(|screen| self.picture_settings().enlarges(screen, self.console_size(), width, height));
+            self.choices.view.fill && if picture.rest_is_empty() { larger() } else { self.pages_beside }
+        });
         let image = self.console.game.image();
-        if image.changed || self.shown.dots.is_empty() {
-            self.new |= self.shown.take(&image);
-            if self.tweaks.marks {
+        let part = part.filter(|&[x, y, w, h]| w > 0 && h > 0 && x + w <= image.width && y + h <= image.height);
+        if image.changed || self.shown.dots.is_empty() || part != self.shown.part {
+            self.new |= self.shown.take(&image, part);
+            if self.tweaks.marks && self.shown.part.is_none() {
                 let marks = self.console.game.picture.marks(&Machine::new(&self.console.board.mem, &self.console.board.vdp));
                 marks::draw(&marks, self.shown.width, &mut self.shown.dots, &mut self.shown.palettes);
             }
@@ -763,6 +861,9 @@ impl Play {
         back.moved = true;
         self.tweaks.restore(&mut self.console, &state);
         self.console.load_state(&state);
+        self.drop_wishes();
+        // The pages do not follow a rewind: the picture shows the whole status display.
+        self.request_size();
         // One frame from there draws the picture. Its sound and its writes are dropped.
         self.console.set_buttons(0, 0);
         self.console.draw = true;
@@ -789,7 +890,7 @@ impl Play {
     /// Drops the sound of frames that nobody played.
     fn silence(&mut self) {
         let [left, right] = &mut *self.sides;
-        while self.console.board.sound.drain(left, right) > 0 {}
+        while self.console.drain_sound(left, right) > 0 {}
     }
 
     /// Whether no game is in progress; None where that is not known.
@@ -805,12 +906,17 @@ impl Play {
         self.told_title().unwrap_or_else(|| !self.since.is_some_and(played))
     }
 
+    /// Until the game is opened again or reset, also after a load: that the disc can be read again would have to be tried.
+    fn disc_lost(&self) -> bool {
+        self.console.board.mem.addon().is_some_and(mdcd::disc_lost)
+    }
+
     fn now(&self) -> Now {
         Now {
             ms: self.last,
             at_title: self.at_title(),
             rewinding: self.rewinding.is_some(),
-            stopped: self.halted,
+            stopped: self.halted || self.disc_lost(),
         }
     }
 
@@ -825,7 +931,9 @@ impl Play {
     fn moment(&mut self) -> impl FnOnce() -> Moment + Send + 'static {
         let (console, tag, shown) = (self.state(Vec::new()), self.playthrough.clone(), self.shown.clone());
         let view = self.paged.second.pages().state();
-        move || Moment { console, tag, view, picture: shown.small(), ..Default::default() }
+        let picture = &self.console.game.picture;
+        let (own, corner) = (picture.own_sizes().map_or(Vec::new(), |own| own.pieces.clone()), picture.spot(0, 0));
+        move || Moment { console, tag, view, picture: shown.small(&own, corner), ..Default::default() }
     }
 
     pub fn save(&mut self) {
@@ -855,7 +963,7 @@ impl Play {
         if let Some((place, moment)) = self.asking.take().filter(|_| yes) {
             self.apply(place, &moment);
         }
-        self.pad_reader.await_release();
+        self.await_release();
     }
 
     fn apply(&mut self, place: Place, moment: &Moment) {
@@ -872,6 +980,7 @@ impl Play {
         self.after_jump(&moment.tag);
         self.tell_jump(self.console.frame, &moment.tag);
         self.paged.second.pages().set_state(&moment.view, self.console.frame + 1);
+        self.loaded = Some(moment.view.clone());
     }
 
     pub fn undo_load(&mut self) {
@@ -884,6 +993,7 @@ impl Play {
                 self.after_jump(&before.tag);
                 self.tell_jump(self.console.frame, &before.tag);
                 self.paged.second.pages().set_state(&before.view, self.console.frame + 1);
+                self.loaded = Some(before.view);
                 self.said.push("Load undone".into());
             }
             Err(line) => self.said.push(line.into()),
@@ -927,7 +1037,9 @@ impl Play {
     /// Resets what belonged to the time before a load, an undo or a reset.
     fn after_jump(&mut self, tag: &str) {
         self.playthrough = tag.into();
+        self.drop_wishes();
         self.rewind.clear();
+        self.loaded = None;
         (self.unwritten, self.opening) = (None, false);
         self.console.battery_changed();
         self.halted = self.console.cpu.halted;
@@ -938,6 +1050,11 @@ impl Play {
         self.fast = Fast::default();
         self.pad_reader.await_release();
         self.silence();
+    }
+
+    /// What a page asked for and no frame has taken yet belongs to the moment left behind.
+    fn drop_wishes(&mut self) {
+        while self.paged.second.pages().wish().is_some() {}
     }
 
     /// Power off and on. The game's own saves stay.
@@ -966,8 +1083,9 @@ impl Play {
     /// The menu opens, or the game is paused for another reason.
     pub fn pause(&mut self) {
         self.end_rewind();
+        self.console.game.paused();
         self.autosave(Reason::Menu);
-        self.pad_reader.await_release();
+        self.await_release();
     }
 
     fn autosave(&mut self, reason: Reason) {
@@ -994,25 +1112,40 @@ impl Play {
             let moment = self.moment();
             self.saves.save_exit(moment);
         }
-        self.pad_reader.await_release();
+        self.await_release();
     }
 
-    /// Ignores what is held now until all of it is released.
+    /// Ignores what is held now until all of it is released, also in combinations with Select.
     pub fn await_release(&mut self) {
-        self.pad_reader.await_release();
+        self.pad_reader.start_over();
+    }
+
+    /// The system let go of a controller: only these buttons are still held, by their numbers.
+    pub fn let_go(&mut self, held: u32) {
+        self.pad_reader.let_go(held);
     }
 
     /// Takes the messages for the player that have come since the last call.
     pub fn news(&mut self) -> Vec<String> {
+        if self.console.board.mem.addon_mut().is_some_and(mdcd::read_failed) {
+            // A damaged file stays damaged when the game is opened again.
+            let what = if self.disc_lost() { "Put the card back, then open the game again." } else { "Check the file and storage." };
+            self.said.push(format!("Couldn't read the disc. {what}"));
+        }
         for say in self.saves.news(self.last) {
             match say {
                 Say::Line(line) => self.said.push(line),
                 Say::News(line) if !self.choices.quiet => self.said.push(line),
                 Say::News(_) => {}
-                Say::NotSaved => self.say_once("Not everything could be saved. It is tried again: check free space."),
+                Say::NotSaved => self.say_once("Save incomplete. Retrying. Check free space."),
             }
         }
         std::mem::take(&mut self.said)
+    }
+
+    /// Adds a line to those that `news` returns.
+    pub fn say(&mut self, line: String) {
+        self.said.push(line);
     }
 
     /// A save was asked for and is not in its file yet.
@@ -1026,8 +1159,8 @@ impl Play {
         }
     }
 
-    pub fn set_screen(&mut self, screen: Option<Size>) {
-        self.screen = screen;
+    pub fn set_screen(&mut self, screen: Option<Size>, pages_beside: bool) {
+        (self.screen, self.pages_beside) = (screen, pages_beside);
     }
 
     fn console_size(&self) -> ConsoleSize {
@@ -1050,6 +1183,26 @@ impl Play {
         }
     }
 
+    /// The parts of the game's status display that a second screen shows now, from `Panels::status_drawn`.
+    pub fn status_on_second(&mut self, drawn: u8) {
+        self.status_drawn = drawn;
+    }
+
+    /// Those that the picture leaves out, with any View: drawn there, and still on the page that is up. None in a
+    /// rewind, which the pages do not follow.
+    fn status_below(&mut self) -> u8 {
+        if self.status_drawn == 0 || !self.paged.own || self.rewinding.is_some() {
+            return 0;
+        }
+        self.status_drawn & self.paged.second.pages().status_shown()
+    }
+
+    /// Whether the still picture leaves out something else than it should now.
+    pub fn status_moved(&mut self) -> bool {
+        let Some((_, _, asked)) = self.sized.filter(|_| !self.halted && self.has_picture()) else { return false };
+        asked != self.status_below()
+    }
+
     /// Asks the game for a picture that fits the screen, when either has changed, and tells it what the player has seen.
     fn request_size(&mut self) {
         let pages = self.paged.second.pages();
@@ -1058,14 +1211,15 @@ impl Play {
             self.console.game.picture.hide_unseen(seen);
         }
         let own = self.console_size();
-        let now = Some((self.screen, own));
+        let status_below = self.status_below();
+        let now = Some((self.screen, own, status_below));
         if self.sized == now {
             return;
         }
         self.sized = now;
         let view = self.picture_settings();
         let Choices { displays_at_edges, sprite_limit, .. } = self.choices;
-        let mut asked = Asked { displays_at_edges, sprite_limit, ..Asked::default() };
+        let mut asked = Asked { displays_at_edges, status_below, sprite_limit, own_sizes: true, ..Asked::default() };
         let screen = self.screen.filter(|_| self.traits.wide);
         if let Some((screen, (width, height))) = screen.and_then(|screen| Some((screen, view.widescreen(screen, own)?))) {
             (asked.width, asked.height) = (width, height);
@@ -1117,8 +1271,38 @@ fn new_tag() -> String {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    use mdprogram::discs;
     use mdprogram::disk::Folder;
     use mdprogram::store::{beside, Store};
+
+    #[test]
+    fn a_part_of_the_picture_is_copied_alone() {
+        let (dots, palettes): (Vec<u8>, _) = ((0..12).collect(), vec![[0u32; 256]]);
+        let image = Image { width: 4, height: 3, dots: &dots, second: &[], rows: &[0, 1, 2], palettes: &palettes, changed: true };
+        let mut shown = Shown::default();
+        assert!(shown.take(&image, Some([1, 1, 2, 2])));
+        assert_eq!((shown.width, shown.height, &shown.dots[..], &shown.rows[..]), (2, 2, &[5, 6, 9, 10][..], &[1, 2][..]));
+        assert!(!shown.take(&image, Some([1, 1, 2, 2])), "the same part again is nothing new");
+        // Without a part the whole frame is back at once.
+        assert!(shown.take(&image, None));
+        assert_eq!((shown.part, shown.width, shown.height, shown.dots.len()), (None, 4, 3, 12));
+    }
+
+    #[test]
+    fn a_small_picture_has_the_pieces_where_the_game_has_them() {
+        // Four by three, with the console's own picture from its second column and row on.
+        let corner = Spot { x: -1, y: -1, display: false };
+        let drawn = |at, dots: &[u32]| {
+            let mut colours = vec![9; 12];
+            put_back(&OwnPiece { at, dots: dots.to_vec(), bottom: false }, corner, &mut colours, 4);
+            colours
+        };
+        // Nothing is drawn where the piece is empty, nor past the edges.
+        assert_eq!(drawn([0, 0, 2, 2], &[1, 0, 2, 3]), [9, 9, 9, 9, 9, 1, 9, 9, 9, 2, 3, 9]);
+        assert_eq!(drawn([2, 1, 2, 2], &[1, 2, 3, 4]), [9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 1]);
+        assert_eq!(drawn([-2, -2, 2, 2], &[1, 2, 3, 4]), [4, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9]);
+    }
 
     /// A made-up cartridge that loops forever.
     pub fn cartridge() -> Vec<u8> {
@@ -1147,7 +1331,7 @@ pub(crate) mod tests {
 
     fn started_as(begin: Begin, rom: &[u8], keeper: &Arc<Keeper>, settings: &Settings) -> Play {
         let (copy, rom) = (rom::classify(&FACTS, rom).unwrap(), Arc::new(rom.to_vec()));
-        let start = Start { copy: &copy, rom: &rom, keeper, settings, device: Device::default(), version: "0", begin };
+        let start = Start { copy: &copy, rom: &rom, disc: None, keeper, settings, device: Device::default(), version: "0", begin };
         Play::start(start).unwrap_or_else(|_| panic!("its save cannot be read"))
     }
 
@@ -1156,6 +1340,213 @@ pub(crate) mod tests {
         for n in 0..frames {
             let held = if n == 1 { mdhost::pad::START } else { 0 };
             play.frame(&[mdhost::Pad { held, ..Default::default() }], Held::default(), false, play.last + 17, &mut Vec::new());
+        }
+    }
+
+    /// Has the right stick press these buttons, as in `facts::Game::right_stick`.
+    pub fn give_stick(play: &mut Play, table: &'static [(&'static str, &'static str)]) {
+        play.pad_reader.flicks = table;
+    }
+
+    /// Gives the made-up cartridge a page of its own.
+    pub fn give_page(play: &mut Play, page: impl mdpages::Game + shared::pages::Follows + 'static) {
+        let screen = mdpages::ui::Screen { width: 1280.0, height: 960.0, unit: 8.13, ratio: 2.23 };
+        let extras = mdpages::Extras { entries: Vec::new(), sheet: "", look: "" };
+        let with = shared::pages::With { rom: &[], disc: None, kept: mdpages::Kept::default(), screen, run: 0, extras };
+        play.paged.second = with.show(page).unwrap();
+        play.paged.own = true;
+    }
+
+    /// `redraw` is what the app calls after a load while the game is paused.
+    #[test]
+    fn the_pages_show_a_loaded_moment_while_the_game_is_paused() {
+        use mdpages::{Act, Console, Entry, Game, Kept, Room, Style};
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        #[derive(Default)]
+        struct Seen {
+            place: Option<u8>,
+            /// The numbers of the frames read, and those that go into a saved state.
+            reads: Vec<u64>,
+            explored: String,
+        }
+        struct Reads {
+            seen: Rc<RefCell<Seen>>,
+            explores: bool,
+        }
+        impl shared::pages::Follows for Reads {}
+        impl Game for Reads {
+            type Ask = ();
+            const STYLE: Style = Style { sheets: &[], letters: [4.5, 4.5], look: &[] };
+            fn after_frame(&mut self, c: &Console, _: &mut Kept) {
+                let mut seen = self.seen.borrow_mut();
+                seen.reads.push(c.frame);
+                if c.frame % 4 == 3 {
+                    seen.place = Some(c.ram[0x100]);
+                    if self.explores {
+                        seen.explored += &format!("{},", c.frame);
+                    }
+                }
+            }
+            fn entries(&self) -> Vec<Entry> {
+                Vec::new()
+            }
+            fn page<'a>(&'a self, _: &str, _: Room<'a>, _: &mut mdpages::ui::Page<'a, Act<()>>) {}
+            fn ask(&mut self, _: (), _: &mut Kept) -> Option<&'static str> {
+                None
+            }
+            fn state(&mut self) -> String {
+                self.seen.borrow().explored.clone()
+            }
+            fn set_state(&mut self, state: &str, _: u64) {
+                let mut seen = self.seen.borrow_mut();
+                seen.explored = state.into();
+                if !self.explores {
+                    seen.place = None;
+                }
+            }
+        }
+
+        let game = |id: &str| GAMES.iter().copied().find(|module| module.game.id == id);
+        for explores in [true, false] {
+            let folder = std::env::temp_dir().join(format!("mdcompanion-loaded-{explores}-{}", std::process::id()));
+            let mut play = started(&cartridge(), &keeper(&folder), &Settings::default());
+            let seen = Rc::new(RefCell::new(Seen::default()));
+            give_page(&mut play, Reads { seen: seen.clone(), explores });
+            play.module = game("sonic-1");
+            assert!(play.module.is_some());
+            let goes_to = |play: &mut Play, place: u8| {
+                play.console.board.mem.ram[0x100] = place;
+                for _ in 0..9 {
+                    play.frame(&[mdhost::Pad::default()], Held::default(), true, play.last + 17, &mut Vec::new());
+                }
+                assert!(play.has_picture());
+                assert_eq!(seen.borrow().place, Some(place));
+                (play.console.frame, seen.borrow().explored.clone())
+            };
+            // Shows the still picture, for which nothing of the game may change.
+            let shows = |play: &mut Play| {
+                let console = play.console.save_state();
+                play.redraw();
+                assert!(play.console.save_state() == console);
+                let seen = seen.borrow();
+                (seen.place, (play.console.frame, seen.explored.clone()), seen.reads.len())
+            };
+
+            let first = goes_to(&mut play, 1);
+            play.save();
+            let second = goes_to(&mut play, 2);
+            let slot = Place::Slot(play.choices.slot);
+
+            play.load(slot);
+            let (place, now, _) = shows(&mut play);
+            assert_eq!((place, now), (Some(1), first.clone()), "{:?}", play.said);
+            play.undo_load();
+            let (place, now, reads) = shows(&mut play);
+            assert_eq!((place, now), (Some(2), second.clone()), "{:?}", play.said);
+
+            // A picture drawn again without a load, and a state that does not fit, are nothing new to read.
+            assert_eq!(shows(&mut play).2, reads);
+            play.apply(slot, &Moment { console: vec![1, 2, 3], ..Default::default() });
+            assert_eq!(shows(&mut play), (Some(2), second, reads));
+
+            // While the game runs, the next frame is the first one read.
+            play.load(slot);
+            play.frame(&[mdhost::Pad::default()], Held::default(), true, play.last + 17, &mut Vec::new());
+            assert_eq!(seen.borrow().reads[reads..], [first.0 + 1]);
+            assert_eq!(shows(&mut play).2, reads + 1);
+
+            // A game that is not named as safe waits for that frame while paused too.
+            for module in [None, game("alien-3")] {
+                play.module = module;
+                play.load(slot);
+                assert_eq!(shows(&mut play).2, reads + 1);
+            }
+        }
+    }
+
+    #[test]
+    fn the_picture_leaves_out_only_what_the_second_screen_shows_now() {
+        use mdpages::{Act, Console, Entry, Game, Kept, Room, Style};
+
+        /// Its first page shows both parts of a status display while there are values.
+        struct Shows(std::rc::Rc<std::cell::Cell<bool>>);
+        impl shared::pages::Follows for Shows {}
+        impl Game for Shows {
+            type Ask = ();
+            const STYLE: Style = Style { sheets: &[], letters: [4.5, 4.5], look: &[] };
+            fn after_frame(&mut self, _: &Console, _: &mut Kept) {}
+            fn status_shown(&self, id: &str) -> u8 {
+                if id == "status" && self.0.get() { 3 } else { 0 }
+            }
+            fn entries(&self) -> Vec<Entry> {
+                ["status", "map"].map(|id| Entry::new(id, id)).into()
+            }
+            fn page<'a>(&'a self, _: &str, _: Room<'a>, _: &mut mdpages::ui::Page<'a, Act<()>>) {}
+            fn ask(&mut self, _: (), _: &mut Kept) -> Option<&'static str> {
+                None
+            }
+        }
+
+        let folder = std::env::temp_dir().join(format!("mdcompanion-status-{}", std::process::id()));
+        let mut play = started(&cartridge(), &keeper(&folder), &Settings::default());
+        let values = std::rc::Rc::new(std::cell::Cell::new(true));
+        give_page(&mut play, Shows(values.clone()));
+        (play.traits.wide, play.choices.view.fill) = (true, true);
+        assert_eq!(play.status_below(), 0, "one screen, or not drawn yet");
+        play.status_on_second(1);
+        assert_eq!(play.status_below(), 1, "only one part was drawn");
+        play.status_on_second(3);
+        assert_eq!(play.status_below(), 3);
+
+        play.pages().nav().open("map", 0.0);
+        assert_eq!(play.status_below(), 0, "another page");
+        play.pages().nav().open("status", 0.0);
+        play.pages().nav().list = true;
+        assert_eq!(play.status_below(), 0, "the list of all pages");
+        play.pages().nav().list = false;
+        values.set(false);
+        assert_eq!(play.status_below(), 0, "no values");
+        values.set(true);
+        play.rewinding = Some(Rewinding { since: 0, owed: 0.0, moved: false });
+        assert_eq!(play.status_below(), 0, "a rewind");
+        play.rewinding = None;
+        play.choices.view.fill = false;
+        assert_eq!(play.status_below(), 3, "View on Original");
+    }
+
+    #[test]
+    fn a_tap_not_yet_taken_is_dropped_by_a_load_an_undo_and_a_reset() {
+        use mdpages::{Act, Console, Entry, Game, Kept, Room, Style, Wish};
+
+        struct Asked(Option<Wish>);
+        impl shared::pages::Follows for Asked {}
+        impl Game for Asked {
+            type Ask = ();
+            const STYLE: Style = Style { sheets: &[], letters: [4.5, 4.5], look: &[] };
+            fn after_frame(&mut self, _: &Console, _: &mut Kept) {}
+            fn entries(&self) -> Vec<Entry> {
+                Vec::new()
+            }
+            fn page<'a>(&'a self, _: &str, _: Room<'a>, _: &mut mdpages::ui::Page<'a, Act<()>>) {}
+            fn ask(&mut self, _: (), _: &mut Kept) -> Option<&'static str> {
+                None
+            }
+            fn wish(&mut self) -> Option<Wish> {
+                self.0.take()
+            }
+        }
+
+        let folder = std::env::temp_dir().join(format!("mdcompanion-wish-{}", std::process::id()));
+        let mut play = started(&cartridge(), &keeper(&folder), &Settings::default());
+        plays(&mut play, 10);
+        play.save();
+        let jumps: [fn(&mut Play); 3] = [|play| play.load(Place::Slot(play.choices.slot)), Play::undo_load, Play::reset];
+        for jump in jumps {
+            give_page(&mut play, Asked(Some(Wish::Press { what: "job", numbers: [1, 0] })));
+            jump(&mut play);
+            assert_eq!(play.paged.second.pages().wish(), None, "{:?}", play.said);
         }
     }
 
@@ -1216,11 +1607,88 @@ pub(crate) mod tests {
         assert!(started(&rom, &keeper, &settings).console.frame > WORTH);
     }
 
+    /// A made-up BIOS that loops forever, and the first bytes of a made-up disc.
+    fn bios_and_disc() -> (Vec<u8>, Vec<u8>) {
+        let mut bios = cartridge();
+        bios.resize(discs::BIOS_SIZE, 0);
+        bios[0x180..0x18e].copy_from_slice(b"BR 000099-1.00");
+        bios[0x1f0] = b'E';
+        bios[0x18e..0x190].copy_from_slice(&[0x60, 0xfe]);
+        let mut image = vec![0; discs::HEAD];
+        image[..14].copy_from_slice(b"SEGADISCSYSTEM");
+        image[0x1f0] = b'E';
+        (bios, image)
+    }
+
+    #[test]
+    fn a_recognised_disc_leaves_bios_saves_alone() {
+        let folder = std::env::temp_dir().join(format!("mdcompanion-disc-saves-{}", new_tag()));
+        let keeper = keeper(&folder);
+        let (bios, image) = bios_and_disc();
+        let original = format!("save/{}/battery.bin", rom::unknown_id(&bios));
+        keeper.store().set(&original, b"belongs to the BIOS").unwrap();
+
+        // Give a made-up image the identity of a disc with pages, without using any game data.
+        let mut copy = discs::classify(&image, "Test.cue").unwrap();
+        let (mark, module) = games::DISCS[0];
+        copy.id = module.game.id.into();
+        crate::games::recognise_disc(&mut copy, mark);
+        let disc = mdcd::disc::Disc::from_image(Box::new(std::io::Cursor::new(image))).unwrap();
+        let inserted = Inserted { disc, mark: mark.into() };
+        let play = Play::start(Start {
+            copy: &copy,
+            rom: &Arc::new(bios),
+            disc: Some(&inserted),
+            keeper: &keeper,
+            settings: &Settings::default(),
+            device: Device::default(),
+            version: "0",
+            begin: Begin::Usual,
+        }).unwrap_or_else(|_| panic!("the disc did not start"));
+        assert!(play.paged.own);
+        assert_eq!(play.id, module.game.id);
+        assert_eq!(keeper.store().get(&original).unwrap().unwrap().bytes, b"belongs to the BIOS");
+        assert!(keeper.store().get(&format!("save/{}/battery.bin", play.id)).unwrap().is_none());
+    }
+
+    /// A build without the 32X has none of its games and starts none of its cartridges on the plain console.
+    #[cfg(not(feature = "mars"))]
+    #[test]
+    fn without_the_32x_its_games_are_refused() {
+        let mut rom = cartridge();
+        rom[0x100..0x110].copy_from_slice(b"SEGA 32X        ");
+        assert_eq!(rom::classify(&FACTS, &rom).err().as_deref(), Some(rom::A_32X_GAME));
+        assert!(GAMES.iter().all(|module| !matches!(shared::list::page_ram(module.game.id), shared::list::PageRam::Mars)));
+    }
+
+    /// A cartridge for the 32X gets one, whose part is in the saved states and in the rewind.
+    #[cfg(feature = "mars")]
+    #[test]
+    fn a_32x_cartridge_plays_with_its_add_on() {
+        let mut rom = cartridge();
+        rom.resize(0x1000, 0);
+        rom[0x100..0x110].copy_from_slice(b"SEGA 32X        ");
+        // addq.w #1,$A15120; bra back to it
+        rom[0x200..0x208].copy_from_slice([0x5279, 0xa1, 0x5120, 0x60f8u16].map(u16::to_be_bytes).as_flattened());
+        let folder = std::env::temp_dir().join(format!("mdcompanion-32x-{}", std::process::id()));
+        let mut play = started(&rom, &keeper(&folder), &Settings::default());
+        plays(&mut play, 60);
+        let count = |play: &mut Play| play.console.board.mem.addon_word(0xa1_5120);
+        let before = count(&mut play);
+        play.save();
+        plays(&mut play, 61);
+        assert!(before.is_some() && before != count(&mut play));
+        let back = play.rewind.newest().map(|(state, ..)| state).unwrap();
+        assert!(play.console.load_state(&back));
+        play.load(Place::Slot(play.choices.slot));
+        assert_eq!(count(&mut play), before, "{:?}", play.said);
+    }
+
     /// Where a game tells its title screen, that counts from the first moment on.
     #[test]
     fn phantasy_star_4_tells_its_title_screen() {
         let game = GAMES.iter().find(|module| module.game.id == "phantasy-star-4").unwrap();
-        let setup = mdengine::genesis::Settings { region: Region::Overseas, six_button: false, saves: None };
+        let setup = mdengine::genesis::Settings { region: Region::Overseas, six_button: false, ..Default::default() };
         let mut console = Genesis::new(cartridge(), setup, InConsole::plain(Box::new(Renderer::new())));
         let mut tells = |mode: u8, party: [u8; 5]| {
             console.board.mem.ram[0xef01] = mode;
@@ -1252,6 +1720,56 @@ pub(crate) mod tests {
         assert!(keeper.get(&own, None).unwrap().unwrap().bytes == good && play.console.board.mem.battery[..] == good[..]);
     }
 
+    /// Two editions with one id, whose memory differs in size, played in turns.
+    #[test]
+    fn each_edition_keeps_the_save_of_its_size() {
+        let large = cartridge_that_saves();
+        let mut small = large.clone();
+        small[0x1ba..0x1bc].copy_from_slice(&[0x03, 0xff]);
+        let copy = rom::classify(&FACTS, &large).unwrap();
+        let folder = std::env::temp_dir().join(format!("mdcompanion-editions-{}-{}", std::process::id(), new_tag()));
+        let keeper = keeper(&folder);
+        let start = |rom: &Vec<u8>| {
+            let (rom, settings) = (Arc::new(rom.clone()), Settings::default());
+            let start = Start { copy: &copy, rom: &rom, disc: None, keeper: &keeper, settings: &settings, device: Device::default(), version: "0", begin: Begin::Usual };
+            Play::start(start).unwrap_or_else(|_| panic!("the other's save is called damaged"))
+        };
+        let memory = |by: usize, size: usize| (0..size).map(|n| (n * by) as u8).collect::<Vec<u8>>();
+        for (rom, by, size) in [(&large, 3, 8192), (&small, 5, 512)] {
+            let mut play = start(rom);
+            assert_eq!(play.console.board.mem.battery.len(), size);
+            play.saves.keep_cartridge(&memory(by, size));
+            assert!(keeper.flush(Duration::from_secs(10)));
+        }
+        for (rom, by, size) in [(&large, 3, 8192), (&small, 5, 512), (&large, 3, 8192)] {
+            assert!(start(rom).console.board.mem.battery[..] == memory(by, size)[..]);
+        }
+        assert_eq!(keeper.store().keys(&format!("save/{}/", copy.id)).unwrap().len(), 2);
+    }
+
+    /// The app before this one left the large edition's save as a plain file, and the small one is opened first.
+    #[test]
+    fn a_plain_save_of_another_edition_is_not_called_damaged() {
+        let large = cartridge_that_saves();
+        let mut small = large.clone();
+        small[0x1ba..0x1bc].copy_from_slice(&[0x03, 0xff]);
+        let copy = rom::classify(&FACTS, &large).unwrap();
+        let folder = std::env::temp_dir().join(format!("mdcompanion-plain-{}-{}", std::process::id(), new_tag()));
+        let file = folder.join("saves/save").join(&copy.id).join("battery.bin");
+        let save: Vec<u8> = (0..8192u32).map(|n| (n * 3) as u8).collect();
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, &save).unwrap();
+        let (keeper, settings) = (keeper(&folder), Settings::default());
+        for begin in [Begin::Usual, Begin::NewGame] {
+            let rom = Arc::new(small.clone());
+            let start = Start { copy: &copy, rom: &rom, disc: None, keeper: &keeper, settings: &settings, device: Device::default(), version: "0", begin };
+            let play = Play::start(start).unwrap_or_else(|_| panic!("the other's save is called damaged"));
+            assert!(play.said.iter().any(|line| line.contains("doesn't fit this copy")), "{:?}", play.said);
+        }
+        assert!(std::fs::read(&file).unwrap() == save);
+        assert!(started(&large, &keeper, &settings).console.board.mem.battery[..] == save[..]);
+    }
+
     /// The cartridge's own save of an older version, where the player had played on: it is a state that begins the game.
     #[test]
     fn an_older_save_of_the_cartridge_is_in_a_slot() {
@@ -1275,5 +1793,115 @@ pub(crate) mod tests {
         play.undo_load();
         assert!(play.console.board.mem.battery[..] == newer[..]);
         assert!(!start().said.iter().any(|line| line.contains("slot 11")), "it is told once");
+    }
+
+    /// The same for a disc, whose console reads the save from the add-on's own memory.
+    #[test]
+    fn an_older_save_of_a_disc_is_in_a_slot() {
+        let (bios, image) = bios_and_disc();
+        let copy = discs::classify(&image, "Test.cue").unwrap();
+        let disc = mdcd::disc::Disc::from_image(Box::new(std::io::Cursor::new(image))).unwrap();
+        let [older, newer]: [Vec<u8>; 2] = [3, 7].map(|by| (0..8192u32).map(|n| (n * by) as u8).collect());
+        let folder = std::env::temp_dir().join(format!("mdcompanion-older-disc-{}", new_tag()));
+        let keeper = keeper(&folder);
+        let own = format!("save/{}/battery.bin", copy.id);
+        keeper.store().set(&own, &newer).unwrap();
+        keeper.store().bring(&beside(&own), &older, Some(7)).unwrap();
+        let mut play = Play::start(Start {
+            copy: &copy,
+            rom: &Arc::new(bios),
+            disc: Some(&Inserted { disc, mark: "test".into() }),
+            keeper: &keeper,
+            settings: &Settings::default(),
+            device: Device::default(),
+            version: "0",
+            begin: Begin::Usual,
+        }).unwrap_or_else(|_| panic!("the disc did not start"));
+        assert!(play.said.iter().any(|line| line.contains("the game's own save in slot 11")), "{:?}", play.said);
+        let held = |play: &mut Play| play.console.board.mem.addon_mut().unwrap().battery().to_vec();
+        let kept = || {
+            assert!(keeper.flush(Duration::from_secs(10)));
+            keeper.get(&own, None).unwrap().unwrap().bytes
+        };
+        assert!(held(&mut play) == newer);
+        play.load(Place::Slot(11));
+        assert!(held(&mut play) == older, "{:?}", play.said);
+        plays(&mut play, 60);
+        assert!(held(&mut play) == older && kept() == newer, "the game has written nothing yet");
+
+        // The game writes one byte, and the rest of the earlier save is still there.
+        let addon: &mut dyn std::any::Any = play.console.board.mem.addon_mut().unwrap();
+        let unit = &mut addon.downcast_mut::<mdcd::Cd>().unwrap().unit;
+        unit.save[5] = 99;
+        unit.saved = true;
+        plays(&mut play, 60);
+        let mut written = older.clone();
+        written[5] = 99;
+        assert!(kept() == written);
+    }
+
+    /// The disc's card is taken out during play: what was saved by itself before that stays.
+    #[test]
+    fn a_disc_that_is_gone_ends_the_saves_made_by_themselves() {
+        let (bios, image) = bios_and_disc();
+        let copy = discs::classify(&image, "Test.cue").unwrap();
+        let folder = std::env::temp_dir().join(format!("mdcompanion-gone-disc-{}", new_tag()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("Test.bin");
+        std::fs::write(&file, image).unwrap();
+        let disc = mdcd::disc::Disc::open(&file).unwrap();
+        let (keeper, mut settings) = (keeper(&folder), Settings::default());
+        settings.set("exitsave", "on", &GameTraits::default());
+        let mut play = Play::start(Start {
+            copy: &copy,
+            rom: &Arc::new(bios),
+            disc: Some(&Inserted { disc, mark: "test".into() }),
+            keeper: &keeper,
+            settings: &settings,
+            device: Device::default(),
+            version: "0",
+            begin: Begin::Usual,
+        }).unwrap_or_else(|_| panic!("the disc did not start"));
+        let kept = |place: Place| {
+            assert!(keeper.flush(Duration::from_secs(10)));
+            keeper.get(&format!("save/{}/{}", copy.id, place.name()), None).unwrap().map(|kept| (kept.number, kept.bytes))
+        };
+        let by_themselves = || [Place::Auto(0), Place::Auto(1), Place::Auto(2), Place::Exit].map(kept);
+        let reads = |play: &mut Play| {
+            let addon: &mut dyn std::any::Any = play.console.board.mem.addon_mut().unwrap();
+            let drive = &mut addon.downcast_mut::<mdcd::Cd>().unwrap().unit.drive;
+            // The command to play on; the turn after it reads.
+            (drive.command[0], drive.sent) = (7, true);
+            drive.turn();
+            assert!(drive.turn().is_some());
+        };
+
+        plays(&mut play, WORTH + 10);
+        reads(&mut play);
+        play.leave();
+        let good = by_themselves();
+        assert!(good[0].is_some() && good[1].is_none() && good[3].is_some());
+
+        std::fs::write(&file, b"").unwrap();
+        reads(&mut play);
+        let line = "Couldn't read the disc. Put the card back, then open the game again.";
+        assert_eq!(play.news().iter().filter(|said| *said == line).count(), 1);
+        let goes_on = |play: &mut Play| {
+            plays(play, 400);
+            play.pause();
+            plays(play, 400);
+            play.leave();
+            assert!(!play.moment_of_play().keeps_exit);
+            assert!(by_themselves() == good, "a moment without the disc took the place of a good one");
+        };
+        goes_on(&mut play);
+        assert!(!play.news().iter().any(|said| said == line));
+
+        // By hand it is still saved, and loading that changes nothing for the others.
+        let slot = Place::Slot(play.choices.slot);
+        play.save();
+        assert!(kept(slot).is_some());
+        play.load(slot);
+        goes_on(&mut play);
     }
 }

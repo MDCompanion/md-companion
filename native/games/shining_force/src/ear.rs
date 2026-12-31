@@ -8,10 +8,12 @@ use shared::Bytes;
 use std::cell::Cell;
 use std::ops::Range;
 
-/// Return addresses inside ExecuteShopMenu and ExecuteChurchMenu, and the one a shop's list on screen ($E49E) goes back to.
+/// Return addresses inside ExecuteShopMenu and ExecuteChurchMenu, the one a shop's list on screen ($E49E) goes back to,
+/// and the one of the member list ($16E30) that asks who gets a purchase (the call at $16A1E).
 const SHOP: Range<u32> = 0x168ff..0x16db0;
 const PRIEST: Range<u32> = 0x17029..0x175de;
 const LIST_BACK: u32 = 0x16e74;
+const BUYER_BACK: u32 = 0x16a22;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Menu {
@@ -20,6 +22,8 @@ pub enum Menu {
     Shop,
     /// A shop's list is on screen.
     List,
+    /// The shop asks who gets a purchase.
+    Buyer,
     Priest,
 }
 
@@ -40,6 +44,7 @@ fn menu_at(ram: &[u8], stack: u32) -> Menu {
     for a in (from..=0xfffc).step_by(2) {
         match ram.u32(a) {
             LIST_BACK => return Menu::List,
+            BUYER_BACK => return Menu::Buyer,
             v if at == Menu::None && SHOP.contains(&v) => at = Menu::Shop,
             v if at == Menu::None && PRIEST.contains(&v) => at = Menu::Priest,
             _ => {}
@@ -107,6 +112,7 @@ mod tests {
         let at = |back: &[u32]| menu_at(&stack(back), 0xff_ff00);
         assert_eq!(at(&[0x1234, 0x16900]), Menu::Shop);
         assert_eq!(at(&[0x16900, 0x16e74]), Menu::List);
+        assert_eq!(at(&[0x16e3c, 0x16a22]), Menu::Buyer);
         assert_eq!(at(&[0x17100]), Menu::Priest);
         assert_eq!(at(&[0x168fe, 0x175de]), Menu::None);
         // Not a stack yet.

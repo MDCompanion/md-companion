@@ -304,21 +304,27 @@ pub struct StoryView {
     pub trials: Vec<Trial>,
     /// Floor by floor.
     pub missed: Vec<Missed>,
+    /// Asked for, and the chests cannot be looked into on this copy.
+    pub unread: bool,
 }
-say::fields!(StoryView { line, how, step, steps, trials, missed });
+say::fields!(StoryView { line, how, step, steps, trials, missed, unread });
 
 /// Only what the player has asked for: the goal, how to reach it, what is easily missed. A trial is named once it is
-/// passed. `left` finds the rare pieces still in their chests.
-pub fn story(ram: &[u8], asked: Guide, left: impl FnOnce() -> Vec<Missed>) -> StoryView {
+/// passed. `left` finds the rare pieces still in their chests, none for a cartridge whose tables are not known.
+pub fn story(ram: &[u8], asked: Guide, left: impl FnOnce() -> Option<Vec<Missed>>) -> StoryView {
     let number = goal_number(ram);
     let trials = (0..).zip(TRIAL_NAMES).map(|(bit, name)| Trial { name, passed: trial(ram, bit) });
     let mut missed = Vec::new();
+    let mut unread = false;
     if asked.missed {
         // Dai can be met from the Trial of Wisdom's cave on.
         if reached(ram, 5) && !flag(ram, PARTY_FLAGS, 5) && !flag(ram, 0x1613, 2) {
             missed.push(Missed { place: "Cave of Wisdom".into(), things: vec!["Dai is lost near (9, 27): bring Dai home for a map".into()] });
         }
-        missed.extend(left());
+        match left() {
+            Some(found) => missed.extend(found),
+            None => unread = true,
+        }
     }
     let goal = asked.goal;
     StoryView {
@@ -328,5 +334,28 @@ pub fn story(ram: &[u8], asked: Guide, left: impl FnOnce() -> Vec<Missed>) -> St
         steps: if goal { GOALS.len() as i32 - 1 } else { 0 },
         trials: trials.filter(|t| goal || t.passed).collect(),
         missed,
+        unread,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unknown_tables_give_no_all_clear() {
+        let mut ram = vec![0; 0x10000];
+        // The Trial of Wisdom's cave has been walked, so Dai can be met.
+        ram[(VISITED_RAM + 5 * VISITED_STRIDE) as usize] = 1;
+        let asked = Guide { missed: true, ..Guide::default() };
+        let unknown = story(&ram, asked, || None);
+        assert!(unknown.unread);
+        assert_eq!(unknown.missed.len(), 1);
+        let known = story(&ram, asked, || Some(Vec::new()));
+        assert!(!known.unread);
+        assert_eq!(known.missed.len(), 1);
+        ram[0x1613] = 1 << 2;
+        let clear = story(&ram, asked, || Some(Vec::new()));
+        assert!(!clear.unread && clear.missed.is_empty());
     }
 }

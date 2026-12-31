@@ -12,7 +12,7 @@
 //!
 //! All sizes are screen pixels and nothing is scaled afterwards, so the pixels of a game's font stay square.
 
-#[cfg(any(target_os = "android", target_os = "linux"))]
+#[cfg(any(target_os = "android", target_os = "linux", target_os = "windows"))]
 pub mod gles;
 mod input;
 mod land;
@@ -33,7 +33,7 @@ mod ui;
 pub use input::{Gesture, Tap, Way};
 pub use land::{Land, Unseen};
 pub use letters::{Atlas, PictureId};
-pub use look::{contrast, Look};
+pub use look::{contrast, readable, Look};
 pub use page::{thousands, when, Own, Page};
 pub use shape::{Colour, List, Pen, Shape, FILL, LAND, LINE, ROUND, TRIANGLE};
 pub use small::{small_width, SMALL_HIGH};

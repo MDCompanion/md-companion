@@ -21,7 +21,7 @@ use crate::quests::{QuestView, QUEST_LEVELS};
 use crate::spells::{SpellBookView, SPELL_LEVELS};
 use crate::story::{JournalView, JOURNAL_FILTERS};
 use crate::town::{HireView, TownView, HIRE_LEVELS};
-use crate::views::{Action, Companion, Reader, Settings};
+use crate::views::{Action, Companion, Reader, Settings, SEARCH_MOST};
 use crate::walk::WalkView;
 use crate::world::{CalendarView, HereView, SkillLine, WorldView};
 use draw::style::Sight;
@@ -288,6 +288,13 @@ impl Pages {
         }
     }
 
+    pub(crate) fn with_rom(mut self, rom: &[u8]) -> Self {
+        if let Some(first) = look::from_rom(rom) {
+            self.look.start_with(first);
+        }
+        self
+    }
+
     /// The companion behind these pages. It must be opened before the first frame.
     pub fn follow(&mut self) -> &mut dyn Follow {
         &mut self.reader
@@ -398,6 +405,10 @@ impl Game for Pages {
         self.look.look()
     }
 
+    fn added_now(&self, key: &str) -> shared::added::Now {
+        self.companion().map_or(shared::added::Now::Unknown, |c| crate::added::choice(key, &c.settings))
+    }
+
     fn entries(&self) -> Vec<Entry> {
         let mut all: Vec<Entry> = PAGES.iter().map(|&(id, title)| Entry::new(id, title)).collect();
         if let Some(compare) = &self.compare {
@@ -407,7 +418,8 @@ impl Game for Pages {
     }
 
     fn wanted(&self) -> Option<Wanted> {
-        self.scenes.wanted()
+        // `Scenes` gives the page before back itself.
+        self.scenes.wanted().or(Some(Wanted::STAY))
     }
 
     fn page<'a>(&'a self, id: &str, room: Room<'a>, p: &mut Page<'a, Act<Ask>>) {
@@ -481,8 +493,9 @@ impl Game for Pages {
             Ask::Letter(_) | Ask::Erase => {
                 let Some((setting, typed)) = &mut self.typed else { return None };
                 match ask {
-                    Ask::Letter(letter) => typed.push(letter),
-                    _ => drop(typed.pop()),
+                    Ask::Letter(letter) if typed.chars().count() < SEARCH_MOST => typed.push(letter),
+                    Ask::Erase => drop(typed.pop()),
+                    _ => {}
                 }
                 let mut new = json!({ *setting: typed });
                 if *setting == CODEX_SEARCH {
@@ -573,7 +586,7 @@ mod tests {
         let (mut ram, vdp) = (vec![0; 0x10000], mdengine::vdp::Vdp::new(false));
         let mut frame = 3;
         let mut look = |s: &mut Surface<Pages>, ram: &[u8]| {
-            s.after_frame(&Console { rom: &[], ram, vdp: &vdp, battery: &[], frame }, 0.0);
+            s.after_frame(&Console { rom: &[], ram, more: &[], vdp: &vdp, battery: &[], frame }, 0.0);
             frame += 4;
             let changed = s.changed();
             if changed {
@@ -596,5 +609,10 @@ mod tests {
         // A member joins: a name of one letter.
         ram[0xce3c..][..2].copy_from_slice(&[1, b'A']);
         assert!(look(&mut s, &ram) && !look(&mut s, &ram));
+        // Typing stops at the length that is searched.
+        for _ in 0..SEARCH_MOST + 5 {
+            s.game.ask(Ask::Letter('a'), &mut Kept::default());
+        }
+        assert_eq!(s.game.typed(JOURNAL_SEARCH).map(String::len), Some(SEARCH_MOST));
     }
 }

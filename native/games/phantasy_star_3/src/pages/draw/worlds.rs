@@ -33,6 +33,7 @@ pub const STYLE: &str = "
 ";
 
 pub const LOOK: &str = "
+.look .ps3-worlds .map button.on { background: var(--gs-back); color: var(--gs-text); border-color: var(--gs-text); }
 .look .ps3-worlds .map button.here { background: var(--gs-text); color: var(--gs-back); frame: 0px; }
 ";
 
@@ -71,10 +72,23 @@ fn link(pen: &mut Pen, t: &Tunnel, unit: f32) {
     }
 }
 
-/// `world`: the one picked. `chests`: its chests, not its tunnels.
-pub fn worlds<'a>(p: &mut P<'a>, v: Option<&'a Worlds>, asked: Asked, world: usize, chests: bool, units: f32, unit: f32) {
+/// The words of the page with no worlds: before a game is loaded, or on a copy whose code is not known.
+fn nothing(known: bool) -> &'static str {
+    if known { "The seven worlds show here once a game is loaded." } else { "Cannot tell for this copy how the seven worlds stand." }
+}
+
+/// The words for a world with no chests listed. Every world has some: with no list at all, the copy's was not found.
+fn unlisted(v: &Worlds) -> &'static str {
+    if v.chests.is_empty() { "Cannot tell for this copy which chests are here." } else { "No chests here." }
+}
+
+/// `world`: the one picked. `chests`: its chests, not its tunnels. `known`: the copy's code is.
+pub fn worlds<'a>(p: &mut P<'a>, v: Result<&'a Worlds, bool>, asked: Asked, world: usize, chests: bool, units: f32, unit: f32) {
     frame(p, "ps3-worlds", units, |p| {
-        let Some(v) = v else { return p.text("The seven worlds show here once a game is loaded.") };
+        let v = match v {
+            Ok(v) => v,
+            Err(known) => return p.text(nothing(known)),
+        };
         let here = world as i32 == v.here;
         p.el("div", &["map"], |p| {
             if units >= ROOMY {
@@ -110,7 +124,7 @@ pub fn worlds<'a>(p: &mut P<'a>, v: Option<&'a Worlds>, asked: Asked, world: usi
 fn shut_chests(p: &mut P, v: &Worlds, world: i32, insides: bool) {
     let mut all = v.chests.iter().filter(|c| c.world == world).peekable();
     if all.peek().is_none() {
-        return p.say("div", &[], "No chests here.");
+        return p.say("div", &[], unlisted(v));
     }
     let mut any = false;
     for c in all.filter(|c| !c.left.is_empty()) {
@@ -162,5 +176,24 @@ fn tunnels(p: &mut P, v: &Worlds, world: i32, gates: bool) {
         p.say("div", &[], "Wren can fly from the airfields.");
     } else if gates && !v.palaces && !never.is_empty() {
         p.say("div", &[], "Laya's Pendant, later in the story, leads past the doors.");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::pages::read::story::{Chests, Worlds};
+
+    #[test]
+    fn an_unknown_copy_does_not_wait_for_a_game() {
+        assert_eq!(super::nothing(true), "The seven worlds show here once a game is loaded.");
+        assert_eq!(super::nothing(false), "Cannot tell for this copy how the seven worlds stand.");
+    }
+
+    #[test]
+    fn a_list_not_found_is_not_a_world_without_chests() {
+        let mut v = Worlds { here: -1, tunnels: Vec::new(), palaces: false, air: false, chests: Vec::new() };
+        assert_eq!(super::unlisted(&v), "Cannot tell for this copy which chests are here.");
+        v.chests.push(Chests { world: 0, place: "Island Cave", of: 4, left: Vec::new() });
+        assert_eq!(super::unlisted(&v), "No chests here.");
     }
 }

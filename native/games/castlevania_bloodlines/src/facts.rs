@@ -100,7 +100,7 @@ pub static BEATEN: Table<&str, &str> = Table(&[
         "76",
         "With the mace: stay close to him. With the axe: when it sticks in the ground after his leap, strike and back off.",
     ),
-    ("81", "She needs as many hits as there are spheres. Listen for her, jump to the side where she comes out."),
+    ("81", "Only the last hit in a set lowers her strength. A new set of spheres resets the count."),
     ("c", "Keep your distance. Duck under the high thrusts, back off when the spear twirls, strike in between."),
     ("76b", "Two or three hits, then back off from the short punches. Duck under the long one."),
     (

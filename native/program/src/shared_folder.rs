@@ -11,14 +11,17 @@
 //! and offered in a free state slot (`Saves::place_earlier`).
 //!
 //! Nothing in the folder is deleted. A save removed on this device stays there, and comes back once another device has
-//! changed it or the player brings the game back (`returned`). New contents are written under a temporary name first, so
-//! that an interrupted write replaces nothing. The cartridge's own save has the same file name there as in older versions.
+//! changed it or the player brings the game back (`returned`). Two cartridge saves of different sizes that can both be whole
+//! belong to two editions of the game: neither replaces the other, and each has a name of its own on either side
+//! (`Sync::edition`). New contents are written under a temporary name first, so that an interrupted write replaces nothing.
+//! The first of a game's cartridge saves has the same file name there as in older versions.
 
 use crate::disk::{self, safe, Disk};
 use crate::keeper::Keeper;
+use crate::proof;
 use crate::saves::Moment;
 use crate::settings::{RECORDS, TIME_PLAYED};
-use crate::store::{self, beside, mark, Brought, Kept, Store, Trouble};
+use crate::store::{self, beside, mark, plays_shared, Brought, Kept, Store, Trouble};
 use serde::{Deserialize, Serialize};
 use std::collections::hash_map::RandomState;
 use std::collections::{BTreeMap, BTreeSet};
@@ -114,6 +117,32 @@ impl Past {
     }
 }
 
+/// The part of a key before the name.
+fn folder_of(key: &str) -> &str {
+    &key[..key.rfind('/').map_or(0, |at| at + 1)]
+}
+
+/// What a device recorded of a save. A cartridge's save can have had either of its names in the folder, so the records under
+/// all of them count: contents of other sizes never compare equal.
+fn pasts<'a>(known: &'a Known, key: &'a str) -> impl Iterator<Item = &'a Past> + 'a {
+    let all = known.saves.iter().filter(move |entry| {
+        let other: &str = entry.0;
+        other == key || proof::is_cartridge(key) && proof::is_cartridge(other) && folder_of(other) == folder_of(key)
+    });
+    all.map(|entry| entry.1)
+}
+
+/// The key under which this device's record follows its save `key`, now of this length: the name that the save has in the
+/// folder.
+fn told_under(saves: &BTreeMap<String, Past>, key: &str, length: usize) -> String {
+    let follows = |past: &Past| past.last().is_some_and(|last| last.0 as usize == length);
+    if !proof::is_cartridge(key) || saves.get(key).is_some_and(follows) {
+        return key.into();
+    }
+    let mut others = saves.iter().filter(|entry| proof::is_cartridge(entry.0) && folder_of(entry.0) == folder_of(key));
+    others.find(|entry| follows(entry.1)).map_or(key.into(), |entry| entry.0.clone())
+}
+
 /// Result of a sync.
 #[derive(Debug, Default, PartialEq)]
 pub struct Synced {
@@ -121,6 +150,11 @@ pub struct Synced {
     pub sent: usize,
     /// Saves that could not be read or written, and are unchanged on both sides.
     pub failed: usize,
+    /// In-game saves here that were not copied: the folder has one of another size, and this one's size is not that of a whole
+    /// save, so it has no name of its own.
+    pub differ: usize,
+    /// An in-game save got a name of its own beside one of another size.
+    pub sizes: bool,
     /// The folder has a newer save of the game being played. A sync after the game is closed takes it.
     pub waiting: bool,
     /// It ended early (`Reach::All`). What is done is recorded, and the next sync does the rest.
@@ -152,6 +186,8 @@ struct Sync<'a> {
     here: BTreeMap<String, Mark>,
     own: Known,
     others: Vec<Known>,
+    /// The cartridge saves done, by the names of their sizes.
+    editions: BTreeSet<String>,
     done: Synced,
 }
 
@@ -189,15 +225,27 @@ pub fn sync(keeper: &Keeper, folder: &dyn Disk, reach: Reach, played: Option<&st
     // The last sync ended while it took a save. This comes before the others' records, which may tell of later changes.
     for (key, past) in &mut own.saves {
         let Some(coming) = past.coming else { continue };
-        match keeper.get(key, None) {
-            Ok(Some(ours)) if mark(&ours.bytes) == coming => {
-                past.add(coming, ours.time);
-                // The cached file times describe the save before the interruption.
-                past.files.clear();
+        let mut places = vec![key.clone()];
+        if proof::is_cartridge(key) {
+            // It can have the other name here.
+            let names = [proof::SHARED.to_string(), proof::sized(coming.0 as usize)];
+            places.extend(names.iter().map(|name| format!("{}{name}", folder_of(key))));
+        }
+        let (mut came, mut unread) = (None, false);
+        for place in &places {
+            match keeper.get(place, None) {
+                Ok(Some(ours)) if mark(&ours.bytes) == coming => came = Some(ours.time),
+                Ok(_) | Err(Trouble::Damaged) => {}
+                Err(_) => unread = true,
             }
-            Ok(_) | Err(Trouble::Damaged) => {}
+        }
+        if let Some(time) = came {
+            past.add(coming, time);
+            // The cached file times describe the save before the interruption.
+            past.files.clear();
+        } else if unread {
             // Retry this save next time without losing its history.
-            Err(_) => continue,
+            continue;
         }
         past.coming = None;
     }
@@ -222,7 +270,8 @@ pub fn sync(keeper: &Keeper, folder: &dyn Disk, reach: Reach, played: Option<&st
         if let Ok(Some(ours)) = keeper.get(key, None) {
             here.insert(key.clone(), mark(&ours.bytes));
             if !ours.earlier {
-                told.saves.entry(key.clone()).or_default().add(mark(&ours.bytes), ours.time);
+                let under = told_under(&told.saves, key, ours.bytes.len());
+                told.saves.entry(under).or_default().add(mark(&ours.bytes), ours.time);
             }
         }
     }
@@ -233,7 +282,7 @@ pub fn sync(keeper: &Keeper, folder: &dyn Disk, reach: Reach, played: Option<&st
     // Of two saves here the one with the higher number counts as newer, and each save taken gets the next number.
     let mut keys: Vec<String> = keys.into_iter().filter(|key| travels(key)).collect();
     keys.sort_by_cached_key(|key| made_at(&others, folder, &files, key));
-    let mut sync = Sync { keeper, folder, running, files, here, before, own, others, done: Synced::default() };
+    let mut sync = Sync { keeper, folder, running, files, here, before, own, others, editions: BTreeSet::new(), done: Synced::default() };
     for key in &keys {
         if stopped() {
             sync.done.cut = true;
@@ -335,8 +384,13 @@ impl Sync<'_> {
 
     /// The save time that some device recorded for these contents. The file's own time is that of the copying.
     fn time_of(&self, key: &str, of: Mark, file: u64) -> u64 {
-        let lists = self.others.iter().chain([&self.own]).filter_map(|known| known.saves.get(key));
+        let lists = self.others.iter().chain([&self.own]).flat_map(|known| pasts(known, key));
         lists.filter_map(|past| past.place(of).map(|at| past.had[at].2)).max().unwrap_or(file)
+    }
+
+    /// Whether some device has recorded these contents.
+    fn known(&self, key: &str, of: Mark) -> bool {
+        self.others.iter().chain([&self.own]).flat_map(|known| pasts(known, key)).any(|past| past.place(of).is_some())
     }
 
     /// Whether the devices' records show that `a` came after `b`; `None` if they do not tell. `now` is what this device
@@ -348,13 +402,14 @@ impl Sync<'_> {
         let (mut most, mut a_last) = (0, None);
         let own = [(&self.own, now)];
         for (known, now) in self.others.iter().map(|known| (known, None)).chain(own) {
-            let Some(past) = known.saves.get(key) else { continue };
-            let (changes, last) = past.changes(a, b, now);
-            let ends_in_a = last == Some(a);
-            if changes > most {
-                (most, a_last) = (changes, Some(ends_in_a));
-            } else if changes > 0 && changes == most && a_last != Some(ends_in_a) {
-                a_last = None;
+            for past in pasts(known, key) {
+                let (changes, last) = past.changes(a, b, now);
+                let ends_in_a = last == Some(a);
+                if changes > most {
+                    (most, a_last) = (changes, Some(ends_in_a));
+                } else if changes > 0 && changes == most && a_last != Some(ends_in_a) {
+                    a_last = None;
+                }
             }
         }
         a_last
@@ -366,8 +421,7 @@ impl Sync<'_> {
         if ["", ".kept1", ".kept2"].iter().any(|end| self.files.contains(&format!("{key}{end}"))) {
             found.extend(store::read_in(self.folder, key, None)?);
         }
-        let known = |of: Mark| self.others.iter().chain([&self.own]).filter_map(|known| known.saves.get(key)).any(|past| past.place(of).is_some());
-        if found.iter().any(|kept| kept.number.is_none() && kept.time.abs_diff(disk::now()) < FRESH && !known(mark(&kept.bytes))) {
+        if found.iter().any(|kept| kept.number.is_none() && kept.time.abs_diff(disk::now()) < FRESH && !self.known(key, mark(&kept.bytes))) {
             // The copying may not be finished, and nothing in such a file tells.
             return Err(Trouble::Damaged);
         }
@@ -407,6 +461,9 @@ impl Sync<'_> {
     }
 
     fn step(&mut self, key: &str) -> Result<(), Trouble> {
+        if proof::is_cartridge(key) {
+            return self.cartridge(key);
+        }
         let look = self.look(key);
         let past = self.own.saves.get(key);
         if !look.is_empty() && past.is_some_and(|past| past.files == look && past.last().is_some() && past.last().as_ref() == self.here.get(key)) {
@@ -414,17 +471,171 @@ impl Sync<'_> {
         }
         let ours = self.local(key)?;
         let theirs = self.theirs(key)?;
+        self.pair(key, key, ours, theirs, look)
+    }
+
+    /// Whether every cartridge save in this folder of the game is as the last sync left it, on both sides.
+    fn is_settled(&self, folder: &str) -> bool {
+        let of_game = |key: &str| proof::is_cartridge(key) && folder_of(key) == folder;
+        let there: BTreeSet<String> = self.files.iter().filter_map(|path| key_of(path)).filter(|key| of_game(key)).collect();
+        let here: Vec<Mark> = self.here.iter().filter(|entry| of_game(entry.0)).map(|entry| *entry.1).collect();
+        let mut settled = Vec::new();
+        for key in &there {
+            let look = self.look(key);
+            let past = self.own.saves.get(key).filter(|past| !look.is_empty() && past.files == look);
+            match past.and_then(Past::last) {
+                Some(last) if here.contains(&last) => settled.push(last),
+                _ => return false,
+            }
+        }
+        here.iter().all(|ours| settled.contains(ours))
+    }
+
+    /// The cartridge's saves that this name has on either side. Each size that a whole save can have is an edition's own.
+    fn cartridge(&mut self, key: &str) -> Result<(), Trouble> {
+        if self.is_settled(folder_of(key)) {
+            return Ok(());
+        }
+        let look = self.look(key);
+        let ours = self.local(key)?;
+        let theirs = self.theirs(key)?;
+        let sizes = [&ours, &theirs].map(|kept| kept.as_ref().map(|kept| kept.bytes.len()));
+        let is_cut = |size: Option<usize>| size.is_some_and(|size| !proof::can_be_whole(key, size));
+        let [ours_cut, theirs_cut] = sizes.map(is_cut);
+        if ours_cut || theirs_cut {
+            // Of two sizes the shorter was cut short, unless it can be another edition's.
+            let apart = match sizes {
+                [Some(a), Some(b)] => a != b && proof::can_be_whole(key, a.min(b)),
+                _ => false,
+            };
+            if !apart {
+                return self.pair(key, key, ours, theirs, look);
+            }
+            self.done.differ += usize::from(ours_cut);
+        }
+        let mut done = if theirs_cut { Err(Trouble::Damaged) } else { Ok(()) };
+        for size in sizes.into_iter().flatten().filter(|size| proof::can_be_whole(key, *size)) {
+            let edition = self.edition(folder_of(key), size);
+            done = done.and(edition);
+        }
+        done
+    }
+
+    /// The save of the edition with memory of this size. On either side it can be under the shared name or under that of its
+    /// size (`Store::place_of`), and in the folder also under both, after syncs of earlier versions: then the later one
+    /// counts, and both names get it.
+    fn edition(&mut self, folder: &str, size: usize) -> Result<(), Trouble> {
+        let shared = format!("{folder}{}", proof::SHARED);
+        let own = format!("{folder}{}", proof::sized(size));
+        if !self.editions.insert(own.clone()) {
+            return Ok(());
+        }
+        let fits = |kept: &Kept| kept.bytes.len() == size;
+        let (shared_look, own_look) = (self.look(&shared), self.look(&own));
+
+        let ours_shared = self.local(&shared)?.filter(fits);
+        let ours_own = self.local(&own)?.filter(fits);
+        let is_shared_here = plays_shared(ours_shared.as_ref(), ours_own.as_ref(), size);
+        let ours = if is_shared_here { ours_shared } else { ours_own };
+
+        let theirs_shared = self.theirs(&shared);
+        // Nothing is sent over a file there that cannot be read.
+        let is_free = matches!(&theirs_shared, Ok(None));
+        let theirs_shared = theirs_shared.ok().flatten().filter(fits);
+        let theirs_own = self.theirs(&own);
+        // One of another size under this name is no whole save.
+        let is_cut = matches!(&theirs_own, Ok(Some(kept)) if !fits(kept));
+        let whole_own = if is_cut { None } else { theirs_own.as_ref().ok().and_then(Option::as_ref) };
+        let is_shared_there = match (&theirs_shared, whole_own) {
+            (Some(a), Some(b)) => a.bytes == b.bytes || self.later(&shared, mark(&a.bytes), mark(&b.bytes), None).unwrap_or(a.time >= b.time),
+            (Some(_), None) => true,
+            (None, Some(_)) => false,
+            (None, None) => is_shared_here && is_free,
+        };
+        let (there, twin) = if is_shared_there { (shared.clone(), own.clone()) } else { (own.clone(), shared.clone()) };
+        let (theirs, theirs_twin) = if is_shared_there { (theirs_shared, theirs_own.ok().flatten().filter(fits)) } else { (theirs_own?, theirs_shared) };
+        if theirs.as_ref().is_some_and(|kept| kept.bytes.len() > size) {
+            return Err(Trouble::Damaged);
+        }
+        let (look, twin_look) = if is_shared_there { (shared_look, own_look) } else { (own_look, shared_look) };
+        if self.own.saves.get(&there).is_some_and(|past| past.coming.is_some()) {
+            return Err(Trouble::Damaged);
+        }
+        let here = match (&ours, is_shared_here) {
+            (Some(_), true) => shared,
+            (Some(_), false) => own.clone(),
+            (None, _) => self.keeper.store().place_of(&there, size)?,
+        };
+
+        let is_first = ours.is_none() || theirs.is_none();
+        let moved = self.done.taken + self.done.sent;
+        self.gather(&there, size);
+        self.pair(&here, &there, ours, theirs, look)?;
+        if is_first && (here == own || there == own) && self.done.taken + self.done.sent > moved {
+            self.done.sizes = true;
+        }
+        match theirs_twin {
+            Some(old) => self.mend(&here, &there, &twin, &old, twin_look),
+            None => Ok(()),
+        }
+    }
+
+    /// Puts the history of the saves of this size last in the record under `there`, also where the folder had them under the
+    /// other name before.
+    fn gather(&mut self, there: &str, size: usize) {
+        let is_one = |had: &(u32, u32, u64)| had.0 as usize == size;
+        if !self.own.saves.get(there).is_some_and(|past| past.had.iter().any(is_one)) {
+            let from = pasts(&self.own, there).find(|past| past.had.iter().any(is_one)).cloned();
+            let Some(from) = from else { return };
+            let past = self.own.saves.entry(there.into()).or_default();
+            past.had.extend(from.had.iter().copied().filter(is_one));
+            past.had.drain(..past.had.len().saturating_sub(MOST));
+            past.elsewhere |= from.elsewhere;
+        }
+        if let Some(past) = self.own.saves.get_mut(there) {
+            past.had.sort_by_key(is_one);
+        }
+    }
+
+    /// The folder has an edition's save under two names, and `there` is in step with this device: `twin` gets the same.
+    /// Earlier versions look at one of the two names only. A save under it that this device never had is offered here.
+    fn mend(&mut self, here: &str, there: &str, twin: &str, old: &Kept, look: String) -> Result<(), Trouble> {
+        let Some(now) = self.local(here)? else { return Ok(()) };
+        let in_step = self.own.saves.get(there).and_then(Past::last) == Some(mark(&now.bytes));
+        if self.done.waiting || !in_step {
+            return Ok(());
+        }
+        if old.bytes == now.bytes {
+            self.same(twin, &now, look);
+            return Ok(());
+        }
+        let of = mark(&old.bytes);
+        if !pasts(&self.own, twin).any(|past| past.place(of).is_some()) {
+            self.put_aside(here, twin, old, true)?;
+        }
+        write_whole(self.folder, twin, &now.bytes, Some(now.time)).map_err(Trouble::Unwritten)?;
+        self.same(twin, &now, String::new());
+        Ok(())
+    }
+
+    /// Brings the save `here` on this device and the save `there` in the folder in step. The names differ only for a
+    /// cartridge's save.
+    fn pair(&mut self, here: &str, there: &str, ours: Option<Kept>, theirs: Option<Kept>, look: String) -> Result<(), Trouble> {
         let (ours, theirs) = match (ours, theirs) {
             (None, None) => return Ok(()),
-            (Some(ours), None) => return self.send(key, &ours),
+            (Some(ours), None) => return self.send(there, &ours),
             (None, Some(theirs)) => {
-                let removed = self.own.saves.get(key).is_some_and(|past| past.removed == Some(mark(&theirs.bytes)));
-                return if removed { Ok(()) } else { self.take(key, &theirs, look, None, None) };
+                if proof::size_in(there).is_some_and(|size| size != theirs.bytes.len()) {
+                    return Err(Trouble::Damaged);
+                }
+                let of = mark(&theirs.bytes);
+                let removed = pasts(&self.own, there).any(|past| past.removed == Some(of));
+                return if removed { Ok(()) } else { self.take(here, there, &theirs, look, None, None) };
             }
             (Some(ours), Some(theirs)) => (ours, theirs),
         };
         if ours.bytes == theirs.bytes {
-            self.same(key, &ours, look);
+            self.same(there, &ours, look);
             return Ok(());
         }
         let (made, theirs_mark) = (mark(&ours.bytes), mark(&theirs.bytes));
@@ -432,16 +643,17 @@ impl Sync<'_> {
             // Other contents with the same checksum were made on purpose. No record can tell the two apart.
             return Err(Trouble::Damaged);
         }
-        let past = self.own.saves.get(key);
+        let past = self.own.saves.get(there);
         let (last, elsewhere) = (past.and_then(Past::last), past.is_some_and(|past| past.elsewhere));
         let unchanged = last == Some(made) && !elsewhere;
         // After damage an earlier copy of ours was read: the player did not go back to it.
         let now = (!ours.earlier).then_some(made);
-        // A cartridge's memory has one size, so the shorter of two was cut short.
-        let cut_short = key.ends_with("/battery.bin") && ours.bytes.len() != theirs.bytes.len();
+        // An edition's memory has one size, so the shorter of two was cut short: `cartridge` keeps those of two editions apart,
+        // also where the shorter is the beginning of the longer, as editions can lay out their memory alike.
+        let cut_short = proof::is_cartridge(there) && ours.bytes.len() != theirs.bytes.len();
         let longer = ours.bytes.len() > theirs.bytes.len();
         if cut_short && longer && theirs.time.abs_diff(disk::now()) < FRESH {
-            // It is still being copied.
+            // The folder's is still being copied.
             return Err(Trouble::Damaged);
         }
         // The folder still holds the save this device recorded last, and there is another one here now: the player went on
@@ -450,30 +662,30 @@ impl Sync<'_> {
         let told = match (cut_short, went_on) {
             (true, _) => None,
             (_, true) => Some(true),
-            _ => self.later(key, made, theirs_mark, now),
+            _ => self.later(there, made, theirs_mark, now),
         };
         let ours_wins = if cut_short { longer } else { told.unwrap_or(!unchanged && !ours.earlier && ours.time >= theirs.time) };
         if ours_wins {
             // Another device may have put it there since our last sync, on purpose.
-            let last_there = |known: &Known| known.saves.get(key).and_then(Past::last) == Some(theirs_mark);
+            let last_there = |known: &Known| pasts(known, there).any(|past| past.last() == Some(theirs_mark));
             // If the player went on here as well, the other device's record may only be late.
             let theirs_changed = last != Some(theirs_mark) && (!unchanged || self.others.iter().any(last_there));
             if told.is_none() || theirs_changed {
-                self.put_aside(key, &theirs, !cut_short)?;
+                self.put_aside(here, there, &theirs, !cut_short)?;
             }
             if went_on {
-                self.outdo(key, &ours, theirs_mark);
+                self.outdo(there, &ours, theirs_mark);
             }
-            return self.send(key, &ours);
+            return self.send(there, &ours);
         }
-        let keep = told.is_none() || !unchanged || self.went_back_unseen(key, made, theirs_mark);
-        self.take(key, &theirs, look, Some(&ours), keep.then_some(!cut_short))
+        let keep = told.is_none() || !unchanged || self.went_back_unseen(there, made, theirs_mark);
+        self.take(here, there, &theirs, look, Some(&ours), keep.then_some(!cut_short))
     }
 
     /// Makes this device's record the one that changed most often between the two, so that the others follow it.
     fn outdo(&mut self, key: &str, ours: &Kept, theirs: Mark) {
         let made = mark(&ours.bytes);
-        let there = self.others.iter().filter_map(|known| known.saves.get(key));
+        let there = self.others.iter().flat_map(|known| pasts(known, key));
         let most = there.map(|past| past.changes(made, theirs, None).0).max().unwrap_or(0).min(MOST - 2);
         let past = self.own.saves.entry(key.into()).or_default();
         let before = past.place(theirs).map_or(ours.time, |at| past.had[at].2);
@@ -488,7 +700,7 @@ impl Sync<'_> {
     fn went_back_unseen(&self, key: &str, made: Mark, theirs: Mark) -> bool {
         let times = |past: &Past| past.had.iter().filter(|(length, sum, _)| (*length, *sum) == made).count();
         let here = self.own.saves.get(key).map_or(0, times);
-        let there = self.others.iter().filter_map(|known| known.saves.get(key)).filter(|past| past.place(theirs).is_some());
+        let there = self.others.iter().flat_map(|known| pasts(known, key)).filter(|past| past.place(theirs).is_some());
         here > 1 && there.map(times).all(|there| there < here)
     }
 
@@ -498,26 +710,26 @@ impl Sync<'_> {
         (past.files, past.removed, past.coming, past.elsewhere) = (look, None, None, false);
     }
 
-    fn take(&mut self, key: &str, theirs: &Kept, look: String, ours: Option<&Kept>, keep: Option<bool>) -> Result<(), Trouble> {
+    fn take(&mut self, here: &str, there: &str, theirs: &Kept, look: String, ours: Option<&Kept>, keep: Option<bool>) -> Result<(), Trouble> {
         // A game may have saved and closed while the folder was being read.
         let running = held(self.running);
-        if running.as_deref().is_some_and(|game| is_of(key, game))
-            || self.local(key)?.as_ref().map(|s| &s.bytes) != ours.map(|s| &s.bytes)
+        if running.as_deref().is_some_and(|game| is_of(here, game))
+            || self.local(here)?.as_ref().map(|s| &s.bytes) != ours.map(|s| &s.bytes)
         {
             self.done.waiting = true;
             return Ok(());
         }
         if let (Some(ours), Some(whole)) = (ours, keep) {
-            self.put_aside(key, ours, whole)?;
+            self.put_aside(here, there, ours, whole)?;
         }
-        let past = self.own.saves.entry(key.into()).or_default();
+        let past = self.own.saves.entry(there.into()).or_default();
         past.files.clear();
         past.coming = Some(mark(&theirs.bytes));
-        self.remember(key)?;
-        self.keeper.store().set_proved(key, &theirs.bytes, None, Some(theirs.time))?;
+        self.remember(there)?;
+        self.keeper.store().set_proved(here, &theirs.bytes, None, Some(theirs.time))?;
         drop(running);
         self.done.taken += 1;
-        self.same(key, theirs, look);
+        self.same(there, theirs, look);
         Ok(())
     }
 
@@ -563,15 +775,15 @@ impl Sync<'_> {
     /// Keeps the save that lost: the cartridge's save, a slot or the Exit state waits for a free slot, anything else is
     /// stored as a copy among the game's files, as is one that is not `whole`. The record then tells the other devices that
     /// this one knew of it.
-    fn put_aside(&mut self, key: &str, kept: &Kept, whole: bool) -> Result<(), Trouble> {
+    fn put_aside(&mut self, here: &str, there: &str, kept: &Kept, whole: bool) -> Result<(), Trouble> {
         let mut store = self.keeper.store();
-        let name = key.rsplit('/').next().unwrap_or(key);
-        let own = ["battery.bin", "exit.bin"].contains(&name) || name.starts_with("state") && name.ends_with(".bin");
-        if !(own && whole) || store.bring(&beside(key), &kept.bytes, Some(kept.time))? == Brought::Taken {
-            store.copy_aside(&format!("{key}.{:08x}", mark(&kept.bytes).1), &kept.bytes)?;
+        let name = here.rsplit('/').next().unwrap_or(here);
+        let own = proof::is_cartridge(here) || name == "exit.bin" || name.starts_with("state") && name.ends_with(".bin");
+        if !(own && whole) || store.bring(&beside(here), &kept.bytes, Some(kept.time))? == Brought::Taken {
+            store.copy_aside(&format!("{here}.{:08x}", mark(&kept.bytes).1), &kept.bytes)?;
         }
         drop(store);
-        self.own.saves.entry(key.into()).or_default().add(mark(&kept.bytes), kept.time);
+        self.own.saves.entry(there.into()).or_default().add(mark(&kept.bytes), kept.time);
         Ok(())
     }
 }
@@ -644,10 +856,15 @@ pub fn returned(keeper: &Keeper, game: &str) -> Result<(), Trouble> {
     change(keeper, |own| own.saves.iter_mut().filter(|(key, _)| is_of(key, game)).for_each(|(_, past)| past.removed = None))
 }
 
-/// Call when the player starts anew in place of a damaged save: the new one does not follow the folder's.
+/// Call when the player starts anew in place of a damaged save: the new one does not follow the folder's. The name of a size
+/// stands for that save under the shared name, too.
 pub fn forget(keeper: &Keeper, key: &str) -> Result<(), Trouble> {
     change(keeper, |own| {
         own.saves.remove(key);
+        let shared = own.saves.get_mut(&format!("{}{}", folder_of(key), proof::SHARED));
+        if let (Some(size), Some(past)) = (proof::size_in(key), shared) {
+            past.had.retain(|had| had.0 as usize != size);
+        }
     })
 }
 

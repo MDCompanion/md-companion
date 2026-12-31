@@ -4,12 +4,13 @@
 mod art;
 mod draw;
 
+use crate::level::same_code;
 use crate::view::{Place, Reader};
 use art::Art;
 use mdpages::artmap::{Builder, Pace};
 use mdpages::map::{Folding, Follow, Map, MapView, Open};
-use mdpages::ui::{Gesture, Page};
-use mdpages::{Act, Console, Entry, Game, Kept, Room, Style, Wanted};
+use mdpages::ui::{Gesture, Look, Page};
+use mdpages::{Act, Console, Entry, Game, Kept, Now, Room, Style, Wanted};
 use shared::watched::Watched;
 
 /// The name under which the button is kept.
@@ -38,6 +39,9 @@ pub struct Pages {
     art: Builder<Art>,
     view: MapView,
     show: bool,
+    /// Whether the cartridge has the code that the pages read by; None until it was seen.
+    tables: Option<bool>,
+    look: Option<Look>,
 }
 
 impl Pages {
@@ -47,29 +51,46 @@ impl Pages {
             art: Builder::new(Art::default(), Pace::default(), run),
             view: MapView::new(ratio),
             show: kept.is_on(SHOW, false),
+            tables: None,
+            look: None,
         }
     }
 
-    /// The notes of this world as a row of discs, what is wanting, and the spells left.
-    fn top<'a>(p: &mut P<'a>, at: &'a Place) {
-        let notes = &at.notes;
+    /// The letters, for the first page already.
+    pub fn with_rom(mut self, rom: &[u8]) -> Pages {
+        self.look = crate::look::read(rom);
+        self
+    }
+
+    fn top<'a>(p: &mut P<'a>, at: &'a Place, own: bool) {
+        let Some(notes) = &at.notes else {
+            return p.el("div", &["fa-row"], |p| {
+                p.say("div", &[], "Note goal unavailable");
+                p.say("div", &[], &draw::spells(at.magic));
+            });
+        };
         p.el("div", &["fa-count"], |p| {
-            p.say("div", &[], &format!("Notes {} of {}", notes.have, notes.need));
+            p.say("div", &[], &format!("Notes earned {}", notes.have));
             for n in 0..notes.need {
                 p.el("i", if n < notes.have { &["fa-note", "won"] } else { &["fa-note"] }, |_| {});
             }
+            p.say("div", &[], &format!("World goal {}", notes.need));
         });
         p.el("div", &["fa-row"], |p| {
             let want: &[&str] = if notes.have >= notes.need { &["fa-want", "enough"] } else { &["fa-want"] };
-            p.say("div", want, &draw::wanting(notes));
+            p.say("div", want, &draw::wanting(notes, own));
             p.say("div", &[], &draw::spells(at.magic));
         });
     }
 
     /// Where the player is, the button, and once asked for the key to the marks.
-    fn words<'a>(&'a self, p: &mut P<'a>, at: &'a Place) {
+    fn words<'a>(&'a self, p: &mut P<'a>, at: &'a Place, own: bool) {
         p.el("div", &["fa-row", "tall"], |p| {
-            p.say("div", &[], &draw::place_name(at));
+            p.el("div", &[], |p| {
+                for line in draw::place_name(at, own).lines() {
+                    p.say("div", &[], line);
+                }
+            });
             if !at.spots.is_empty() || at.stones.iter().any(|s| s.unseen) {
                 let (names, words): (&[&str], _) = if self.show {
                     (&["fa-button", "on"], "Hide notes and doors")
@@ -83,7 +104,7 @@ impl Pages {
             return;
         }
         p.el("div", &["fa-key"], |p| {
-            for (kind, mark, words) in draw::key(at) {
+            for (kind, mark, words) in draw::key(at, own) {
                 p.el("div", &["fa-line"], |p| {
                     p.say("div", &["fa-mark", kind], mark);
                     p.say("div", &[], &words);
@@ -94,11 +115,14 @@ impl Pages {
 
     fn map<'a>(&'a self, p: &mut P<'a>, at: &'a Place, room: Room<'a>) {
         let part = format!("{}#", art::key(at.world, at.part));
+        let own = room.look.is_some();
         let made = self.art.picture().filter(|made| made.key.starts_with(&part));
         p.el("div", &["fa"], |p| {
-            p.el("div", &["fa-top"], |p| Self::top(p, at));
+            p.el("div", &["fa-top"], |p| Self::top(p, at, own));
             p.el("div", &["fa-room"], |p| {
-                let Some(made) = made else { return p.say("div", &["fa-wait"], "Drawing the map…") };
+                let Some(made) = made else {
+                    return p.say("div", &["fa-wait"], if own { "Drawing the map..." } else { "Drawing the map…" });
+                };
                 p.grip(&["fa-map"], Act::Do(Ask::Map), move |pen| {
                     // The part is shown whole. A pinch or the wheel changes that until the next one.
                     let target = [at.x as f32, at.y as f32];
@@ -111,7 +135,7 @@ impl Pages {
                     self.view.draw(pen, room.now, &map, |pen, on| draw::marks(pen, on, room, at, self.show, target));
                 });
             });
-            p.el("div", &["fa-words"], |p| self.words(p, at));
+            p.el("div", &["fa-words"], |p| self.words(p, at, own));
         });
     }
 }
@@ -119,11 +143,24 @@ impl Pages {
 impl Game for Pages {
     type Ask = Ask;
 
-    const STYLE: Style = Style { sheets: &[draw::STYLE], letters: [5.2, 6.0], look: &[] };
+    const STYLE: Style = Style { sheets: &[draw::STYLE], letters: [5.2, 7.5], look: &[crate::look::STYLE] };
+
+    fn look(&self) -> Option<&Look> {
+        self.look.as_ref()
+    }
 
     fn after_frame(&mut self, c: &Console, _kept: &mut Kept) {
+        self.tables.get_or_insert_with(|| same_code(c.rom));
         self.art.after_frame(c);
         self.watched.after_frame(c);
+    }
+
+    fn added_now(&self, key: &str) -> Now {
+        match key {
+            _ if self.tables != Some(true) => Now::Absent,
+            "show" => Now::Chosen(if self.show { "On" } else { "Off" }.into()),
+            _ => Now::Unknown,
+        }
     }
 
     fn entries(&self) -> Vec<Entry> {
@@ -139,7 +176,8 @@ impl Game for Pages {
         let at = self.watched.seen().and_then(|v| v.at.as_ref());
         match (id, at) {
             ("rules", Some(at)) => p.el("div", &["fa", "rules"], |p| {
-                for (head, text) in draw::rules(&at.notes) {
+                let Some(notes) = &at.notes else { return p.say("div", &["fa-wait"], "Note goal unavailable") };
+                for (head, text) in draw::rules(notes, room.look.is_some()) {
                     p.el("div", &[], |p| {
                         p.say("div", &["fa-head"], &head);
                         p.say("div", &["fa-text"], &text);
@@ -149,9 +187,9 @@ impl Game for Pages {
             (_, Some(at)) => self.map(p, at, room),
             (id, None) => {
                 let words = if id == "rules" {
-                    "In a world, this page says how its notes are counted."
+                    "Enter a world to see how notes count."
                 } else {
-                    "In a world, this page shows the notes it asks for and its map."
+                    "Enter a world to see its map and note target."
                 };
                 p.el("div", &["fa"], |p| p.say("div", &["fa-wait"], words));
             }
@@ -171,6 +209,7 @@ impl Game for Pages {
     }
 
     fn set_state(&mut self, _state: &str, _frame: u64) {
+        self.watched = Watched::new(Reader::default());
         self.art.reset();
     }
 

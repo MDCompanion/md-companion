@@ -260,9 +260,13 @@ fn game(card: &Card) -> Saves {
 }
 
 fn playing(keeper: Arc<Keeper>) -> Saves {
+    of(keeper, false)
+}
+
+fn of(keeper: Arc<Keeper>, disc: bool) -> Saves {
     let mut rom = vec![0; 0x400];
     rom[512..514].copy_from_slice(&[0x12, 0x34]);
-    let playing = Playing { id: "game".into(), rom: Arc::new(rom), copy: "THIS-1".into(), proof: None, tweaked: Box::new(|_, _| false), older, program: "0".into() };
+    let playing = Playing { id: "game".into(), rom: Arc::new(rom), copy: "THIS-1".into(), disc, proof: None, tweaked: Box::new(|_, _| false), older, program: "0".into() };
     let mut saves = Saves::new(keeper, playing);
     saves.refresh();
     saves
@@ -488,7 +492,7 @@ fn import(store: &mut Store, entries: &[(&str, Vec<u8>, u64)], replace: bool) ->
     for (key, bytes, time) in entries {
         coming.add(store, key, bytes, *time)?;
     }
-    coming.take_in(store, replace)
+    coming.take_in(store, replace).map(|(count, _)| count)
 }
 
 /// Two games with a save each, and an import file with saves for them and for a third.
@@ -575,19 +579,24 @@ fn an_import_never_goes_over_newer_play_unasked() {
     file.iter().for_each(|(key, bytes, time)| coming.add(&mut store, key, bytes, *time).unwrap());
     assert_eq!(coming.newer(), [keys[0], keys[3]]);
     let now = |store: &Store| keys.map(|key| store.get(key).unwrap().unwrap().bytes);
-    assert_eq!(coming.take_in(&mut store, false).unwrap(), 1);
+    assert_eq!(coming.take_in(&mut store, false).unwrap(), (1, vec![]));
     assert_eq!(now(&store), [save(1), old(12), old(3), save(4)]);
     assert!(carry::can_undo(&store));
     assert_eq!(carry::undo_import(&mut store).unwrap().back, 1);
     assert_eq!(now(&store), here);
     assert!(!carry::can_undo(&store));
 
-    // A save that arrives while the player is being asked stays, whatever the answer.
+    // A save that arrives while the player is being asked stays, whatever the answer, and is given back.
     let mut coming = Coming::begin(&mut store).unwrap();
     coming.add(&mut store, keys[0], &save(11), 900_000).unwrap();
     store.set(keys[0], &save(31)).unwrap();
-    assert_eq!(coming.take_in(&mut store, true).unwrap(), 0);
+    assert_eq!(coming.take_in(&mut store, true).unwrap(), (0, vec![keys[0].to_string()]));
     assert_eq!(now(&store)[0], save(31));
+    // The file's own save, come another way meanwhile, is nothing to tell.
+    let mut coming = Coming::begin(&mut store).unwrap();
+    coming.add(&mut store, keys[0], &save(11), 900_000).unwrap();
+    store.set(keys[0], &save(11)).unwrap();
+    assert_eq!(coming.take_in(&mut store, true).unwrap(), (0, vec![]));
     store.set(keys[0], &save(1)).unwrap();
 
     // With the player's consent they are replaced. After more play the import is undone, and nothing is lost.
@@ -1455,4 +1464,444 @@ fn older_saves_with_a_time_in_the_future() {
     let kept: Vec<_> = saves.autos().iter().map(|s| s.place).collect();
     assert_eq!(kept.into_iter().map(|p| console(&saves, p)).collect::<Vec<_>>(), [save(3), save(2), save(1)]);
     assert!(saves.exit_at_start(mdprogram::disk::now()).is_err());
+}
+
+/// It would run a program that is not there, so it is not even offered.
+#[test]
+fn a_state_of_another_disc_is_refused() {
+    let card = Card::default();
+    for (slot, copy) in ["THIS-1", "OTHER", ""].into_iter().enumerate() {
+        let state = Moment { copy: copy.into(), ..moment(1) }.pack("0");
+        card.store().set(&format!("save/game/state{}.bin", slot + 1), &state).unwrap();
+    }
+    let read = |disc, slot| of(Arc::new(Keeper::new(card.store().with_clock(clock), || {})), disc).read(Place::Slot(slot)).unwrap();
+    let refused = Read::Nothing("This state belongs to another disc or BIOS.".into());
+    assert!(matches!(read(true, 1), Read::Ready(_)) && read(true, 2) == refused && read(true, 3) == refused);
+    assert!(matches!(read(false, 2), Read::Ask(_)) && matches!(read(false, 3), Read::Ready(_)));
+}
+
+/// The save of an edition with 32 KB of memory, where the shared name holds one of 512 bytes.
+const LARGE: &str = "save/game/battery-32768.bin";
+/// The same for an edition with 512 bytes, where the shared name holds a longer one.
+const SMALL: &str = "save/game/battery-512.bin";
+
+fn sized(n: u8, size: usize) -> Vec<u8> {
+    (0..size).map(|i| n.wrapping_mul(31) ^ i as u8).collect()
+}
+
+/// Starts an edition with this much memory; returns the save it gets.
+fn edition(card: &Card, size: usize) -> (Saves, Option<Vec<u8>>) {
+    let mut saves = game(card);
+    let kept = saves.cartridge_of(size).unwrap().map(|kept| kept.bytes);
+    (saves, kept)
+}
+
+/// Starts an edition as the app does; returns the save it gets and the line about earlier ones.
+fn starts(card: &Card, size: usize) -> (Option<Vec<u8>>, Option<String>) {
+    let (saves, kept) = edition(card, size);
+    let line = saves.place_earlier(|memory| begins_with(memory).filter(|_| memory.len() == size));
+    (kept, line)
+}
+
+/// Starts an edition and saves in it; returns the save it got.
+fn plays(on: &Device, size: usize, n: u8, time: u64) -> Option<Vec<u8>> {
+    let kept = starts(&on.card, size).0;
+    put(on, &edition(&on.card, size).0.cartridge_key(), sized(n, size), time);
+    kept
+}
+
+fn put(on: &Device, key: &str, bytes: Vec<u8>, time: u64) {
+    on.keeper.store().set_proved(key, &bytes, None, Some(time)).unwrap();
+}
+
+#[test]
+fn two_editions_with_memory_of_different_sizes() {
+    let card = Card::default();
+    let play = |size: usize, n: u8| {
+        let (mut saves, kept) = edition(&card, size);
+        saves.keep_cartridge(&sized(n, size));
+        assert!(saves.leave());
+        kept
+    };
+    let first = format!("{KEY}.kept1");
+    assert_eq!(play(512, 1), None);
+    let before = card.file(&first);
+    assert_eq!(play(32768, 2), None);
+    assert_eq!(card.file(&first), before);
+    assert_eq!(play(512, 3), Some(sized(1, 512)));
+    assert_eq!(play(32768, 4), Some(sized(2, 32768)));
+    // Another edition with the same size goes on with the same save.
+    assert_eq!(play(512, 5), Some(sized(3, 512)));
+    let names = [LARGE, KEY].map(|key| [".kept1", ".kept2"].map(|end| format!("{key}{end}"))).concat();
+    assert_eq!(card.names(), names);
+
+    // A damaged save of the one is put aside without a change to the other's.
+    let shared = card.store().get(KEY).unwrap();
+    names[..2].iter().for_each(|name| card.put(name, b"damaged", 1));
+    let mut saves = game(&card);
+    assert!(matches!(saves.cartridge_of(32768), Err(Trouble::Damaged)));
+    assert!(saves.put_cartridge_aside(32768).unwrap().is_none());
+    assert_eq!(card.store().get(KEY).unwrap(), shared);
+}
+
+/// An older version put the other edition's longer save over this one, which is still in the second file.
+#[test]
+fn a_save_under_another_editions_is_found() {
+    let card = Card::default();
+    let mut store = card.store();
+    store.set(KEY, &sized(1, 512)).unwrap();
+    store.set(KEY, &sized(2, 32768)).unwrap();
+    assert_eq!(edition(&card, 512).1, Some(sized(1, 512)));
+    assert_eq!(edition(&card, 32768).1, Some(sized(2, 32768)));
+    for n in 3..5 {
+        store.set(KEY, &sized(n, 32768)).unwrap();
+    }
+    assert_eq!(edition(&card, 512).1, Some(sized(1, 512)));
+    // The same where this one is the plain file of an older version.
+    let card = Card::default();
+    card.put(KEY, &sized(1, 512), 1);
+    card.store().set(KEY, &sized(2, 32768)).unwrap();
+    assert_eq!(edition(&card, 512).1, Some(sized(1, 512)));
+    assert_eq!(card.file(KEY), Some(sized(1, 512)));
+}
+
+#[test]
+fn a_plain_save_cut_short_is_still_asked_about() {
+    let card = Card::default();
+    card.put(KEY, &sized(1, 32768)[..5000], 1);
+    for size in [512, 32768] {
+        // It does not fit any edition, so the game does not start with it, and nothing is written.
+        assert_eq!(edition(&card, size).1.unwrap().len(), 5000);
+    }
+    assert_eq!(card.names(), [KEY]);
+    // Under it lies the whole save of another edition: that one stays when the player starts anew.
+    let card = Card::default();
+    card.store().set(KEY, &sized(2, 512)).unwrap();
+    card.put(KEY, &sized(1, 32768)[..5000], 1);
+    assert!(game(&card).put_cartridge_aside(32768).unwrap().is_none());
+    assert_eq!(card.names(), [format!("{KEY}.damaged"), format!("{KEY}.kept1")]);
+    assert_eq!(edition(&card, 512).1, Some(sized(2, 512)));
+}
+
+/// A plain file has no checksum. One that can be another edition's whole save is not damaged for that.
+#[test]
+fn a_plain_save_of_another_edition_stays() {
+    for (one, other) in [(512, 32768), (32768, 512)] {
+        let card = Card::default();
+        card.put(KEY, &sized(1, one), 1);
+        let (mut saves, kept) = edition(&card, other);
+        assert_eq!(kept, None);
+        let line = saves.other_size().unwrap();
+        assert!(line.contains("doesn't fit this copy") && !line.contains("amaged"), "{line}");
+        // Not even a new game puts it aside.
+        assert!(saves.put_cartridge_aside(other).unwrap().is_none());
+        saves.keep_cartridge(&sized(2, other));
+        assert!(saves.leave());
+        assert_eq!(card.file(KEY), Some(sized(1, one)));
+        for (size, n) in [(one, 1), (other, 2), (one, 1)] {
+            let (saves, kept) = edition(&card, size);
+            assert!(kept == Some(sized(n, size)) && saves.other_size().is_none());
+        }
+        // An edition without save memory has nothing to say about it.
+        let (saves, kept) = edition(&card, 0);
+        assert!(kept.is_none() && saves.other_size().is_none());
+    }
+}
+
+/// A sync of an earlier version laid another device's older save beside the one played here, with a higher number.
+#[test]
+fn the_later_of_two_saves_of_one_size_is_played() {
+    for (played, came) in [(KEY, SMALL), (SMALL, KEY)] {
+        let card = Card::default();
+        let mut store = card.store();
+        store.set_proved(played, &sized(1, 512), None, Some(9_000_000)).unwrap();
+        store.set_proved(came, &sized(2, 512), None, Some(500)).unwrap();
+        for n in 0..12 {
+            store.set(&format!("save/game/state{n}.bin"), &moment(n + 1).pack("0")).unwrap();
+        }
+        // With every slot in use the player reads at each start that the other one is kept, and where.
+        for _ in 0..2 {
+            let (kept, line) = starts(&card, 512);
+            assert_eq!(kept, Some(sized(1, 512)));
+            assert!(line.as_ref().is_some_and(|line| line.contains("It is kept") && line.contains(&beside(played))), "{line:?}");
+            assert_eq!(store.get(&beside(played)).unwrap().unwrap().bytes, sized(2, 512));
+        }
+        store.delete("save/game/state4.bin").unwrap();
+        assert_eq!(starts(&card, 512).1.as_deref(), Some("Earlier saves: the game's own save in slot 4."));
+        assert_eq!(console(&game(&card), Place::Slot(4)), sized(2, 512));
+        assert_eq!(starts(&card, 512), (Some(sized(1, 512)), None));
+        assert_eq!(store.get(came).unwrap().unwrap().bytes, sized(2, 512));
+    }
+}
+
+/// Both names hold a save for this edition, for example after a sync with a device that played the other one first.
+#[test]
+fn a_save_under_the_shared_name_is_offered_beside_the_own_one() {
+    let card = Card::default();
+    let mut store = card.store();
+    store.set(KEY, &sized(1, 32768)).unwrap();
+    store.set(LARGE, &sized(2, 32768)).unwrap();
+    let (saves, kept) = edition(&card, 32768);
+    assert_eq!(kept, Some(sized(2, 32768)));
+    let line = saves.place_earlier(begins_with).unwrap();
+    assert!(line.ends_with("the game's own save in slot 11."), "{line}");
+    assert_eq!(console(&saves, Place::Slot(11)), sized(1, 32768));
+    assert!(edition(&card, 32768).0.place_earlier(begins_with).is_none(), "it is offered once");
+    assert_eq!(store.get(KEY).unwrap().unwrap().bytes, sized(1, 32768));
+}
+
+#[test]
+fn a_folder_with_the_saves_of_two_editions() {
+    let set = |on: &Device, key: &str, bytes: Vec<u8>| assert!(on.keeper.store().set(key, &bytes).is_ok());
+    let has = |on: &Device, key: &str| on.keeper.get(key, None).unwrap().map(|kept| kept.bytes);
+    let did = |done: Synced| (done.taken, done.sent, done.failed, done.differ);
+    // Whichever comes first, neither goes over the other, and each reaches the other device.
+    for (one, other) in [(512, 32768), (32768, 512)] {
+        let (a, b, folder) = (Device::new(), Device::new(), Card::default());
+        set(&a, KEY, sized(1, one));
+        set(&b, KEY, sized(2, other));
+        assert_eq!(did(a.sync(&folder)), (0, 1, 0, 0));
+        let done = b.sync(&folder);
+        assert!(done.sizes);
+        assert_eq!((did(done), did(a.sync(&folder))), ((1, 1, 0, 0), (1, 0, 0, 0)));
+        let done = b.sync(&folder);
+        assert!(!done.sizes, "it is told once");
+        assert_eq!((did(done), did(a.sync(&folder))), ((0, 0, 0, 0), (0, 0, 0, 0)));
+        assert_eq!((a.has(), b.has(), folder.file(KEY)), (sized(1, one), sized(2, other), Some(sized(1, one))));
+        for on in [&a, &b] {
+            assert_eq!((starts(&on.card, one), starts(&on.card, other)), ((Some(sized(1, one)), None), (Some(sized(2, other)), None)));
+            assert!(!on.card.names().iter().any(|name| name.ends_with(".before")));
+        }
+    }
+
+    // A save with its size in the name goes round like any other, and one that is not whole is known by that.
+    let (a, b, folder) = (Device::new(), Device::new(), Card::default());
+    set(&a, KEY, sized(1, 512));
+    set(&a, LARGE, sized(2, 32768));
+    a.sync(&folder);
+    folder.put(LARGE, &sized(2, 32768)[..4096], 9_000);
+    assert_eq!((did(b.sync(&folder)), has(&b, LARGE)), ((1, 0, 1, 0), None));
+    assert_eq!((did(a.sync(&folder)), folder.file(LARGE)), ((0, 1, 0, 0), Some(sized(2, 32768))));
+    assert_eq!((did(b.sync(&folder)), has(&b, LARGE)), ((1, 0, 0, 0), Some(sized(2, 32768))));
+
+    // Two whole saves whose beginnings are the same, as of a game whose editions lay out their memory alike.
+    for (one, other) in [(512, 32768), (32768, 512)] {
+        let (a, b, folder) = (Device::new(), Device::new(), Card::default());
+        set(&a, KEY, sized(1, 32768)[..one].to_vec());
+        set(&b, KEY, sized(1, 32768)[..other].to_vec());
+        a.sync(&folder);
+        assert_eq!((did(b.sync(&folder)), did(a.sync(&folder))), ((1, 1, 0, 0), (1, 0, 0, 0)));
+        assert_eq!((a.has().len(), b.has().len(), folder.file(KEY).unwrap().len()), (one, other, one));
+    }
+    // Under the shared name nothing tells half a save of 8 KB from a whole one of 4 KB: both stay, and both go round.
+    let (a, folder) = (Device::new(), Card::default());
+    set(&a, KEY, sized(1, 8192));
+    folder.put(KEY, &sized(2, 8192)[..4096], 9_000);
+    assert_eq!((did(a.sync(&folder)), a.has(), folder.file(KEY).unwrap().len()), ((1, 1, 0, 0), sized(1, 8192), 4096));
+    let b = Device::new();
+    folder.names().iter().filter(|name| name.starts_with("devices/")).for_each(|name| folder.remove(name).unwrap());
+    assert_eq!((did(b.sync(&folder)), edition(&b.card, 8192).1), ((2, 0, 0, 0), Some(sized(1, 8192))));
+    // One that no edition can have is not copied over another's save, and that is counted.
+    let (a, folder) = (Device::new(), Card::default());
+    set(&a, KEY, sized(1, 8192)[..5000].to_vec());
+    folder.put(KEY, &sized(2, 512), 9_000);
+    assert_eq!((did(a.sync(&folder)), a.has().len(), folder.file(KEY)), ((1, 0, 0, 1), 5000, Some(sized(2, 512))));
+    assert_eq!(a.keeper.get(SMALL, None).unwrap().unwrap().bytes, sized(2, 512));
+}
+
+/// One device has the small edition's save under the shared name, the other under that of its size.
+#[test]
+fn play_goes_on_from_the_later_save_after_a_sync() {
+    for b_first in [true, false] {
+        let (a, b, folder) = (Device::new(), Device::new(), Card::default());
+        put(&a, KEY, sized(1, 32768), 1_000);
+        put(&a, SMALL, sized(2, 512), 20_000);
+        put(&b, KEY, sized(3, 512), 10_000);
+        if b_first {
+            b.sync(&folder);
+        }
+        a.sync(&folder);
+        b.sync(&folder);
+        // Both were played without a sync: the later one is played, and the other is offered on one of the devices.
+        let [on_a, on_b] = [&a, &b].map(|on| starts(&on.card, 512));
+        assert_eq!((&on_a.0, &on_b.0), (&Some(sized(2, 512)), &Some(sized(2, 512))));
+        assert!(on_a.1.is_some() != on_b.1.is_some());
+        let offered = if on_a.1.is_some() { &a } else { &b };
+        assert_eq!(console(&game(&offered.card), Place::Slot(11)), sized(3, 512));
+        // Then hours of play on the second device.
+        assert_eq!(plays(&b, 512, 4, 9_000_000), Some(sized(2, 512)));
+        b.sync(&folder);
+        a.sync(&folder);
+        for on in [&a, &b] {
+            assert_eq!(starts(&on.card, 512), (Some(sized(4, 512)), None));
+            assert_eq!(starts(&on.card, 32768), (Some(sized(1, 32768)), None));
+        }
+    }
+}
+
+/// Syncs of earlier versions left one edition's save in the folder under both names.
+#[test]
+fn two_names_for_one_size_in_the_folder_are_brought_in_step() {
+    for (old, new) in [(KEY, SMALL), (SMALL, KEY)] {
+        let (a, folder) = (Device::new(), Card::default());
+        put(&a, KEY, sized(5, 32768), 1_000);
+        folder.put(old, &sized(1, 512), 500);
+        folder.put(new, &sized(2, 512), 90_000);
+        let done = a.sync(&folder);
+        assert_eq!((done.taken, done.sent, done.failed, done.differ), (1, 1, 0, 0));
+        assert_eq!([KEY, SMALL, LARGE].map(|key| folder.file(key).unwrap()), [sized(2, 512), sized(2, 512), sized(5, 32768)]);
+        let (kept, line) = starts(&a.card, 512);
+        assert!(kept == Some(sized(2, 512)) && line.is_some());
+        assert_eq!(console(&game(&a.card), Place::Slot(11)), sized(1, 512));
+        // Devices with an earlier version look at one of the two names only, so both get what is played now.
+        assert_eq!(plays(&a, 512, 3, 9_000_000), Some(sized(2, 512)));
+        a.sync(&folder);
+        assert_eq!([KEY, SMALL].map(|key| folder.file(key).unwrap()), [sized(3, 512), sized(3, 512)]);
+        assert_eq!(starts(&a.card, 32768), (Some(sized(5, 32768)), None));
+    }
+}
+
+/// A copy stopped at a size that a whole save can have, two devices took it, and then the whole file came.
+#[test]
+fn a_whole_save_still_comes_after_half_of_it() {
+    let whole = sized(1, 8192);
+    for turned in [false, true] {
+        let (b, c, d, folder) = (Device::new(), Device::new(), Device::new(), Card::default());
+        folder.put(KEY, &whole[..4096], 9_000);
+        assert_eq!((b.sync(&folder).taken, c.sync(&folder).taken), (1, 1));
+        assert_eq!(starts(&c.card, 8192), (None, None));
+        folder.put(KEY, &whole, 9_000);
+        let mut devices = [&b, &c, &d];
+        if turned {
+            devices.reverse();
+        }
+        for _ in 0..2 {
+            devices.iter().for_each(|on| assert_eq!(on.sync(&folder).failed, 0));
+        }
+        for on in devices {
+            let done = on.sync(&folder);
+            assert_eq!((done.taken, done.sent, done.failed, done.differ, done.sizes), (0, 0, 0, 0, false));
+            // The half stays too: it could have been the whole save of another edition.
+            assert_eq!((starts(&on.card, 8192), starts(&on.card, 4096)), ((Some(whole.clone()), None), (Some(whole[..4096].to_vec()), None)));
+        }
+    }
+}
+
+#[test]
+fn a_sync_of_two_editions_cut_short_anywhere_loses_neither() {
+    for (cut, ours) in (0..24).flat_map(|cut| [(cut, true), (cut, false)]) {
+        let (a, b, folder) = (Device::new(), Device::new(), Card::default());
+        put(&a, KEY, sized(1, 32768), 1_000);
+        put(&b, KEY, sized(2, 512), 2_000);
+        b.sync(&folder);
+        let card = if ours { &a.card } else { &folder };
+        card.cut_after(Some(cut));
+        let _ = sync(&a.keeper, &folder, ALL, None, &a.running);
+        card.cut_after(None);
+        a.sync(&folder);
+        b.sync(&folder);
+        for on in [&a, &b] {
+            assert_eq!((starts(&on.card, 32768).0, starts(&on.card, 512).0), (Some(sized(1, 32768)), Some(sized(2, 512))), "cut after {cut}");
+        }
+    }
+}
+
+/// Two editions on two devices, together and apart. Every save is the one that is played, was the one before it, or is in a
+/// slot, on both devices.
+#[test]
+fn no_save_of_two_editions_on_two_devices_is_lost() {
+    let (a, b, folder) = (Device::new(), Device::new(), Card::default());
+    let (small, large) = (512, 8192);
+    let syncs = |devices: &[&Device]| {
+        for on in devices {
+            let done = on.sync(&folder);
+            assert_eq!((done.failed, done.differ), (0, 0));
+        }
+    };
+    assert_eq!((plays(&a, large, 1, 100_000), plays(&b, small, 2, 200_000)), (None, None));
+    syncs(&[&a, &b, &a]);
+    // Each device goes on with the other's.
+    assert_eq!(plays(&a, small, 3, 300_000), Some(sized(2, small)));
+    assert_eq!(plays(&b, large, 4, 400_000), Some(sized(1, large)));
+    syncs(&[&b, &a, &b]);
+    // The small one is played on both without a sync: the fifth save goes to a slot.
+    assert_eq!(plays(&a, small, 5, 500_000), Some(sized(3, small)));
+    assert_eq!(plays(&b, small, 6, 600_000), Some(sized(3, small)));
+    syncs(&[&a, &b, &a]);
+    assert_eq!(plays(&b, small, 7, 700_000), Some(sized(6, small)));
+    syncs(&[&b, &a]);
+    // The same with the large one, which the other device finds later: the eighth goes to a slot.
+    assert_eq!(plays(&a, large, 8, 800_000), Some(sized(4, large)));
+    assert_eq!(plays(&b, large, 9, 900_000), Some(sized(4, large)));
+    syncs(&[&b, &a, &b]);
+    assert_eq!(plays(&a, large, 10, 1_000_000), Some(sized(9, large)));
+    syncs(&[&a, &b]);
+    for on in [&a, &b] {
+        assert_eq!((starts(&on.card, small), starts(&on.card, large)), ((Some(sized(7, small)), None), (Some(sized(10, large)), None)));
+        let saves = game(&on.card);
+        assert_eq!((console(&saves, Place::Slot(11)), console(&saves, Place::Slot(10))), (sized(5, small), sized(8, large)));
+    }
+}
+
+#[test]
+fn an_export_and_an_import_with_two_editions() {
+    let saves = |card: &Card| {
+        let store = card.store();
+        let keys = store.keys("save/").unwrap();
+        keys.into_iter().map(|key| (store.get(&key).unwrap().unwrap().bytes, key)).map(|(bytes, key)| (key, bytes)).collect::<Vec<_>>()
+    };
+    let with = |entries: &[(&str, Vec<u8>)]| {
+        let card = Card::default();
+        let mut store = card.store().with_clock(|| 5);
+        for (key, bytes) in entries {
+            store.set(key, bytes).unwrap();
+        }
+        card
+    };
+    let take = |card: &Card, entries: &[(&str, Vec<u8>)]| {
+        let file: Vec<_> = entries.iter().map(|(key, bytes)| (*key, bytes.clone(), 9)).collect();
+        import(&mut card.store().with_clock(|| 5), &file, false).unwrap()
+    };
+    let is = |entries: &[(&str, Vec<u8>)]| entries.iter().map(|(key, bytes)| (key.to_string(), bytes.clone())).collect::<Vec<_>>();
+    let both = [(LARGE, sized(2, 32768)), (KEY, sized(1, 512))];
+
+    let mut out = Vec::new();
+    let written = carry::write_backup(&Keeper::new(with(&both).store(), || {}), &Settings::default(), "2026-01-31T00:00:00.000Z", &|_, _| true, &mut out).unwrap();
+    let file: serde_json::Value = serde_json::from_slice(&out).unwrap();
+    assert!(written.count == 2 && both.iter().all(|(key, _)| file["files"][*key].is_object()));
+    let card = Card::default();
+    assert_eq!((take(&card, &both), saves(&card)), (2, is(&both)));
+
+    // Over the save of another size nothing is laid: the one that comes gets a name of its own.
+    let card = with(&[(KEY, sized(3, 512))]);
+    assert_eq!((take(&card, &[(KEY, sized(4, 32768))]), saves(&card)), (1, is(&[(LARGE, sized(4, 32768)), (KEY, sized(3, 512))])));
+
+    // Here the shared name is the other edition's. Each save goes to the one of its size, and the import can be undone.
+    let card = with(&[(KEY, sized(3, 32768))]);
+    let small = "save/game/battery-512.bin";
+    assert_eq!((take(&card, &both), saves(&card)), (2, is(&[(small, sized(1, 512)), (KEY, sized(2, 32768))])));
+    assert_eq!(carry::undo_import(&mut card.store()).unwrap().back, 1);
+    assert_eq!(saves(&card), is(&[(small, sized(1, 512)), (KEY, sized(3, 32768))]));
+
+    // Two of one size in the file, and one place for them: the second waits for a slot.
+    let card = with(&[(KEY, sized(3, 512))]);
+    take(&card, &[(LARGE, sized(2, 32768)), (KEY, sized(4, 32768))]);
+    let waits = beside(LARGE);
+    assert_eq!(saves(&card), is(&[(LARGE, sized(2, 32768)), (KEY, sized(3, 512)), (&waits[..], sized(4, 32768))]));
+}
+
+#[test]
+fn a_cartridge_that_becomes_known_beside_another_edition() {
+    let rom = save(1);
+    let card = Card::default();
+    let mut store = card.store();
+    store.set_proved(KEY, &sized(1, 512), None, Some(1_000)).unwrap();
+    store.set_proved(&format!("save/rom-{:08x}/battery.bin", crc32fast::hash(&rom)), &sized(2, 32768), None, Some(500)).unwrap();
+    library::become_known(&mut store, &rom, "game").unwrap();
+    assert_eq!((edition(&card, 512).1, edition(&card, 32768).1), (Some(sized(1, 512)), Some(sized(2, 32768))));
+    // What is played since is not touched at the next start.
+    store.set(LARGE, &sized(3, 32768)).unwrap();
+    library::become_known(&mut store, &rom, "game").unwrap();
+    assert_eq!(edition(&card, 32768).1, Some(sized(3, 32768)));
+    assert!(store.get(&beside(LARGE)).unwrap().is_none());
 }

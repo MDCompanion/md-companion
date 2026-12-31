@@ -6,17 +6,17 @@ mod figures;
 mod map;
 mod style;
 
-use crate::act::solid_tiles;
+use crate::act::{has_tables, solid_tiles};
 use crate::look;
 use crate::status::{act_key, Reader, Views};
 use art::Art;
 use mdpages::map::MapView;
 use mdpages::ui::{Gesture, Look, Page};
-use mdpages::{Act, Console, Entry, Game, Kept, Room, Shelf, Style, Wanted};
+use mdpages::{Act, Console, Entry, Game, Kept, Now, Room, Shelf, Style, Wanted};
 use shared::serde_json;
 use shared::watched::Watched;
 
-const NO_ACT: &str = "Waiting for one player";
+const NO_ACT: &str = "Play in one-player mode";
 /// So many seconds of air, or fewer, are a warning.
 const LOW_AIR: i32 = 10;
 
@@ -48,7 +48,10 @@ pub fn earlier(record: &mut dyn FnMut(&str) -> Option<Vec<u8>>, kept: &mut Kept)
 pub struct Pages {
     pub watched: Watched<Reader>,
     art: Art,
-    look: Option<Look>,
+    /// Some(None) when the cartridge has no matching font.
+    look: Option<Option<Look>>,
+    /// Whether the cartridge has the tables that the marks on the map are read from; None until it was seen.
+    tables: Option<bool>,
     view: MapView,
     whole: bool,
     secrets: bool,
@@ -66,12 +69,19 @@ struct Sight<'a> {
 }
 
 impl Pages {
+    /// Read once on opening, or on the first frame for callers without a cartridge at construction.
+    pub(crate) fn read_look(&mut self, rom: &[u8]) {
+        self.look.get_or_insert_with(|| look::read(rom));
+        self.tables.get_or_insert_with(|| has_tables(rom));
+    }
+
     /// `ratio` is that of the screen; `run` any number, another one each time the program runs.
     pub fn new(kept: &Kept, ratio: f32, run: u32) -> Pages {
         Pages {
             watched: Watched::new(Reader::default()),
             art: Art::new(run),
             look: None,
+            tables: None,
             view: MapView::new(ratio),
             whole: false,
             secrets: kept.is_on(SECRETS, false),
@@ -93,9 +103,7 @@ impl Game for Pages {
     const FIRST: &'static str = "map";
 
     fn after_frame(&mut self, c: &Console, _kept: &mut Kept) {
-        if self.look.is_none() {
-            self.look = look::read(c.rom);
-        }
+        self.read_look(c.rom);
         if self.art.after_frame(c) {
             self.watched.view.drawn = Some((act_key(c.ram), solid_tiles(&c.vdp.vram[..])));
         }
@@ -103,11 +111,25 @@ impl Game for Pages {
             if let Some(map) = self.watched.seen().and_then(|v| v.map.as_ref()) {
                 self.art.update(map);
             }
+        } else if let Some(views) = self.watched.seen_mut() {
+            // Opening the overlay can pause on the very frame a fight ends.
+            views.refresh_guardian(c.ram);
         }
     }
 
     fn look(&self) -> Option<&Look> {
-        self.look.as_ref()
+        self.look.as_ref()?.as_ref()
+    }
+
+    fn added_now(&self, key: &str) -> Now {
+        let chosen = |on: bool| Now::Chosen(if on { "On" } else { "Off" }.into());
+        match key {
+            "secrets" | "posts" | "stage-entry" | "ring-totals" | "map-signs" if self.tables != Some(true) => Now::Absent,
+            "secrets" => chosen(self.secrets),
+            "whole-map" => chosen(self.whole),
+            "how" => chosen(self.how),
+            _ => Now::Unknown,
+        }
     }
 
     fn entries(&self) -> Vec<Entry> {
@@ -152,6 +174,9 @@ impl Game for Pages {
 
     fn set_state(&mut self, _state: &str, _frame: u64) {
         self.art.reset();
+        if let Some(views) = self.watched.seen_mut() {
+            views.guardian = None;
+        }
     }
 
     fn moving(&self, now: f64) -> bool {

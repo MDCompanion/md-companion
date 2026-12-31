@@ -216,6 +216,8 @@ fn ore(p: &mut P, s: &Sight, m: &Surface) {
         return;
     }
     p.say("div", &["label"], "Ore, MU each");
+    // The game counts digs by the place within a 256-pixel square, not by the square: which marks are empty cannot be read.
+    p.say("p", &[], "Spots already dug out may still show.");
     p.el("div", &["ores"], |p| {
         for (e, slot, element) in all {
             p.button(&["card ore", when(s.desk.ore_off.contains(&e), "faint")], Act::Do(Ask::Ore(e)), |p| {

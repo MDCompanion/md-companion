@@ -210,6 +210,8 @@ pub struct Level {
     /// The picture folded a moment ago.
     folded: bool,
     waiting: Waiting,
+    /// The last completed sprite list no longer belongs to this moment.
+    loaded: bool,
     /// The cells of plane A's map that may be shown: columns, then rows.
     columns: (i32, i32),
     rows: (i32, i32),
@@ -264,6 +266,9 @@ impl Level {
 
 impl Scene for Level {
     fn before_frame(&mut self, m: &Machine, round: &mut Round) -> Option<Margins> {
+        if std::mem::take(&mut self.loaded) {
+            round.extras.clear();
+        }
         let fifty = m.vdp.lines_per_frame > 262;
         let lines = if fifty && m.vdp.reg[1] & 8 != 0 { 240 } else { SCREEN_HEIGHT };
         let want = round.asked.beyond(SCREEN_WIDTH, lines);
@@ -275,25 +280,33 @@ impl Scene for Level {
             self.folded = want && m.ram.u16(PHASE) == FOLDS;
         }
         let finished = m.ram.u8(FINISHED) != 0;
-        if !self.wide.step(good, is_dark(m.vdp), || true) {
+        let wide = self.wide.step(good, is_dark(m.vdp), || true);
+        if !good {
             // What the game starts is followed all the same.
-            self.waiting.add(m.ram, None, &mut round.extras);
+            self.waiting.add(m.ram, Reach { left: 0, right: SCREEN_WIDTH, top: 0, bottom: SCREEN_HEIGHT }, None);
             return None;
         }
-        self.place(m, round);
         // One column alone has no two sides.
         let width = if round.asked.width > SCREEN_WIDTH + 1 { round.asked.width - SCREEN_WIDTH } else { 0 };
         let height = (round.asked.height - lines).max(0);
-        let left = if tree_fight(m.ram) { tree_left(width, round.layers[0].x) } else { width >> 1 };
+        let left = if tree_fight(m.ram) { tree_left(width, shown(m, 0, 0).0) } else { width >> 1 };
         let top = if by_lines(m) { height } else { height >> 1 };
         let margins = Margins { left, right: width - left, top, bottom: height - top };
+        let see = Reach { left: -left, right: SCREEN_WIDTH + margins.right, top: -top, bottom: lines + margins.bottom };
+        if !wide {
+            // A load from a menu can leave the screen narrow for a while. Keep the same marks as in uninterrupted play.
+            if finished {
+                self.waiting.add(m.ram, see, None);
+            }
+            return None;
+        }
+        self.place(m, round);
         if finished {
-            let see = Reach { left: -left, right: SCREEN_WIDTH + margins.right, top: -top, bottom: lines + margins.bottom };
             let mut extras = std::mem::take(&mut round.extras);
             extras.clear();
             let mut used = 0;
             pieces(m.rom, m.ram, see, &mut extras, |s, lines| Level::cut(m, round, &mut used, s, lines));
-            self.waiting.add(m.ram, Some(see), &mut extras);
+            self.waiting.add(m.ram, see, Some(&mut extras));
             round.extras = extras;
         }
         Some(margins)
@@ -348,9 +361,8 @@ impl Scene for Level {
     }
 
     fn keep(&mut self, s: &mut Stream) {
-        if s.reading() {
-            self.waiting.jumped();
-        }
+        self.waiting.keep(s);
+        self.loaded |= s.reading();
     }
 }
 

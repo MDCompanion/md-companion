@@ -2,6 +2,7 @@
 //! Shining Force (Climax and Sonic! Software Planning, 1992). Addresses are for the US release; most of them, and what the
 //! tables of the cartridge mean, come from the public disassembly SF1DISASM and were checked in the running game.
 
+pub mod added;
 pub mod ear;
 pub mod facts;
 pub mod field;
@@ -33,7 +34,7 @@ static PAGES: shared::pages::Pages = shared::pages::Pages {
     rows: &[THEME],
     squares: Squares { left: false, top: false },
     open: |with| {
-        let game = pages::Pages::new(&with.kept, with.screen.ratio);
+        let game = pages::Pages::new(&with.kept, with.screen.ratio).with_rom(with.rom);
         with.show(game)
     },
     earlier: Some(pages::earlier),

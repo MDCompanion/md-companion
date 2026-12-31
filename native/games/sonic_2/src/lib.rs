@@ -2,6 +2,7 @@
 //! Sonic the Hedgehog 2 (Sega, 1992). Addresses are those of revision 01, from Sonic Retro's disassembly s2disasm.
 
 pub mod act;
+pub mod added;
 pub mod game;
 pub mod level;
 pub mod look;
@@ -28,7 +29,8 @@ static PAGES: Pages = Pages {
     rows: &[THEME],
     squares: Squares { left: false, top: false },
     open: |with| {
-        let game = pages::Pages::new(&with.kept, with.screen.ratio, with.run);
+        let mut game = pages::Pages::new(&with.kept, with.screen.ratio, with.run);
+        game.read_look(with.rom);
         with.show(game)
     },
     earlier: Some(pages::earlier),

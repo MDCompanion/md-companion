@@ -9,7 +9,7 @@ use crate::look::Watch;
 use crate::view::{Guide, LandViews, Reader};
 use map::{Lie, Look as MapLook};
 use mdpages::ui::{Gesture, Look, Page};
-use mdpages::{Act, Console, Entry, Game, Kept, Room, Style, Wanted};
+use mdpages::{Act, Console, Entry, Game, Kept, Now, Room, Style, Wanted};
 use shared::opened::Opened;
 use shared::watched::Watched;
 use shared::writer::{Letters, Writer};
@@ -51,6 +51,9 @@ pub struct Pages {
     look: MapLook,
     /// The floors' colours on the room's plan tell their height for Nigel.
     from_nigel: bool,
+    levels_above_floor: Option<i32>,
+    /// The walking table in the console can differ from the cartridge supplied on opening.
+    steering: Option<&'static str>,
     /// The area's map: None until the player has chosen, which shows the rooms round Nigel. Inside, None for all of it.
     zoom: Option<Option<Zoom>>,
     /// How the area's map lay when it was drawn last, and whether it was larger than all of the place would be.
@@ -82,15 +85,22 @@ impl Pages {
     pub fn new(kept: &Kept) -> Pages {
         Pages {
             watched: Watched::new(Reader::new(Guide::from_kept(kept))),
+            levels_above_floor: None,
             style: Watch::default(),
             look: MapLook::read(kept.get(MAP_VIEW)),
-            from_nigel: false,
+            from_nigel: kept.get(HEIGHTS) == Some("nigel"),
+            steering: None,
             zoom: None,
             lie: Cell::new(None),
             is_near: Cell::new(true),
             before: Cell::new(""),
             differs: Cell::new(true),
         }
+    }
+
+    pub fn with_rom(mut self, rom: &[u8]) -> Self {
+        self.style.prepare(rom);
+        self
     }
 
     /// Called as the area's map is drawn. The words of a button on the page follow from it, so the page is written again.
@@ -124,7 +134,7 @@ const STYLE: &str = "
 .land .land-head { flex: none; display: flex; align-items: center; gap: calc(var(--mm) * 2); }
 .land .title { flex: 1; min-width: 0; text-align: center; color: #ffe5a1; font-size: calc(var(--mm) * 6.4); font-weight: bold; }
 .land .compass { flex: none; width: calc(var(--mm) * 12); height: calc(var(--mm) * 12); color: #ffe5a1; }
-.land .notes { flex: none; display: flex; flex-direction: column; align-items: center; gap: calc(var(--mm) * 1); text-align: center; }
+.land.waiting { justify-content: center; align-items: center; text-align: center; }
 ";
 
 /// The bevel's grey is under the heading, as the box's frame uses it. The letters are 15 rows high with the tail of a
@@ -137,18 +147,23 @@ const LOOK: &str = "
 .themed .pp-nav .pp-name, .themed .pp-nav .pp-title { font-size: var(--gs-small); }
 ";
 
-/// What will stand on a page, while there is no room yet: at the title and in the menu before a game.
-const WAITING_MAP: &str = "The plan of the room Nigel is in comes here once your game begins.";
-
-fn waiting(id: &str) -> &'static str {
-    match id {
-        "area" => "The map of the place Nigel is in comes here once your game begins.",
-        "goals" => "What to do next comes here once your game begins.",
-        "gear" => "Swords, armour, boots and rings with their figures come here once your game begins.",
-        "life" => "The count of your Life Stocks comes here once your game begins.",
-        "shop" => "",
-        _ => "Nigel's hearts, gold and gear, and the foes around him, come here once your game begins.",
-    }
+/// No view has been read yet, or the game is between rooms.
+fn waiting(p: &mut P, id: &str, steering: Option<&str>) {
+    let words = match id {
+        "map" => "Waiting for Nigel to enter a room.",
+        "area" => "Explore to add rooms to the map.",
+        "goals" => "Your next goal will appear here.",
+        "gear" => "Compare equipment once play begins.",
+        "life" => "Life Stocks will appear here.",
+        "shop" => "Waiting for shop prices.",
+        _ => "Waiting for Nigel's health and gear.",
+    };
+    p.el("div", &["land", "waiting"], |p| {
+        p.say("div", &[], words);
+        if let Some(mode) = steering.filter(|_| id == "map") {
+            p.say("div", &[], mode);
+        }
+    });
 }
 
 /// A button for something that a tap opens or puts away.
@@ -175,15 +190,55 @@ impl Game for Pages {
 
     fn after_frame(&mut self, c: &Console, kept: &mut Kept) {
         self.style.after_frame(c);
+        let steering = map::steering(c.rom);
         let from_nigel = kept.get(HEIGHTS) == Some("nigel");
-        if self.watched.after_frame(c) || self.from_nigel != from_nigel {
+        let fresh = self.watched.after_frame(c);
+        let mut levels = self.watched.seen().and_then(|v| v.room.as_ref()?.levels_above_floor(c.ram));
+        if !fresh && levels != self.levels_above_floor {
+            levels = None;
+        }
+        if fresh || levels != self.levels_above_floor || self.from_nigel != from_nigel || self.steering != steering {
             self.differs.set(true);
         }
+        self.levels_above_floor = levels;
         self.from_nigel = from_nigel;
+        self.steering = steering;
+    }
+
+    fn set_state(&mut self, _state: &str, _frame: u64) {
+        if self.levels_above_floor.take().is_some() {
+            self.differs.set(true);
+        }
     }
 
     fn look(&self) -> Option<&Look> {
         self.style.look()
+    }
+
+    fn added_now(&self, key: &str) -> Now {
+        let us = self.watched.view.us_tables();
+        let guide = self.watched.view.guide;
+        let chosen = |on: bool| Now::Chosen(if on { "On" } else { "Off" }.into());
+        match key {
+            // The room and basic status can still be read without the cartridge tables.
+            "panel-map" | "panel-status" | "footing" | "cave" | "wide-room" => Now::Unknown,
+            "map-view" => Now::Chosen(if self.look == MapLook::Top { "Top-down" } else { "Tilted" }.into()),
+            "walking" => self.steering.map_or(Now::Unknown, |mode| Now::Chosen(mode.into())),
+            "floor-rise" | "target-height" if us != Some(true) => Now::Absent,
+            _ if us.is_none() => Now::Absent,
+            "area-view" => match self.zoom {
+                Some(None) => Now::Chosen("Whole place".into()),
+                Some(Some(z)) if z.centre.is_some() => Now::Chosen("Custom".into()),
+                Some(Some(_)) => Now::Chosen("Round Nigel".into()),
+                None => Now::Chosen("Auto".into()),
+            },
+            "marks" => chosen(guide.marks),
+            "how" => chosen(guide.how),
+            "answer" => chosen(guide.answer),
+            "gear-where" => chosen(guide.gear),
+            "life-where" => chosen(guide.life),
+            _ => Now::Unknown,
+        }
     }
 
     fn entries(&self) -> Vec<Entry> {
@@ -198,14 +253,14 @@ impl Game for Pages {
     }
 
     fn page<'a>(&'a self, id: &str, room: Room<'a>, p: &mut P<'a>) {
-        let Some(views) = self.watched.seen() else { return };
+        let Some(views) = self.watched.seen() else { return waiting(p, id, self.steering) };
         if let Some((id, _)) = ALL.iter().find(|page| page.0 == id) {
             self.before.set(id);
         }
         let s = Sight { pages: self, views, room };
         let guide = views.guide.unwrap_or_default();
         match (id, &views.room) {
-            ("map", _) => return map::room(p, s),
+            ("map", Some(here)) => return map::room(p, s, here),
             ("status", Some(here)) => return written(p, s, &[], move |w, _| write::status(w, views, here)),
             _ => {}
         }
@@ -233,10 +288,7 @@ impl Game for Pages {
             _ if views.room.is_some() && views.guide.is_none() => {
                 written(p, s, &[], |w, _| w.say("This page needs the US or the French cartridge."));
             }
-            _ => {
-                let words = waiting(id);
-                written(p, s, &[], move |w, _| w.say(words));
-            }
+            _ => waiting(p, id, self.steering),
         }
     }
 

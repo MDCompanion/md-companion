@@ -245,14 +245,14 @@ fn an_android_device_is_brought_over_once() {
 fn a_damaged_save_is_told_by_itself_and_tried_again() {
     let old = Old::new("damaged-save");
     let (mut store, said) = old.bring();
-    assert!(said.contains("Damaged, and left where it was: a save of Dune") && said.contains("The other saves"), "{said}");
-    assert!(!said.contains("Your saves and settings"), "{said}");
+    assert!(said.contains("Kept damaged files unchanged: a save of Dune") && said.contains("Transferred other saves."), "{said}");
+    assert!(!said.contains("Transferred saves and settings."), "{said}");
     assert_eq!(old.bring().1, "", "once for each version");
     // The next version looks again, and what was played meanwhile stays.
     store.set("save/sonic-2/battery.bin", &[9; 8192]).unwrap();
     let (mut settings, _) = Settings::load(&store);
     let said = earlier::bring(&old.data(), "1", &mut store, &mut settings).lines.join(" ");
-    assert!(said.starts_with("Damaged, and left where it was"), "{said}");
+    assert!(said.starts_with("Kept damaged files unchanged:"), "{said}");
     assert_eq!(store.get("save/sonic-2/battery.bin").unwrap().unwrap().bytes, [9; 8192]);
 }
 
@@ -279,8 +279,8 @@ fn damaged_settings_keep_no_save_back() {
     old.before = Old::own(&old.app);
     let (store, said) = old.bring();
     holds(&store, &old.files);
-    assert!(said.contains("Your settings from the version before could not be read"), "{said}");
-    assert!(!said.contains("Your saves and settings from the version before are here"), "{said}");
+    assert!(said.contains("Couldn't read your previous settings"), "{said}");
+    assert!(!said.contains("Transferred saves and settings."), "{said}");
     assert_eq!(old.bring().1, "");
 }
 
@@ -293,7 +293,7 @@ fn it_breaks_off_and_the_player_plays_on() {
     let ways = [&own, &slot, &slot0].map(|key| old.data().join("saves").join(key));
     ways.iter().for_each(|way| fs::create_dir_all(way).unwrap());
     let (mut store, said) = old.bring();
-    assert!(said.contains("Not everything") && said.contains("tried again when the app starts"), "{said}");
+    assert!(said.contains("Transfer incomplete.") && said.contains("Retrying on next start."), "{said}");
     assert!(store.get("brought-over").unwrap().is_none());
     let rest: Vec<_> = old.files.iter().filter(|(name, ..)| ![&own, &slot, &slot0].contains(&name)).cloned().collect();
     holds(&store, &rest);
@@ -303,7 +303,7 @@ fn it_breaks_off_and_the_player_plays_on() {
     store.set(&own, &newer).unwrap();
     store.set(&slot, &state(99)).unwrap();
     let (store, said) = old.bring();
-    assert!(said.contains("kept beside the newer ones") && said.contains("Sonic the Hedgehog 2"), "{said}");
+    assert!(said.contains("Kept newer saves. Open these games to put older saves in free slots:") && said.contains("Sonic the Hedgehog 2"), "{said}");
     assert_eq!(store.get(&own).unwrap().unwrap().bytes, newer);
     assert_eq!(store.get(&slot).unwrap().unwrap().bytes, state(99));
     let (moved, rest): (Vec<_>, Vec<_>) = old.files.iter().cloned().partition(|(name, ..)| [&own, &slot].contains(&name));

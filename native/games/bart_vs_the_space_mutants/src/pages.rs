@@ -4,11 +4,12 @@
 use crate::status::{area, is_card, Reader, Seen, Status};
 use crate::wideview::{in_level, shows_street, Table};
 use mdpages::artmap::{Builder, Facts, Pace, Picture};
-use mdpages::gamestyle::{StyleFacts, StyleWatch};
+use mdpages::gamestyle::{self, StyleFacts, StyleWatch};
 use mdpages::map::{Map, MapView, Open};
 use mdpages::ui::{when, Gesture, Look, Page};
 use mdpages::{Act, Console, Entry, Game, Kept, Room, Style};
 use shared::watched::Watched;
+use shared::Bytes;
 use widescreen::Machine;
 
 const STYLE: &str = "
@@ -40,6 +41,10 @@ const FACTS: StyleFacts = StyleFacts {
     accept: |look| look.back[..3] == [0; 3] && look.text[..3] == [0xee; 3],
     ..StyleFacts::new(0, 63, |code| Some((b' ' + code as u8) as char))
 };
+
+/// The same letters in the cartridge, from the space on, and the palette line with their white and black.
+const LETTERS_AT: usize = 0x69ea0;
+const COLOURS_AT: usize = 0x1e8bc;
 
 /// The street alone: what is behind it moves at speeds of its own.
 #[derive(Default)]
@@ -76,13 +81,13 @@ type P<'a> = Page<'a, Act<Ask>>;
 
 pub struct Pages {
     pub watched: Watched<Reader>,
+    tool_world: bool,
     look: StyleWatch,
     land: Builder<Land>,
     view: MapView,
 }
 
 fn figures(p: &mut P, s: &Status) {
-    p.say("div", &[], s.goal);
     p.el("div", &["stats"], |p| {
         let mut stat = |label: &str, value: &str| {
             p.el("div", &["stat", when(label == "Item", "item")], |p| {
@@ -110,10 +115,22 @@ impl Pages {
     pub fn new(ratio: f32, run: u32) -> Pages {
         Pages {
             watched: Watched::new(Reader::default()),
+            tool_world: false,
             look: StyleWatch::default(),
             land: Builder::new(Land, Pace { rows: 4, ..Pace::default() }, run),
             view: MapView::new(ratio),
         }
+    }
+
+    /// The game's letters and colours from the cartridge, worn from the first words on. The frame comes with the game's own
+    /// item box, and from then on it is kept.
+    pub(crate) fn with_letters(mut self, rom: &[u8], kept: &Kept) -> Pages {
+        let facts = StyleFacts { frame_line: Some(1), ..FACTS };
+        if let Some(mut look) = gamestyle::from_rom(&facts, rom, LETTERS_AT, COLOURS_AT) {
+            gamestyle::recall_frame(&mut look, kept);
+            self.look.start_with(look);
+        }
+        self
     }
 
     fn map<'a>(&'a self, p: &mut P<'a>, v: &'a Seen, made: Option<&'a Picture>, room: Room<'a>) {
@@ -131,19 +148,27 @@ impl Pages {
     }
 }
 
+/// Whether the reminder how to leave Tool World stands in place of the goal: the player asked for it and the shop takes
+/// input.
+fn leaving(ram: &[u8], kept: &Kept) -> bool {
+    // Only shop phase 8 accepts Down ($3BFE). Check the first door's record and pause on every frame.
+    kept.is_on(crate::SHOP_EXIT.name, false) && ram.u8(0x294) == 8 && ram.u32(0x2be) == 0x5f3a && ram.u8(4) == 0
+}
+
 impl Game for Pages {
     type Ask = Ask;
 
     const STYLE: Style = Style { sheets: &[STYLE], letters: [5.0, 6.2], look: &[LOOK] };
     const STRIP: &'static str = "status";
 
-    fn after_frame(&mut self, c: &Console, _kept: &mut Kept) {
+    fn after_frame(&mut self, c: &Console, kept: &mut Kept) {
         self.look.after_frame(&FACTS, c);
         self.land.after_frame(c);
         let drawn = &mut self.watched.view.drawn;
         drawn.clear();
         drawn.push_str(self.land.picture().and_then(|made| made.key.split('#').next()).unwrap_or_default());
         self.watched.after_frame(c);
+        self.tool_world = leaving(c.ram, kept);
     }
 
     fn look(&self) -> Option<&Look> {
@@ -162,6 +187,7 @@ impl Game for Pages {
         p.el("section", &["bart", when(room.units() < NARROW, "narrow")], |p| match &v.current {
             Some(status) => {
                 p.say("h3", &[], &format!("Level {}", status.level));
+                p.say("div", &[], if status.level == 1 && self.tool_world { "Press Down to leave" } else { status.goal });
                 figures(p, status);
             }
             None => {
@@ -180,10 +206,30 @@ impl Game for Pages {
     }
 
     fn set_state(&mut self, _state: &str, _frame: u64) {
+        self.tool_world = false;
         self.land.reset();
     }
 
     fn moving(&self, now: f64) -> bool {
         self.view.moving(now)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_way_out_of_the_shop_is_told_only_when_asked() {
+        // The shop takes input, at the first door, not paused.
+        let mut ram = vec![0; 0x10000];
+        ram[0x294] = 8;
+        ram[0x2be..0x2c2].copy_from_slice(&0x5f3a_u32.to_be_bytes());
+        let mut kept = Kept::default();
+        assert!(!leaving(&ram, &kept));
+        kept.turn(crate::SHOP_EXIT.name, true);
+        assert!(leaving(&ram, &kept));
+        ram[4] = 1;
+        assert!(!leaving(&ram, &kept));
     }
 }

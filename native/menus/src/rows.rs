@@ -3,10 +3,11 @@
 
 use mdprogram::saves::Place;
 
-/// The pages. The first four are the tabs.
+/// The menu pages. TABS sets the order across the top.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PageId {
     Game,
+    Enhancements,
     Display,
     Controls,
     Advanced,
@@ -15,6 +16,8 @@ pub enum PageId {
     Autosave,
     Speed,
     Tweaks,
+    /// About one enhancement that has no page of its own, by its place in the list.
+    FeatureInfo(usize),
     SecondScreen,
     SingleScreen,
     Layout,
@@ -34,8 +37,9 @@ pub enum PageId {
 }
 
 /// Each tab with its name and its line of help.
-pub const TABS: [(PageId, &str, &str); 4] = [
+pub const TABS: [(PageId, &str, &str); 5] = [
     (PageId::Game, "Game", "Resume, save states, rewind, speed, volume, reset and Tweaks."),
+    (PageId::Enhancements, "Enhancements", "What the app adds to this game."),
     (PageId::Display, "Display", "Screens, panels, zoom, filters and effects."),
     (PageId::Controls, "Controls", "Keys, controller buttons and touch."),
     (PageId::Advanced, "Advanced", "Help, About, console region, processor speed and diagnostics."),
@@ -59,6 +63,8 @@ pub enum RowId {
     /// A setting of the game's own, by index.
     Own(usize),
     Tweak(usize),
+    /// A row of Enhancements, by its place in the list.
+    Feature(usize),
     /// Display > Second screen > Panels.
     Panels,
     FullScreen,
@@ -123,7 +129,7 @@ pub struct Row {
     pub id: RowId,
     pub kind: Kind,
     pub label: String,
-    /// The heading above it, if it is the first of its group.
+    /// Start of a group. Keep captions for bindings and game names on Tweaks and Controls.
     pub group: Option<String>,
     pub hint: String,
     /// Text at the right, such as a date.
@@ -133,6 +139,8 @@ pub struct Row {
     pub greyed: bool,
     /// Shows the picture of this saved state, or an empty frame where there is none.
     pub picture: Option<Place>,
+    /// The row to focus on the page that this one opens.
+    pub opens_on: Option<RowId>,
 }
 
 impl Row {
@@ -147,6 +155,7 @@ impl Row {
             tag: String::new(),
             greyed: false,
             picture: None,
+            opens_on: None,
         }
     }
 

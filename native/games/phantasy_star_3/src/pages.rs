@@ -9,6 +9,7 @@ mod tables;
 
 use crate::japanese::is_japanese;
 use crate::land;
+use crate::ram::GENERATION;
 use crate::wideview::LAYOUT;
 use look::Looks;
 use mdpages::artmap::{Builder, Pace};
@@ -16,7 +17,7 @@ use mdpages::beside::Helper;
 use mdpages::compare::Scales;
 use mdpages::explored::Cells;
 use mdpages::ui::{Gesture, Land, Look, Page};
-use mdpages::{Act, Console, Entry, Game, Kept, Room, Style, Wanted};
+use mdpages::{Act, Console, Entry, Game, Kept, Now, Room, Style, Wanted};
 use read::compare::Compare;
 use read::{Asked, Reader, Views};
 use shared::blockmap;
@@ -24,6 +25,7 @@ use shared::pages::{Follows, PictureShown};
 use shared::seenland::{self, SaveSlots, SeenLand};
 use shared::serde_json::{self, Value};
 use shared::starpages::{cards, map, Scene};
+use shared::Bytes;
 use std::sync::Arc;
 
 /// What can be pressed.
@@ -92,6 +94,7 @@ pub struct Pages {
     reader: Reader,
     seen: SeenLand,
     views: Option<Views>,
+    hero: Option<&'static str>,
     asked: Asked,
     frame: u64,
     written: u64,
@@ -119,7 +122,8 @@ pub fn earlier(record: &mut dyn FnMut(&str) -> Option<Vec<u8>>, kept: &mut Kept)
         }
     }
     if let Some(asked) = read("story.json") {
-        for (old, name) in [("brings", BRINGS), ("endings", ENDINGS), ("gates", GATES), ("insides", INSIDES)] {
+        // The old ending switch doesn't say whose story the player asked to see.
+        for (old, name) in [("brings", BRINGS), ("gates", GATES), ("insides", INSIDES)] {
             if asked[old] == true {
                 kept.fill(name, "on");
             }
@@ -144,6 +148,7 @@ impl Pages {
             reader,
             seen: SeenLand::new(&LAYOUT, &SLOTS, kept),
             views: None,
+            hero: None,
             asked: Asked::default(),
             frame: 0,
             written: 0,
@@ -159,10 +164,26 @@ impl Pages {
         pages
     }
 
+    pub(crate) fn with_rom(mut self, rom: &[u8]) -> Self {
+        self.looks.start(rom, is_japanese(rom));
+        self
+    }
+
     fn settings(&mut self, kept: &Kept) {
         self.map.settings(kept);
         let on = |name: &str| kept.is_on(name, false);
-        self.asked = Asked { brings: on(BRINGS), endings: on(ENDINGS), gates: on(GATES), insides: on(INSIDES) };
+        // Asking what follows one marriage mustn't reveal a different hero's ending.
+        let endings = self.hero.is_some_and(|hero| kept.get(ENDINGS) == Some(hero));
+        self.asked = Asked { brings: on(BRINGS), endings, gates: on(GATES), insides: on(INSIDES) };
+    }
+
+    fn forget_party(&mut self) {
+        self.views = None;
+        self.hero = None;
+        self.here = -2;
+        self.reader.reset();
+        self.art.reset();
+        self.changed = true;
     }
 
     pub fn views(&self) -> Option<&Views> {
@@ -198,21 +219,27 @@ impl Game for Pages {
     const HIDES_UNSEEN: bool = true;
 
     fn after_frame(&mut self, c: &Console, kept: &mut Kept) {
-        if c.frame != self.frame + 1 {
-            // Another moment was loaded, or frames were skipped.
-            self.art.reset();
-            self.reader.reset();
+        let hero = tables::HEROES.get(c.ram.u16(GENERATION) as usize).copied();
+        if self.views.is_some() && (c.frame != self.frame + 1 || self.hero != hero) {
+            self.forget_party();
+        }
+        if self.views.is_none() {
             self.written = self.written.min(c.frame);
         }
+        self.hero = hero;
         self.frame = c.frame;
         self.seen.after_frame(c, kept);
         self.art.after_frame(c);
         self.looks.after_frame(c, is_japanese(c.rom));
-        if c.frame % EVERY != EVERY - 1 {
+        if self.views.is_some() && c.frame % EVERY != EVERY - 1 {
             return;
         }
         self.settings(kept);
         self.reader.picture = PictureShown::of(kept);
+        let worn = self.looks.worn().filter(|_| kept.is_on("theme", true));
+        if self.reader.worn.as_ref() != worn {
+            self.reader.worn = worn.cloned();
+        }
         let views = self.reader.look(c.rom, c.ram, c.frame, self.art.picture(), [self.map.is_simple, self.map.hidden], self.asked);
         if self.reader.ground.changed && c.frame >= self.written + WRITES {
             (self.reader.ground.changed, self.written) = (false, c.frame);
@@ -228,6 +255,27 @@ impl Game for Pages {
 
     fn look(&self) -> Option<&Look> {
         self.looks.worn()
+    }
+
+    fn added_now(&self, key: &str) -> Now {
+        let chosen = |on: bool| Now::Chosen(if on { "On" } else { "Off" }.into());
+        let [cart, foes, chests] = self.reader.tables();
+        match key {
+            "panel-family" | "panel-worlds" | "panel-compare" | "brings" | "endings" | "gates" | "insides" | "wedding" | "full-bag" | "level" | "forward"
+                if !cart =>
+            {
+                Now::Absent
+            }
+            "blows" | "technique-list" | "run" if !foes => Now::Absent,
+            "insides" if !chests => Now::Absent,
+            "brings" => chosen(self.asked.brings),
+            "endings" => chosen(self.asked.endings),
+            "gates" => chosen(self.asked.gates),
+            "insides" => chosen(self.asked.insides),
+            "map-style" => Now::Chosen(if self.map.is_simple { "Simple" } else { "Game art" }.into()),
+            "map-unexplored" => Now::Chosen(if self.map.hidden { "Hidden" } else { "Shown" }.into()),
+            _ => Now::Unknown,
+        }
     }
 
     fn entries(&self) -> Vec<Entry> {
@@ -257,7 +305,7 @@ impl Game for Pages {
             _ if asked => "family",
             Scene::Battle => "party",
             Scene::Walking => "map",
-            Scene::Other => return None,
+            Scene::Other => return Some(Wanted::STAY),
         };
         Some(Wanted { page, scene: "" })
     }
@@ -266,13 +314,20 @@ impl Game for Pages {
         let Some(v) = &self.views else { return };
         let units = room.units();
         match id {
-            "party" => match (&v.fight, &v.enemies) {
-                (Some(fight), _) if units >= draw::ROOMY => draw::fight::fight(p, fight, units),
-                (_, Some(enemies)) => cards::battle(p, &v.party, enemies, units < 60.0),
-                _ => cards::party(p, &v.party, units < 60.0),
-            },
-            "family" => draw::family::family(p, v.family.as_ref(), v.asked, units),
-            "worlds" => draw::worlds::worlds(p, v.worlds.as_ref(), v.asked, self.world, self.chests, units, room.unit),
+            "party" => {
+                if let Some(fight) = v.fight.as_ref().filter(|_| units >= draw::ROOMY) {
+                    return draw::fight::fight(p, fight, units);
+                }
+                match &v.enemies {
+                    Some(enemies) => cards::battle(p, &v.party, enemies, units < 60.0),
+                    None => cards::party(p, &v.party, units < 60.0),
+                }
+            }
+            "family" => draw::family::family(p, v.family.as_ref(), self.reader.tables()[0], v.asked, units),
+            "worlds" => {
+                let worlds = v.worlds.as_ref().ok_or(self.reader.tables()[0]);
+                draw::worlds::worlds(p, worlds, v.asked, self.world, self.chests, units, room.unit);
+            }
             "compare" => v.compare.iter().for_each(|compare| self.compare(p, compare, room)),
             _ => {
                 let (area, art, picture) = (&v.area, Some(&v.art), self.art.picture());
@@ -294,7 +349,8 @@ impl Game for Pages {
                 kept.turn(ENDINGS, false);
             }
             Ask::Endings => {
-                kept.turn(ENDINGS, !asked.endings);
+                let hero = self.hero?;
+                kept.set(ENDINGS, if asked.endings { "off" } else { hero });
                 kept.turn(BRINGS, false);
             }
             Ask::Gates => kept.turn(GATES, !asked.gates),
@@ -354,9 +410,7 @@ impl Game for Pages {
 
     fn set_state(&mut self, state: &str, frame: u64) {
         self.seen.set_state(state, frame);
-        self.reader.reset();
-        self.art.reset();
-        self.changed = true;
+        self.forget_party();
     }
 
     fn moving(&self, now: f64) -> bool {

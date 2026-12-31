@@ -84,7 +84,7 @@ impl Layout {
         let picked = find(desk.order).or_else(|| find(usual)).unwrap_or(0);
         let building = || me.and_then(|m| m.building.as_ref()).map(|b| b.r#type.clone());
         let (busy, why) = match me.map_or("none", |m| m.production) {
-            _ if battle.carried.is_some() => ("Hands full", "Put down the unit you carry first: the menu would re-order it instead.".into()),
+            _ if battle.carried.is_some() => ("Hands full", "Put down your unit first or you'll change its orders.".into()),
             "building" => {
                 let seconds = me.map_or(0, |m| m.seconds);
                 ("HQ is building", format!("Your HQ is building {}, ready in {seconds} s.", building().unwrap_or_else(|| "a unit".into())))
@@ -187,15 +187,15 @@ fn table(tab: Tab, v: &Layout, edge: f64) -> (Vec<&'static str>, Vec<Vec<Cell>>,
             let columns: [(&dyn Fn(&Figures) -> f64, &dyn Fn(f64) -> String); 4] =
                 [(&armour, &|n| n.to_string()), (&harm, &|n| n.to_string()), (&rate, &two), (&reach, &|n| n.to_string())];
             let row = |u: &Unit| {
-                let mut row = vec![Cell::new(u.price, if v.money < u.least { Tone::Bad } else { Tone::Figure })];
+                let mut row = vec![Cell::new(u.least, if v.money < u.least { Tone::Bad } else { Tone::Figure })];
                 match &u.figures {
                     Some(f) => row.extend(columns.iter().map(|(get, say)| cell(get(f), best(get), say(get(f))))),
                     None => row.extend(bare(4)),
                 }
                 row
             };
-            let legend = "Rate: shots a second. Reach: squares, 10 to a screen. SAM hits the mech only, GRM all, the rest no flying mech.";
-            (vec!["Price", "Armour", "Harm", "Rate", "Reach"], v.units.iter().map(row).collect(), legend.into())
+            let legend = "From includes the cheapest order. Rate in shots per second. Reach in squares, 10 per screen. SAM hits only the mech, GRM all. Others cannot hit a flying mech.";
+            (vec!["From", "Armour", "Harm", "Rate", "Reach"], v.units.iter().map(row).collect(), legend.into())
         }
         Tab::Drive => {
             let speed = |f: &Figures| (f.speed + 0.5).floor();
@@ -295,7 +295,7 @@ impl Placed<'_> {
     /// One unit: its orders, one under the other, and what the picked one does and comes to.
     fn unit(&mut self, v: &Layout, unit: &Unit, width: f32, height: f32) {
         let u = self.u;
-        let money = format!("{}G", v.money);
+        let money = format!("P1 {}G", v.money);
         let Some(picked) = v.orders.get(v.picked) else { return };
         let top = u * 1.9;
         let back = self.wide("Units") + u;
@@ -303,16 +303,24 @@ impl Placed<'_> {
         let head = self.middle(0.0, top);
         self.text("Units", u * 0.5, head, Tone::Text);
         let title = unit_kind(unit.kind).map_or(unit.name.clone(), |kind| format!("{}: {kind}", unit.name));
-        let fits = back + u * 1.7 + self.wide(&title) + self.wide(&money) <= width;
-        self.text(if fits { &title } else { &unit.name }, back + u * 0.7, head, Tone::Text);
-        self.right(&money, width, head, Tone::Figure);
+        let fixed = back + u * 1.7 + self.wide(&money);
+        let fits = fixed + self.wide(&title) <= width;
+        let minimum = fixed + self.wide(&unit.name);
+        self.widest = self.widest.max(minimum);
+        // With explanations off, even a shortage or a busy HQ leaves the order buttons asking to buy.
+        let x = back + u * 0.7;
+        self.text(if fits { &title } else { &unit.name }, x, head - u * 0.5, Tone::Text);
+        self.right(&money, width, head - u * 0.5, Tone::Figure);
+        let (cue, tone) = if v.explain { ("Tap order to preview", Tone::Good) } else { ("Tap order to buy", Tone::Figure) };
+        self.text(cue, x, head + u * 0.5, tone);
         let pad = u * 0.3;
         let foot = self.tall(&v.note, width - pad);
         let y0 = top + u * 0.35;
         let room = height.max(y0 + u * 12.0) - y0 - if foot > 0.0 { foot + u * 0.2 } else { 0.0 };
+        let total = |o: &Order| format!("Total {}G", o.cost);
         let mut column = self.wide("Explain orders");
         for o in &v.orders {
-            column = column.max(self.wide(&o.name)).max(self.wide(&format!("{}G", o.cost)));
+            column = column.max(self.wide(&o.name)).max(self.wide(&total(o)));
         }
         let column = column + u;
         let each = (u * 2.7).min(room / (v.orders.len() + 1) as f32);
@@ -323,7 +331,7 @@ impl Placed<'_> {
             self.button([0.0, y, column, h], if i == v.picked { Tone::Figure } else { Tone::Line }, Some(ask));
             let from = y + (h - u * 1.75) / 2.0;
             self.text(&o.name, u * 0.5, from, Tone::Text);
-            self.text(&format!("{}G", o.cost), u * 0.5, from + u * 1.05, if o.cost > v.money { Tone::Bad } else { Tone::Figure });
+            self.text(&total(o), u * 0.5, from + u * 1.05, if o.cost > v.money { Tone::Bad } else { Tone::Figure });
         }
         let under = y0 + v.orders.len() as f32 * each;
         self.button([0.0, under, column, h], if v.explain { Tone::Good } else { Tone::Line }, Some(Ask::Explain));
@@ -348,7 +356,7 @@ impl Placed<'_> {
         let label = match (v.busy, short, v.explain) {
             ("", true, _) => format!("{}G short", picked.cost - v.money),
             ("", _, true) => format!("Buy {}G", picked.cost),
-            ("", ..) => "Tap an order to buy".into(),
+            ("", ..) => total(picked),
             (busy, ..) => busy.into(),
         };
         // With the words asked for, this is the button that buys; else each order is.
@@ -379,7 +387,7 @@ impl Placed<'_> {
     fn tables(&mut self, v: &Layout, tab: Tab, edge: f64, width: f32, height: f32) {
         let u = self.u;
         let pad = u * 0.3;
-        let money = format!("{}G", v.money);
+        let money = format!("P1 {}G", v.money);
         let high = u * 1.9;
         let each = (u * 6.0).min((width - self.wide(&money) - u * 0.8) / 3.0);
         let head = self.middle(0.0, high);

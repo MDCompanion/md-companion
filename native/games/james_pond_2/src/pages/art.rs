@@ -5,8 +5,36 @@
 use crate::level::*;
 use crate::view::part;
 use mdpages::artmap::Facts;
+use mdpages::gamestyle::{from_rom, StyleFacts};
+use mdpages::ui::Look;
 use mdpages::Console;
 use shared::Bytes;
+
+/// The opening copies the small alphabet to $F000. Play reuses the same tiles for the score.
+/// The printer at $1D3E counts from space. Stop before the graphics after z, skip the empty
+/// ampersand and slash and the copyright sign at @. Blue is the shadow of the white face.
+pub(super) fn look(rom: &[u8]) -> Option<Look> {
+    const FONT: usize = 0x14d62;
+    const LINE: usize = 0x849a;
+    const LETTERS: StyleFacts = StyleFacts {
+        back: 0,
+        shadows: &[8],
+        frame: Some([0; 9]), // No window frame in this alphabet.
+        frame_line: Some(0),
+        accents: &[("shadow", 0, 8), ("ice", 0, 3)],
+        ..StyleFacts::new(0x780, 0x7a - 0x20, |n| match n + 0x20 {
+            0x26 | 0x2f | 0x40 => None,
+            code => char::from_u32(code as u32),
+        })
+    };
+    // Check the opening's transfer source, destination, word count and palette selection.
+    if rom.len() != crate::game::CARTRIDGES[0].size as usize || !same_code(rom)
+        || rom.u32(0xa7b6) != FONT as u32 || rom.u32(0xa7bc) != 0xf000
+        || rom.u32(0xa7c2) != 0x600 || rom.u8(0xa7d8) != 7 {
+        return None;
+    }
+    from_rom(&LETTERS, rom, FONT, LINE)
+}
 
 /// Where the level's map begins and how wide it is, in blocks.
 const ACROSS: i32 = 0xb496;

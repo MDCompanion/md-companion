@@ -74,7 +74,7 @@ export function buyLayout(view: HzPageViews, opened: number, order = -1): BuyLay
   const picked =
     orders.find((o) => o.order === order) ?? orders.find((o) => me?.last?.type === opened && o.order === me.last.order) ?? orders[0];
   const [busy, why] = view.carried
-    ? ["Hands full", "Put down the unit you carry first: the menu would re-order it instead."]
+    ? ["Hands full", "Put down your unit first or you'll change its orders."]
     : me?.production === "building"
       ? ["HQ is building", `Your HQ is building ${me.building?.type ?? "a unit"}, ready in ${me.seconds} s.`]
       : me?.production === "ready"

@@ -12,7 +12,7 @@ use crate::sprites::{ENTRIES, LIST, THINGS, X, Y};
 use mdpages::artmap::Facts;
 use mdpages::console::is_dark;
 use mdpages::map::{At, Follow, Folding, Map, Open};
-use mdpages::ui::{when, Colour, Gesture, Page, Pen};
+use mdpages::ui::{when, Colour, Gesture, Look, Page, Pen};
 use mdpages::{Act, Console, Entry, Game, Kept, Room, Style, Wanted};
 use shared::stagemap::StageMap;
 use shared::watched::Watched;
@@ -151,7 +151,7 @@ say::fields!(Place { key, name, flying, x, y, orbs, flags, spots, doors });
 pub struct Offer {
     pub have: i32,
     pub cost: i32,
-    /// How many the cards are enough for.
+    /// How many the cards are enough for, up to the 99 he can have in all.
     pub can: i32,
 }
 say::fields!(Offer { have, cost, can });
@@ -445,20 +445,42 @@ fn words(p: &mut P, at: &Place, show: bool) {
 fn gift_shop(p: &mut P, shop: &Shop) {
     p.el("div", &["shop"], |p| {
         p.say("span", &["head"], &format!("Cards: {}", shop.cards));
-        p.say("span", &["head"], "You have");
-        p.say("span", &["head"], "Cards");
+        p.say("span", &["n"], "Have");
+        p.say("span", &["n"], "Cost");
         for (i, (offer, (name, does))) in (0..).zip(shop.offers.iter().zip(GOODS)) {
             let on = i == shop.at;
             p.el("div", &["good", when(on, "on")], |p| {
                 p.say("b", &[], name);
                 p.say("span", &[], does);
             });
-            // The row the hand is on: before and after buying one.
+            if offer.have > MOST || offer.cost == 0 {
+                p.say("span", &["n"], "—");
+                p.say("span", &["n"], "—");
+                continue;
+            }
             let buys = on && offer.can > 0;
             let have = if buys { format!("{} → {}", offer.have, offer.have + 1) } else { offer.have.to_string() };
-            p.say("span", &["n"], &have);
-            let price = if buys { format!("{} → {}", shop.cards, shop.cards - offer.cost) } else { offer.cost.to_string() };
-            p.say("span", &["n", when(offer.can <= 0, "no")], &price);
+            if on && offer.can > 1 {
+                p.el("div", &["n"], |p| {
+                    p.say("div", &["amount"], &have);
+                    p.say("div", &[], &format!("can buy {}", offer.can));
+                });
+            } else {
+                p.say("span", &["n", "amount"], &have);
+            }
+            // Compare each gift with the current card count, regardless of where the hand is.
+            let left = shop.cards - offer.cost;
+            let balance = if offer.have == MOST {
+                "Full".to_string()
+            } else if left < 0 {
+                format!("{} short", -left)
+            } else {
+                format!("{left} left")
+            };
+            p.el("div", &["n"], |p| {
+                p.say("div", &["amount"], &offer.cost.to_string());
+                p.say("div", &[when(offer.can == 0, "no")], &balance);
+            });
         }
     });
 }
@@ -466,13 +488,29 @@ fn gift_shop(p: &mut P, shop: &Shop) {
 pub struct Pages {
     pub watched: Watched<Reader>,
     map: StageMap<Land>,
+    look: Option<Look>,
 }
 
 impl Pages {
     /// `ratio` is that of the screen; `run` any number, another one each time the program runs.
     pub fn new(kept: &Kept, ratio: f32, run: u32) -> Pages {
         let reader = Reader { show: kept.is_on(WAYS, false), off_level: false };
-        Pages { watched: Watched::new(reader), map: StageMap::new(Land::default(), ratio, run) }
+        Pages { watched: Watched::new(reader), map: StageMap::new(Land::default(), ratio, run), look: None }
+    }
+}
+
+impl Pages {
+    /// Opens the pages in the colours and the border of the last time.
+    pub(crate) fn recall(&mut self, kept: &Kept) {
+        if let Some(look) = &mut self.look {
+            crate::look::recall(look, kept);
+        }
+    }
+
+    /// The letters come from the cartridge, before the first page shows.
+    pub fn with_rom(mut self, rom: &[u8]) -> Self {
+        self.look = crate::look::read(rom);
+        self
     }
 }
 
@@ -486,14 +524,30 @@ pub fn earlier(record: &mut dyn FnMut(&str) -> Option<Vec<u8>>, kept: &mut Kept)
 impl Game for Pages {
     type Ask = Ask;
 
-    const STYLE: Style = Style { sheets: &[STYLE], letters: [5.2, 6.4], look: &[] };
+    const STYLE: Style = Style { sheets: &[STYLE], letters: [5.2, 6.0], look: &[crate::look::STYLE] };
+
+    fn look(&self) -> Option<&Look> {
+        self.look.as_ref()
+    }
 
     fn after_frame(&mut self, c: &Console, _kept: &mut Kept) {
+        if let Some(look) = &mut self.look {
+            crate::look::ink(c.vdp, c.rom, look);
+            crate::look::border(c.vdp, look);
+        }
         self.map.after_frame(c);
         let camera = [CAMERA_X, CAMERA_Y].map(|at| Bytes::s16(c.ram, at));
         let ground = Ground::read(c.ram, c.rom);
         self.watched.view.off_level = !is_dark(c.vdp) && !ground.is_some_and(|g| g.on_screen(c.vdp, c.ram, c.rom, camera));
         self.watched.after_frame(c);
+    }
+
+    fn added_now(&self, key: &str) -> shared::added::Now {
+        use shared::added::Now;
+        match key {
+            "ways" => Now::Chosen(if self.watched.view.show { "On" } else { "Off" }.into()),
+            _ => Now::Unknown,
+        }
     }
 
     fn entries(&self) -> Vec<Entry> {
@@ -508,14 +562,16 @@ impl Game for Pages {
 
     fn page<'a>(&'a self, id: &str, room: Room<'a>, p: &mut P<'a>) {
         let Some(seen) = self.watched.seen() else { return };
-        p.el("div", &["bz"], |p| {
+        // Keep the card count, quantities and prices large even where the descriptions need smaller letters.
+        let narrow = id == "shop" && room.look.is_some() && room.width < 105.0 * room.unit;
+        p.el("div", &["bz", when(narrow, "narrow")], |p| {
             if id == "shop" {
                 return match &seen.shop {
                     Some(shop) => gift_shop(p, shop),
-                    None => p.say("div", &["wait"], "The gift shop opens after a level. Then this page says what each thing does."),
+                    None => p.say("div", &["wait"], "Finish a level to see what each gift shop item does."),
                 };
             }
-            let Some(at) = &seen.at else { return p.say("div", &["wait"], "The map comes up with the level.") };
+            let Some(at) = &seen.at else { return p.say("div", &["wait"], "Enter a level.") };
             let Some(picture) = self.map.picture(&at.key) else { return p.say("div", &["wait"], "Drawing the level…") };
             let show = seen.show;
             p.grip(&["room"], Act::Do(Ask::Map), move |pen| {

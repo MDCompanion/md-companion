@@ -65,18 +65,18 @@ export const LIST_STYLE = `${FOOT_STYLE}
 .gl-top { flex: none; height: 2.45em; display: flex; align-items: center; gap: .3em; padding: 0 .6em; border-bottom: 1px solid #2a3040; }
 .gl-tabs { display: flex; align-items: center; gap: .2em; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .gl-tab { flex: none; padding: .25em .6em .1em; border-radius: 9px 9px 0 0; border-bottom: 3px solid transparent; font-weight: 600; color: #fff; white-space: nowrap; cursor: pointer; }
-.gl-tab b { font-weight: 400; margin-left: .3em; color: #e6e9f0; }
-.gl-tab.gl-is { background: #1b1f2a; border-bottom-color: #e8c170; }
-.gl-tab.gl-is b { color: #e8c170; }
+.gl-tab b { font-weight: 400; margin-left: .3em; color: #bbc9e0; font-variant-numeric: tabular-nums; }
+.gl-tab.gl-is { background: #191f2b; border-bottom-color: #f2c976; }
+.gl-tab.gl-is b { color: #f2c976; }
 .gl-gap { flex: 1; }
 .gl-box, .gl button.gl-said { min-width: 0; height: 1.85em; padding: 0 .7em; border-radius: 8px; border: 1px solid #3a4154; background: #1b1f2a; color: #fff; font: inherit; }
 .gl-box { flex: 0 1 17em; outline: none; user-select: text; -webkit-user-select: text; }
 .gl-box::placeholder { color: #b9c0cf; }
 .gl-box::-webkit-search-cancel-button { display: none; }
-.gl-box:focus, .gl button.gl-said { border: 2px solid #6c8be0; }
+.gl-box:focus, .gl button.gl-said { border-color: #93baff; box-shadow: inset 0 0 0 1px #93baff; }
 .gl button.gl-said { flex: 0 1 25em; display: flex; align-items: center; font-weight: 600; white-space: pre; overflow: hidden; }
 .gl-said i { flex: none; width: 2px; height: 1.2em; margin-left: 2px; background: #e8c170; }
-.gl-count { flex: none; margin-left: .7em; white-space: nowrap; }
+.gl-count { flex: none; margin-left: .7em; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .gl button.gl-tool { flex: none; width: 2.2em; height: 1.8em; display: grid; place-items: center; border: 1px solid #3a4154; border-radius: 8px; background: #1b1f2a; }
 .gl button.gl-word { width: auto; padding: 0 .8em; font-weight: 600; color: #fff; white-space: nowrap; }
 .gl-tool svg { width: 1.15em; height: 1.15em; fill: none; stroke: #fff; stroke-width: 2.2; stroke-linecap: round; }
@@ -90,32 +90,38 @@ export const LIST_STYLE = `${FOOT_STYLE}
 .gl-row > span { grid-row: 1; overflow: hidden; text-overflow: ellipsis; }
 .gl-row .gl-t { grid-column: 1; display: flex; }
 .gl-t > span { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-.gl-t > i { flex: 1 1 0; min-width: 0; margin-left: .8em; font-style: normal; color: #d5d9e2; overflow: hidden; text-overflow: ellipsis; }
+.gl-t > i { flex: 1 1 0; min-width: 0; margin-left: .8em; font-style: normal; color: #bbc9e0; overflow: hidden; text-overflow: ellipsis; }
 .gl-row.gl-notag .gl-t { grid-column: 1 / 3; }
 .gl-row.gl-bare .gl-t { grid-column: 1 / 4; }
 .gl-g { grid-column: 2; color: #9cc8ff; }
 .gl-l { grid-column: 3; font-weight: 600; }
-.gl-h { grid-column: 4; text-align: right; color: #e6e9f0; }
-.gl-e { color: #e8c170; }
+.gl-h { grid-column: 4; text-align: right; color: #bbc9e0; font-variant-numeric: tabular-nums; }
+.gl-e { color: #f2c976; }
 .gl-s { color: #8fd3a0; }
 .gl-p { color: #cdb8f5; }
-.gl-row.gl-is { background: #263252; border-color: #6c8be0; }
+.gl-row.gl-hid { border: 2px dashed #929caf; }
+.gl-row.gl-is { background: #25385a; border-color: #93baff; }
 .gl-row.gl-is .gl-t > span { font-weight: 600; }
-.gl-row.gl-hid { border: 2px dashed #6b7489; }
-.gl-none { margin: 1em; }
+.gl-row.gl-is .gl-t > i, .gl-row.gl-is .gl-h { color: #fff; }
+.gl-none { flex: 1; margin: 1em; align-self: center; text-align: center; }
 .gl-line { flex: none; height: 1.6em; padding: 0 .95em; line-height: 1.6em; white-space: nowrap; overflow: hidden; color: #d5d9e2; }
 /* A search by controller: the letters at the left, the games found at the right. */
 .gl-block { flex: 0 0 51%; padding: .6em .5em 0 .6em; border-right: 1px solid #2a3040; overflow: hidden; }
 .gl-keys { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: .2em .1em; max-width: 26em; }
 .gl button.gl-key { height: 1.9em; display: grid; place-items: center; border: 1px solid #3a4154; border-radius: 7px; background: #1b1f2a; color: #fff; font-weight: 600; }
 .gl button.gl-two { grid-column: span 2; }
-.gl button.gl-key.gl-is { background: #263252; border: 2px solid #6c8be0; }
+.gl button.gl-key.gl-is { background: #25385a; border-color: #93baff; box-shadow: inset 0 0 0 1px #93baff; }
 .gl-block p { margin: 1em 0 0; }
 /* The letters down the side of a PC window. */
 .gl-strip { flex: none; width: 2.6em; padding: .2em 0; display: flex; flex-direction: column; align-items: stretch; font-size: .85em; font-weight: 600; }
 .gl-strip button { flex: 1 1 0; min-height: 0; display: grid; place-items: center; border-radius: 5px; line-height: 1; }
-.gl-strip button.gl-off { color: #6b7489; cursor: default; }
-.gl-strip button.gl-is { background: #263252; color: #e8c170; }
+.gl-strip button.gl-off { color: #929caf; cursor: default; }
+.gl-strip button.gl-is { background: #25385a; color: #f2c976; }
+@media (hover: hover) {
+  .gl-tab:not(.gl-is):hover, .gl-row:not(.gl-is):hover, .gl button.gl-tool:hover,
+  .gl button.gl-key:not(.gl-is):hover, .gl-strip button:not(.gl-off, .gl-is):hover { background: #1b273c; }
+}
+.gl button:focus-visible, .gl-row:focus-visible { outline: 2px solid #93baff; outline-offset: -2px; }
 @media (min-width: 1180px) { .gl-pc .gl-row { grid-template-columns: minmax(0, 34em) minmax(var(--tag), 14.4em) 6.2em minmax(3.4em, 10em); } }
 @media (max-width: 1100px) { .gl-pc [data-do="sort"], .gl-pc [data-do="add"] { display: none !important; } }
 /* Name and level alone: beside the block of letters, and in a narrow window (a phone held upright). */
@@ -198,7 +204,7 @@ export function mountGameList(host: HTMLElement, o: ListPage): MountedList {
       keyButtons.push({ key, button });
     }
   });
-  el("p", "", block, "", "Looks through all your games, whichever category is chosen.");
+  el("p", "", block, "", "Search includes all categories.");
   const none = el("p", "gl-none", mid);
   const scroll = el("div", "gl-scroll", mid);
   scroll.tabIndex = 0;
@@ -246,6 +252,7 @@ export function mountGameList(host: HTMLElement, o: ListPage): MountedList {
     slot.row.hidden = !e;
     if (!e) return;
     slot.row.dataset.i = String(i);
+    slot.row.title = e.note ? `${e.title} · ${e.note}` : e.title;
     slot.row.href = `/?play=${encodeURIComponent(e.id)}`;
     slot.row.style.transform = `translateY(${i * rowHeight}px)`;
     slot.row.className = `gl-row${e.tag ? "" : e.level ? " gl-notag" : " gl-bare"}${e.hidden ? " gl-hid" : ""}`;
@@ -339,7 +346,7 @@ export function mountGameList(host: HTMLElement, o: ListPage): MountedList {
     space.style.height = `${list.rows.length * rowHeight}px`;
     scroll.hidden = !list.rows.length;
     none.hidden = list.rows.length > 0;
-    none.textContent = finding ? "No game with that name." : "No games here.";
+    none.textContent = finding ? "No matches. Try part of the name." : o.add ? "Choose Add games to get started." : "No games to show.";
     strip.hidden = !pc || finding || list.sort !== "title";
     const letters = list.letters();
     for (const b of stripButtons) b.classList.toggle("gl-off", !letters.includes(b.dataset.letter!));
@@ -398,7 +405,7 @@ export function mountGameList(host: HTMLElement, o: ListPage): MountedList {
     if (copies.length < 2) return go(e);
     const which = await asked(
       dialogOf(
-        `<form method="dialog"><h2>${esc(e.title)}: which copy?</h2><ul>${copies.map((c, i) => row(i, c.label)).join("")}${row("", "Back to the games")}</ul></form>`,
+        `<form method="dialog"><h2>Choose a copy of ${esc(e.title)}</h2><ul>${copies.map((c, i) => row(i, c.label)).join("")}${row("", "Back")}</ul></form>`,
       ),
     );
     if (which !== "") go(e, copies[Number(which)].href);
@@ -416,7 +423,7 @@ export function mountGameList(host: HTMLElement, o: ListPage): MountedList {
     const menu = dialogOf(
       `<form method="dialog"><h2>Menu</h2><ul>${rows
         .map((r, i) => (r === "sort" ? row(i, `Sort: ${SORTS[list.sort]}`, `Change to ${other}`) : row(i, r.label, r.detail)))
-        .join("")}${quitAction() ? row("quit", QUIT_APP_CONFIRM.yes) : ""}${row("", "Back to the games")}</ul>
+        .join("")}${quitAction() ? row("quit", QUIT_APP_CONFIRM.yes) : ""}${row("", "Back")}</ul>
 <p>In a game: ${way}, then Change game, comes back here.</p></form>`,
     );
     const chosen = await asked(menu, 0, { select: () => menu.close("") });

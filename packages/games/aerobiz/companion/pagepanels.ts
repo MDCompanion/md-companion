@@ -90,7 +90,7 @@ function panel(
       const { company, names } = views;
       if (drewAlready(b, company ? [company, extra(b)] : [names === null], size)) return;
       if (!company || !names) {
-        const words = names ? "Start or load a game to see your airline." : "These pages know the US cartridge only.";
+        const words = names ? "Start or load a game." : "These panels need the US version.";
         b.replaceChildren(el("p", "", words));
         return;
       }
@@ -204,7 +204,7 @@ const moneyPanel = panel("money", "Money", (_b, c) => {
   ];
   const cash = line("Cash now", money(a.cash), a.cash < 0 ? "bad" : "");
   cash.classList.add("item");
-  if (!a.spent) return [el("p", "", "Your first quarter's money shows here once it has ended."), cash];
+  if (!a.spent) return [el("p", "", "Finances appear after the first quarter."), cash];
   const result = line("Profit", signed(a.profit), tone(a.profit), "h3");
   result.classList.add("item");
   return [

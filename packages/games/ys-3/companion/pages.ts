@@ -46,7 +46,7 @@ function guideButton(key: keyof Guide, show: string, hide: string) {
   });
 }
 type GuideButton = ReturnType<typeof guideButton>;
-const START = "Start a game to see this page.";
+const START = "Start a game.";
 
 /** A page drawn on a canvas over its row of buttons. */
 function drawnPage(o: {

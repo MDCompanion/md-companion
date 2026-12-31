@@ -76,8 +76,7 @@ export const DISPLAY_SETTINGS: readonly PanelDisplaySetting[] = [
       { value: "on", label: "On" },
     ],
     normal: "off",
-    hint: () =>
-      "Off: circular radar with a turning sweep. On: turns the sweep off and shows the whole mission map in radar style with every mark lit all the time.",
+    hint: () => "On shows the whole mission map with all marks lit. Off shows the circular radar sweep.",
     changed: (value) => keepFullRadar(value === "on"),
   },
 ];

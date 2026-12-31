@@ -1,17 +1,21 @@
 # Third-party code
 
-You supply the ROMs. MD Companion reads the games’ own code and tables, for example to find where Starflight checks whether a sprite is on screen or to show what a character learns at each level in Phantasy Star IV.
+You supply your own ROMs, disc images and Sega CD BIOS. MD Companion reads the games’ own code and tables, for example to find where Starflight checks whether a sprite is on screen or to show what a character learns at each level in Phantasy Star IV.
 
-## Android and BananaOS (0.71)
+## Android, Windows and BananaOS (0.72)
 
-Open **Advanced → About → Licences** to read the notices and licence texts in the app. They’re also in [NOTICES.txt](../native/NOTICES.txt) and the [licences folder](../native/licences/).
+From the game list, open **Menu → About → Licences** to read the notices and licence texts in the app. They’re also in [NOTICES.txt](../native/NOTICES.txt) and the [licences folder](../native/licences/).
 
 - **ZIP and 7z.** MD Companion reads the ZIP directory itself. It uses `miniz_oxide` to unpack Deflate data, `sevenz-rust2` with `lzma-rust2` for 7z archives and `crc32fast` to check the extracted files.
 - **Menus and panels.** Taffy lays out the pages. The app draws text with `ab_glyph`.
 - **Noto Sans Regular and Bold 1.04.** Copyright 2012 Google Inc. All Rights Reserved. Both fonts are licensed under the Apache License, Version 2.0.
 - **`notosans` 0.1.0.** This Rust crate supplies the font files. The [licences folder](../native/licences/) includes a separate entry for the crate and the licence texts distributed with it.
 - **Other libraries.** The app uses Serde and `serde_json` for data such as settings, `png` for pictures and `sha1` to identify ROMs. The notices also cover the Rust standard library and, on Android, the Android Open Source Project’s startup code.
-- **BananaOS.** The Linux handheld program includes startup files from the GNU C Library and GCC. The ZIP includes the licence and notices.
+- **Windows.** The native app uses OpenGL for graphics, XInput for controllers and WinMM for sound. The ZIP includes `LICENSE.txt`, `NOTICES.txt` and `THIRD-PARTY.txt`. See `DEPENDENCIES.txt` for the Windows libraries the program uses.
+
+### BananaOS
+
+The Linux handheld program includes startup files from the GNU C Library and GCC. The ZIP includes the licence and notices.
 
 ## Console core
 
@@ -19,7 +23,7 @@ Open **Advanced → About → Licences** to read the notices and licence texts i
 
 Before the first public release, parts of the TypeScript core were rewritten from hardware documentation. The video ports, write queue, DMA and status, controller ports and pads, and serial EEPROM had followed Genesis Plus GX. So had the timing of 68000 interrupts, startup, memory refresh, Z80 bus requests and status reads. The 68000 divide timing had followed Jorge Cwik’s `div68kCycleAccurate.c`. The rewrite covered those parts only.
 
-The sound code was only partly revised. As noted in the [0.70 credits](https://github.com/MDCompanion/md-companion/blob/6591e094af0ca29cb71194b41bcda33407f8e6f5/docs/THIRD_PARTY.md#L39), the way `sound.ts` calculates how long the 68000 waits when the Z80 uses its bus matches an earlier implementation in Genesis Plus GX. The native 0.71 core keeps that calculation in [sound.rs](../native/engine/src/sound.rs).
+The sound code was only partly revised. As noted in the [0.70 credits](https://github.com/MDCompanion/md-companion/blob/6591e094af0ca29cb71194b41bcda33407f8e6f5/docs/THIRD_PARTY.md#L39), the way `sound.ts` calculates how long the 68000 waits when the Z80 uses its bus matches an earlier implementation in Genesis Plus GX. The native core in 0.71 and 0.72 keeps that calculation in [sound.rs](../native/engine/src/sound.rs).
 
 ### 68000 BCD instructions
 
@@ -64,6 +68,7 @@ of this repository.
 - Kid Chameleon: `sonicretro/kid-chameleon-disasm`
 - Landstalker: `LandstalkerCentral/LSUSDISASM`, `lordmir/landstalker_disasm`, `lordmir/landstalker_editor`
 - Might and Magic II: `Vairn/MM2`
+- Might and Magic III: `retro-ware/mm3-decomp`, a decompilation of the PC game (no licence given when it was read in December 2026).
 - Phantasy Star II, III and IV: `jon13doe/SEGA_ps2_disasm`, `brecert/ps3disasm`, `squidfeatures/ps4disasm`
 - QuackShot and Castle of Illusion: `Darhkfox/MickeyAndDonaldCollection`
 - Rings of Power: `Dayset/RoPSegaMD16`
@@ -87,7 +92,7 @@ of this repository.
 
 ## Windows and desktop Linux (0.71)
 
-The desktop apps use Electron (MIT licence). Both downloads include `LICENSE.electron.txt` and `LICENSES.chromium.html`. On Windows these are in the `App` folder. The 0.70 desktop distribution includes Electron’s `LICENSE` and Chromium’s `LICENSES.chromium.html`.
+The 0.71 desktop apps use Electron (MIT licence). Both downloads include `LICENSE.electron.txt` and `LICENSES.chromium.html`. On Windows these are in the `App` folder. The 0.70 desktop distribution includes Electron’s `LICENSE` and Chromium’s `LICENSES.chromium.html`.
 
 The TypeScript version reads ZIP files using PKWARE’s APPNOTE specification and the platform’s Deflate decoder. Its 7z reader follows the documentation and reference decoder in Igor Pavlov’s [public-domain LZMA SDK](https://www.7-zip.org/sdk.html). The archive tests use small files made with 7-Zip from invented data.
 

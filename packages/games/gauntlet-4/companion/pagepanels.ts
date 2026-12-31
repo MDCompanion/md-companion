@@ -326,7 +326,7 @@ function paint(s: MapState): void {
       ? "Pinch, drag or wheel to look closer; walking goes back to the whole maze."
       : simpleLook
         ? ""
-        : "The game's art comes once the maze has been on screen a moment.";
+        : "Maze art loads shortly after you enter.";
   if (!ready) return;
   v.players.forEach((p, n) => {
     const line = el("span");

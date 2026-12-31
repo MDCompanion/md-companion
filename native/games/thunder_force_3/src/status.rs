@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! What the pages show, read from work RAM and the game's own table of shots.
 
+use shared::facts::Edit;
 use shared::weaponcards::{harm_text, Arms, Card, Seen};
 use shared::{Bytes, View};
 
@@ -17,8 +18,11 @@ const USING: i32 = 0xf2ba;
 const WEAPONS: i32 = 0xf2bd;
 /// 0 for Normal; Hard and Mania have others.
 const DIFFICULTY: i32 = 0xf10e;
-/// 1 with the claws.
-const CLAWS: i32 = 0xa802;
+/// Pickup 7 sets this to 1 ($40DE), enabling both Claws' shots ($19EC). Death sets it to 2.
+pub(crate) const SHIP_STATE: i32 = 0xa802;
+/// Hits the shield still takes. Pickup 5 sets it to 3 ($40A8), every hit takes one ($418C), and the ship is lost only
+/// when a hit comes at 0.
+pub(crate) const SHIELD: i32 = 0xa804;
 
 /// The five weapon slots in the order the C button cycles them. Slots 0 and 1 are always held; their bits mean the
 /// upgrade. Slots 2 to 4 are held when their bit is set.
@@ -48,11 +52,15 @@ fn fires(weapon: &str) -> (&'static str, &'static [i32]) {
     }
 }
 
+pub(crate) fn knows_harm(rom: &[u8]) -> bool {
+    rom.u16(0x437e) == 0x936a
+}
+
 /// A kind's harm is read from the ROM's shot table ($1FFA, 16 bytes a kind from kind 4, fifth word), which a hit takes off
 /// the target's strength ($437A).
 fn harm(rom: &[u8], ram: &[u8], kinds: &[i32]) -> Option<String> {
     // Only where the code that takes a hit off a target is the one that was read.
-    if rom.u16(0x437e) != 0x936a {
+    if !knows_harm(rom) {
         return None;
     }
     // The game adds half again in this case when it makes a shot ($1FD6).
@@ -62,6 +70,53 @@ fn harm(rom: &[u8], ram: &[u8], kinds: &[i32]) -> Option<String> {
         if more { base + (base >> 1) } else { base }
     };
     harm_text(kinds.iter().map(of).collect())
+}
+
+/// Read the death routine actually installed in the console. A menu change can be pending or refused.
+fn keeping(rom: &[u8], hard: bool) -> Option<bool> {
+    let routine = if hard { 0x41dc } else { 0x41ce };
+    let tweak = crate::game::TWEAKS.iter().find(|t| t.id == "keep-weapons")?;
+    let choice = tweak.choices.iter().find(|c| c.value == "on")?;
+    let Edit { at, expect, put } = *choice.patch.edits.iter().find(|e| e.at() == routine)? else { return None };
+    let code = rom.get(at as usize..)?;
+    if code.starts_with(put) {
+        Some(true)
+    } else if code.starts_with(expect) {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+/// Whether both death routines are ones that were read, with or without Keep weapons.
+pub(crate) fn knows_deaths(rom: &[u8]) -> bool {
+    keeping(rom, false).is_some() && keeping(rom, true).is_some()
+}
+
+/// Normal takes the selected upgrade or weapon. Hard and Mania clear all weapon bits.
+/// Death clears the Claws at $4196 before either weapon routine, even with Keep weapons.
+pub(crate) fn weapon_loss(rom: &[u8], ram: &[u8]) -> (Option<bool>, Option<String>) {
+    let (bits, using) = (ram.u8(WEAPONS) & 31, ram.u16(USING));
+    let hard = ram.u16(DIFFICULTY) != 0;
+    let keep = keeping(rom, hard);
+    let mut gone = if keep == Some(true) || bits == 0 {
+        None
+    } else if hard {
+        Some("Every weapon you found".to_string())
+    } else if using >= 5 || bits & (1 << using) == 0 {
+        None
+    } else if using < 2 {
+        Some(format!("{} (back to {})", weapon_name(using, bits), weapon_name(using, 0)))
+    } else {
+        Some(weapon_name(using, bits).to_string())
+    };
+    if ram.u16(SHIP_STATE) == 1 {
+        match &mut gone {
+            Some(loss) => loss.push_str(" and the Claws"),
+            None => gone = Some("Claws".into()),
+        }
+    }
+    (keep, gone)
 }
 
 fn arms(rom: &[u8], ram: &[u8]) -> Arms {
@@ -74,20 +129,14 @@ fn arms(rom: &[u8], ram: &[u8]) -> Arms {
         let (does, kinds) = fires(name);
         Card { name: Some(name), using: slot == using, does, harm: harm(rom, ram, kinds) }
     };
-    // Normal takes the weapon in use; Hard and Mania take every one ($41C2-$41E4).
-    let gone = if ram.u16(DIFFICULTY) != 0 {
-        (bits != 0).then(|| "Every weapon you found".to_string())
-    } else if using > 1 {
-        Some(weapon_name(using, bits).to_string())
-    } else {
-        (bits & 1 << using != 0).then(|| format!("{} (back to {})", weapon_name(using, bits), weapon_name(using, 0)))
-    };
-    let claws = (ram.u16(CLAWS) == 1).then(|| "the claws".to_string());
-    let kept = if gone.is_some() { " With the Keep weapons Tweak, weapons stay." } else { "" };
-    let lost: Vec<String> = gone.into_iter().chain(claws).collect();
-    let lost = match &lost[..] {
-        [] => "A lost ship takes no weapon.".into(),
-        lost => format!("A lost ship takes: {}.{kept}", lost.join(" and ")),
+    let (keep, gone) = weapon_loss(rom, ram);
+    let lost = match (keep, gone) {
+        (Some(true), None) => "You keep your weapons and your selection after a death.".into(),
+        (Some(true), Some(_)) => "You lose the Claws but keep your weapons and selection.".into(),
+        (_, None) => "A lost ship takes no weapon.".into(),
+        (None, Some(_)) if ram.u16(SHIP_STATE) == 1 => "You lose the Claws. Other weapon loss is unknown.".into(),
+        (None, Some(loss)) => format!("A lost ship takes: {loss}. With the Keep weapons Tweak, weapons stay."),
+        (_, Some(loss)) => format!("A lost ship takes: {loss}."),
     };
     Arms { cards: (0..5).map(card).collect(), lost }
 }
@@ -128,5 +177,21 @@ mod tests {
         assert_eq!(seen.arms.lost, "A lost ship takes: Sever (back to Twin Shot). With the Keep weapons Tweak, weapons stay.");
         ram[USING as usize + 1] = 1;
         assert_eq!(Reader.read(&[], &ram, 0).unwrap().arms.lost, "A lost ship takes no weapon.");
+    }
+
+    #[test]
+    fn keep_weapons_does_not_keep_the_claws() {
+        let mut ram = vec![0; 0x10000];
+        ram[WEAPONS as usize] = 1;
+        ram[0xa805] = 3; // Shield charges alone do not give the ship Claws.
+        let mut rom = vec![0; 0x41ce];
+        rom.extend([0x4e, 0x71].repeat(4)); // The active Keep weapons patch on Normal.
+        assert_eq!(weapon_loss(&rom, &ram), (Some(true), None));
+        ram[SHIP_STATE as usize + 1] = 1;
+        assert_eq!(weapon_loss(&[], &ram).1.as_deref(), Some("Sever (back to Twin Shot) and the Claws"));
+        assert_eq!(arms(&[], &ram).lost, "You lose the Claws. Other weapon loss is unknown.");
+        assert_eq!(weapon_loss(&rom, &ram), (Some(true), Some("Claws".into())));
+        ram[SHIP_STATE as usize + 1] = 2;
+        assert_eq!(weapon_loss(&rom, &ram), (Some(true), None));
     }
 }

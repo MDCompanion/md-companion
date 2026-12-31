@@ -191,7 +191,7 @@ impl Painter<'_> {
                     scale = clear_scale(self.cache.depth, scale, self.letter_gap(at, to));
                 }
                 if scale == 0.0 {
-                    // Too low for the frame at any scale: a plain outline instead.
+                    // No room for the frame at any scale: a plain outline instead.
                     let line = look.light();
                     self.put(clip, fade, Shape { kind: ROUND, thick: (2.0 * self.ratio).floor(), ..fill(to, line) });
                     return;
@@ -201,34 +201,75 @@ impl Painter<'_> {
         }
     }
 
-    /// The space between a button's edge and its letters, above or below, whichever is less.
+    /// The least space between a button's edge and its letters and pictures, on any of its four sides.
     fn letter_gap(&self, at: usize, to: [f32; 4]) -> f32 {
         let boxes = &self.places.boxes;
         let mut gap = f32::INFINITY;
-        // The enclosing boxes, each with the end of its subtree and its top.
-        let mut open: Vec<(usize, f32)> = vec![(boxes[at].end as usize, 0.0)];
+        // The enclosing boxes, each with the end of its subtree and its top left corner.
+        let mut open: Vec<(usize, [f32; 2])> = vec![(boxes[at].end as usize, [0.0; 2])];
         for i in at..boxes[at].end as usize {
             while open.last().is_some_and(|o| o.0 <= i) {
                 open.pop();
             }
             let layout = self.places.layout(i);
-            let top = open.last().map_or(0.0, |o| o.1) + if i == at { 0.0 } else { layout.location.y };
-            open.push((boxes[i].end as usize, top));
-            if boxes[i].paragraph == NO_PARAGRAPH {
+            let from = open.last().map_or([0.0; 2], |o| o.1);
+            let corner = if i == at { [0.0; 2] } else { [from[0] + layout.location.x, from[1] + layout.location.y] };
+            open.push((boxes[i].end as usize, corner));
+            let room = inside(layout, corner);
+            let placed = &boxes[i];
+            if matches!(self.places.nodes()[placed.node as usize].what, What::Picture(_)) && !placed.bare && room.width > 0.0 && room.height > 0.0 {
+                let [x, y] = room.at;
+                gap = gap.min(x).min(y).min(to[2] - x - room.width).min(to[3] - y - room.height);
+            }
+            if placed.paragraph == NO_PARAGRAPH {
                 continue;
             }
-            let room = inside(layout, [0.0, top]);
             let mut y = room.at[1];
-            let words = &self.places.paragraphs[boxes[i].paragraph as usize];
+            let side = self.sheet.style(self.style_around(i)).side;
+            let words = &self.places.paragraphs[placed.paragraph as usize];
             for row in words.rows(room.width) {
                 let base = y + row.above;
                 y += row.height;
                 if base < 0.0 || base > to[3] {
                     continue;
                 }
+                let spare = room.width - row.width;
+                let mut x = room.at[0]
+                    + match side {
+                        Side::Start => 0.0,
+                        Side::Middle => (spare / 2.0).max(0.0),
+                        Side::End => spare,
+                    };
+                // Where the ink of the row begins and ends, placed as `words` places it.
+                let (mut first, mut last) = (f32::INFINITY, f32::NEG_INFINITY);
+                for w in row.words.clone() {
+                    let word = &words.words[w];
+                    let run = &words.runs[word.run as usize];
+                    x += words.gap(&row, w);
+                    let left = x.round();
+                    if let Some((_, high)) = word.picture {
+                        let top = base - middle(self.sheet.style(run.style).size) - high / 2.0;
+                        gap = gap.min(top).min(to[3] - top - high);
+                        (first, last) = (first.min(left), last.max(left + word.width));
+                    }
+                    for &(index, offset) in &words.glyphs[word.glyphs.start as usize..word.glyphs.end as usize] {
+                        let glyph = self.cache.glyph(run.set, index);
+                        if glyph.size[0] > 0.0 {
+                            let ink = (left + offset).round() + glyph.at[0];
+                            (first, last) = (first.min(ink), last.max(ink + glyph.size[0]));
+                        }
+                    }
+                    x += word.width;
+                }
+                // A row without ink keeps no frame away.
+                if first > last {
+                    continue;
+                }
                 let size = self.sheet.style(words.runs[words.words[row.words.start].run as usize].style).size;
                 // Letters have one blank pixel of ten above them and one below.
                 gap = gap.min(base - size * 0.7).min(to[3] - base - size * 0.1);
+                // Words too wide for their box are cut or spill over: the sides then count as the box's padding.
+                gap = gap.min(first.max(room.at[0])).min(to[2] - last.min(room.at[0] + room.width));
             }
         }
         gap.max(0.0)

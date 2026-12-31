@@ -91,7 +91,7 @@ const map: PagePanel<MapView> = {
       root.replaceChildren(box);
     }
     if (!at || !art) {
-      box.replaceChildren(el("div", "wait", at ? "Drawing the stage…" : "Start a stage to see its map."));
+      box.replaceChildren(el("div", "wait", at ? "Drawing the stage…" : "Start a stage."));
       return;
     }
     const s: Shown = states.get(root) ?? { key: "", loading: "", picture: null, map: null, width: 0 };
@@ -141,7 +141,7 @@ const map: PagePanel<MapView> = {
         const row = el("div", "row");
         const left = el("div", "left", at.captives.length ? "Hostages left: " : "Every hostage is free");
         if (at.captives.length) left.append(el("b", "", String(at.captives.length)));
-        const button = el("button", show ? "on" : "", show ? "Hide where they are" : "Show where they are");
+        const button = el("button", show ? "on" : "", show ? "Hide locations" : "Show locations");
         button.addEventListener("click", () => tools?.act({ show: !show } satisfies SwitchShow));
         row.append(left, button);
         below.append(row);

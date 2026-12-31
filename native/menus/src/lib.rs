@@ -40,4 +40,5 @@ pub use facts::{Chosen, Facts, Local, Program};
 pub use forms::Answer;
 pub use menu::key_nav;
 pub use menus::{Menus, Seen};
+pub use pages::Feature;
 pub use style::ScreenSize;

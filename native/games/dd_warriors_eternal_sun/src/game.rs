@@ -7,7 +7,12 @@ pub static GAME: Game = Game {
     six_button: false,
     speed_steps: false,
     tall_table: false,
-    button_names: Table(&[]),
+    button_names: Table(&[
+        ("A", "Use one hand's item"),
+        ("B", "Use the other hand's item"),
+        ("C", "Pass a turn in a fight"),
+        ("Start", "Open the camp menu"),
+    ]),
     touch_names: Table(&[]),
     right_stick: Table(&[]),
     title_buttons: &[],

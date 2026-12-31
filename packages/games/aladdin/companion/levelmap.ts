@@ -300,8 +300,8 @@ export const mapPanel: PagePanel<AladdinPanelView> = {
       let box = root.querySelector<HTMLElement>(".al");
       if (!box || box.classList.contains("al-map")) root.replaceChildren((box = el("div", "al")));
       const [head, note] = view.on
-        ? [view.level, view.ride ? "The carpet flies a straight way: no map here." : "The map comes in a moment."]
-        : ["Not in a level", "The map shows while a level is played."];
+        ? [view.level, view.ride ? "No map on the straight carpet ride." : "Loading map."]
+        : ["Not in a level", "Enter a level to see the map."];
       if (box.textContent !== head + note) box.replaceChildren(el("h3", "", head), el("div", "note", note));
       s.mode = "";
       return;

@@ -500,8 +500,10 @@ pub fn extras(rules: Rules, b: &Battle, acting: &str, now: &[u8]) -> Extras {
         })
     };
     let member = !me.is_enemy() && acting != "scene";
-    let threats = member.then(|| rules.threats_to(b, &me));
-    let mut danger = member.then(|| rules.danger_grid(b, me.combatant));
+    // Without the tables the foes' weapons and spells are unknown: nothing would be taken for out of their reach.
+    let blind = crate::unread::blind(member, crate::romdata::tables_fit(rules.rom));
+    let threats = (member && !blind).then(|| rules.threats_to(b, &me));
+    let mut danger = (member && !blind).then(|| rules.danger_grid(b, me.combatant));
     // The square stood on is worked out with everybody where they are, so that the two never say different things of it.
     if let (Some(danger), Some(threats)) = (&mut danger, &threats) {
         if me.x < size.0 && me.y < size.1 {
@@ -510,12 +512,12 @@ pub fn extras(rules: Rules, b: &Battle, acting: &str, now: &[u8]) -> Extras {
     }
     let enemies = b.units.iter().filter(|u| u.is_enemy() && u.hp > 0);
     Extras {
-        reach: (acting == "moving").then(|| rules.reach_grid(size)),
+        reach: (acting == "moving" && !blind).then(|| rules.reach_grid(size)),
         land: Some(rules.land_grid(me.combatant, size)),
         danger,
         forecast,
         attacks: member.then(|| enemies.map(|u| (u.combatant, rules.attack(&me, u))).collect()),
-        strikes: member.then(|| rules.strikes_of(b, &me, acting == "moving")),
+        strikes: (member && !blind).then(|| rules.strikes_of(b, &me, acting == "moving")),
         threats,
         stand: Some(Spot { x: me.x, y: me.y }),
     }

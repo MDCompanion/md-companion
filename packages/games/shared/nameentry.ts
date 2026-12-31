@@ -22,8 +22,8 @@ export function nameMenu(verified: (rom: Uint8Array) => boolean, grid: NameGrid)
   return {
     typingOnly: true,
     label: "Type a name",
-    hint: "Select the box on the naming screen to use a keyboard. Done enters the name with the game’s buttons. Cancel leaves it alone.",
-    controls: "Select the name box and type. Use the pad at any time to take over.",
+    hint: "Select the name box to type. Done enters the name. Cancel keeps the original.",
+    controls: "Select the name box to type. Switch to the pad at any time.",
     open: (rom) => (verified(rom) ? new NameEntry(grid) : null),
   };
 }

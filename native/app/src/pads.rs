@@ -20,6 +20,8 @@ const PARTNERS: u32 = 1 << 4 | 1 << 5 | 1 << 14 | 1 << 15;
 const FLICK: f32 = 0.5;
 const MIDDLE: f32 = 0.25;
 const TAPPED: u8 = 2;
+/// What the right stick does where the player has it change the tabs, in place of the game's own use.
+const TABS: &[(&str, &str)] = &[("left", "panelPrev"), ("right", "panelNext")];
 
 /// Y, which marks the moment with Select.
 const MARK: u32 = 3;
@@ -34,6 +36,8 @@ pub struct Controllers {
     last: Option<i32>,
     /// The keyboard or the on-screen controls, if they were used after that.
     other: Option<&'static str>,
+    /// See `pad_name`.
+    pub duo_letters: bool,
 }
 
 impl Controllers {
@@ -68,7 +72,7 @@ impl Controllers {
     pub fn press(&mut self, device: i32, button: u32, down: bool) -> String {
         (self.last, self.other) = (Some(device), None);
         let pressed = common(button);
-        let code = if pressed.buttons != 0 { pad_name(&pressed.buttons.trailing_zeros().to_string()) } else { "left stick".into() };
+        let code = if pressed.buttons != 0 { pad_name(&pressed.buttons.trailing_zeros().to_string(), self.duo_letters) } else { "left stick".into() };
         format!("{}: {code} {}", self.of(self.last), if down { "down" } else { "up" })
     }
 
@@ -87,6 +91,21 @@ pub fn common(bits: u32) -> Pad {
         left: (side(pad::LEFT, pad::RIGHT), side(pad::UP, pad::DOWN)),
         right: (0.0, 0.0),
     }
+}
+
+/// The side to which this button of the host is the right stick, as in `facts::Game::right_stick`.
+pub fn right_side(button: u32) -> Option<&'static str> {
+    let sides = [(pad::UP, "up"), (pad::DOWN, "down"), (pad::LEFT, "left"), (pad::RIGHT, "right")];
+    sides.into_iter().find(|(way, _)| button == pad::RIGHT_STICK * way).map(|(_, side)| side)
+}
+
+fn is_near_middle((x, y): (f32, f32)) -> bool {
+    x.abs().max(y.abs()) < MIDDLE
+}
+
+/// Whether nobody pushes a right stick.
+pub fn right_sticks_rest(pads: &[mdhost::Pad]) -> bool {
+    pads.iter().all(|pad| is_near_middle((pad.sticks[2], pad.sticks[3])))
 }
 
 /// All controllers merged into one, with presses that began and ended since the last frame.
@@ -180,11 +199,20 @@ pub struct PadReader {
     system: SystemButtons,
     /// What is held now was meant for something else: the game gets nothing until all of it is released.
     stale: bool,
+    /// The same after a time in which nothing was read, such as under a menu: until every button is released, nothing is
+    /// asked for either, because what is held would look newly pressed.
+    away: bool,
+    /// The right stick was pushed for something else: the game gets nothing of it until it is back near the middle. Apart
+    /// from the buttons, so that a stick that never rests does not keep them from the game.
+    stick_away: bool,
+    /// The right stick changes the tabs, and the game gets nothing of it.
+    tabs: bool,
     /// Whether the buttons for Save state and Load state were held in the last frame.
     saves: [bool; 2],
     /// Select with Y marks the moment.
     pub marks: bool,
-    /// The console's button for a flick of the right stick to each side, as in `facts::Game::right_stick`.
+    /// What the game has a flick of the right stick do to each side, as in `facts::Game::right_stick`: tap a button of the
+    /// console, or go to another tab, which the program does.
     pub flicks: &'static [(&'static str, &'static str)],
     flicked: bool,
     /// The button of the last flick, and the frames it is still held.
@@ -193,7 +221,8 @@ pub struct PadReader {
 
 impl PadReader {
     pub fn new(map: Keymap) -> PadReader {
-        PadReader { map, system: SystemButtons::default(), stale: true, saves: [false; 2], marks: false, flicks: &[], flicked: false, tapped: (0, 0) }
+        let system = SystemButtons::default();
+        PadReader { map, system, stale: true, away: true, stick_away: true, tabs: false, saves: [false; 2], marks: false, flicks: &[], flicked: false, tapped: (0, 0) }
     }
 
     /// Changes the layout. What is held stays held.
@@ -201,18 +230,44 @@ impl PadReader {
         self.map = map;
     }
 
+    /// To be called when the game itself jumps, while the player holds buttons in play. Select stays in use, so that the slot
+    /// can be changed and another state loaded without letting go of it.
     pub fn await_release(&mut self) {
         self.stale = true;
     }
 
+    /// To be called when the game stops, when it gets the controller back, and when the system let go of what is held.
+    pub fn start_over(&mut self) {
+        (self.away, self.stick_away) = (true, true);
+        (self.system, self.saves) = (SystemButtons::default(), [false; 2]);
+    }
+
+    /// Only these buttons are still held, by their numbers. The others were not released by the player.
+    pub fn let_go(&mut self, held: u32) {
+        self.system.let_go(held);
+    }
+
+    /// Whether the right stick changes the tabs instead of what it does in the game. The change waits for its middle.
+    pub fn set_tabs(&mut self, tabs: bool) {
+        if tabs != self.tabs {
+            (self.tabs, self.stick_away, self.tapped.1) = (tabs, true, 0);
+        }
+    }
+
+    /// What the right stick does now to each side; see `flicks`.
+    pub fn right_stick(&self) -> &'static [(&'static str, &'static str)] {
+        if self.tabs { TABS } else { self.flicks }
+    }
+
     fn flick(&mut self, (x, y): (f32, f32)) -> u32 {
         let far = x.abs().max(y.abs());
-        self.flicked &= far >= MIDDLE;
+        self.flicked &= !is_near_middle((x, y));
         if far > FLICK && !self.flicked {
             let side = if x.abs() >= y.abs() { if x < 0.0 { "left" } else { "right" } } else if y < 0.0 { "up" } else { "down" };
             let button = self.flicks.iter().find(|(to, _)| *to == side).map(|(_, button)| *button);
             let at = ACTIONS.iter().position(|(action, _)| Some(*action) == button);
-            (self.flicked, self.tapped) = (true, (at.map_or(0, |at| 1 << CONSOLE[at]), TAPPED));
+            let bit = at.and_then(|at| CONSOLE.get(at));
+            (self.flicked, self.tapped) = (true, (bit.map_or(0, |bit| 1 << bit), TAPPED));
         }
         let (button, left) = self.tapped;
         self.tapped.1 = left.saturating_sub(1);
@@ -221,9 +276,20 @@ impl PadReader {
 
     pub fn read(&mut self, pads: &[mdhost::Pad]) -> Held {
         let mut pad = merged(pads);
+        self.stick_away &= !is_near_middle(pad.right);
+        if self.stick_away || self.tabs {
+            pad.right = (0.0, 0.0);
+        }
         // Also while the rest is ignored, so that a stick held since then does not count as a flick.
         let flick = self.flick(pad.right);
+        if self.away {
+            self.tapped.1 = 0;
+            self.away = pad.with_stick() != 0;
+            self.stale = self.away;
+            return Held::default();
+        }
         let (mut asked, hide_start) = self.system.update(pad.buttons, self.marks);
+        let all = pad;
         // Select alone opens the menu, unless the player assigned something else to it.
         if asked == Some(System::Select) {
             asked = (self.map.action(&SELECT.to_string()) == Some("menu")).then_some(System::Menu);
@@ -238,17 +304,17 @@ impl PadReader {
             pad.buttons &= !(1 << START);
         }
         let holds = |action: &str| pad.holds(action, &self.map);
+        // Also those that are hidden: a button pressed for a combination with Select is no new press once Select is released.
+        let before = std::mem::replace(&mut self.saves, ["save", "load"].map(|action| all.holds(action, &self.map)));
         if self.stale {
             self.tapped.1 = 0;
             self.stale = ACTIONS.iter().any(|(action, _)| holds(action));
             return Held { asked, ..Default::default() };
         }
         for (n, (action, ask)) in [("save", System::SaveState), ("load", System::LoadState)].into_iter().enumerate() {
-            let now = holds(action);
-            if now && !self.saves[n] {
+            if holds(action) && !before[n] {
                 asked = Some(ask);
             }
-            self.saves[n] = now;
         }
         let held = ACTIONS.iter().zip(CONSOLE).filter(|((action, _), _)| holds(action));
         let console = held.fold(flick, |out, (_, bit)| out | 1 << bit);
@@ -305,5 +371,73 @@ mod tests {
         assert_eq!(read(0.0, 0.0), 0);
         let (x, y) = (1 << 10, 1 << 9);
         assert_eq!([read(-0.9, 0.3), read(-0.4, 0.0), read(-0.9, 0.0), read(0.1, 0.0), read(0.2, -0.8)], [x, x, 0, 0, y]);
+    }
+
+    #[test]
+    fn what_is_held_as_the_pages_close_asks_for_nothing() {
+        for (shoulder, ask) in [(pad::R1, System::SaveState), (pad::L1, System::LoadState)] {
+            let both = pad::SELECT | shoulder;
+            let mut reader = PadReader::new(Keymap::pad(false, &Places::new()));
+            read(&mut reader, 0);
+            reader.start_over();
+            // The focus goes, frames without a controller are played, and it comes back with both held.
+            for held in [both, shoulder, both] {
+                assert_eq!(read(&mut reader, held), Held::default());
+            }
+            reader.start_over();
+            read(&mut reader, 0);
+            read(&mut reader, 0);
+            reader.start_over();
+            for held in [both, both, pad::SELECT, both, shoulder, 0] {
+                assert_eq!(read(&mut reader, held), Held::default());
+            }
+            let asked = [pad::SELECT, both, both, pad::SELECT, 0].map(|held| read(&mut reader, held).asked);
+            assert_eq!(asked, [None, Some(ask), None, None, None]);
+        }
+    }
+
+    #[test]
+    fn a_button_used_with_select_does_not_save_or_load_again_without_it() {
+        let partners = [(pad::R1, "5", System::SaveState), (pad::L1, "4", System::LoadState), (pad::LEFT, "14", System::SlotBack), (pad::RIGHT, "15", System::SlotOn)];
+        for (button, code, ask) in partners {
+            for (action, own) in [("save", System::SaveState), ("load", System::LoadState)] {
+                let mut reader = PadReader::new(Keymap::pad(false, &Places::from([(action.to_string(), vec![code.to_string()])])));
+                read(&mut reader, 0);
+                let asked = [pad::SELECT, pad::SELECT | button, button, button, 0, button].map(|held| read(&mut reader, held).asked);
+                assert_eq!(asked, [None, Some(ask), None, None, None, Some(own)], "{action} on {code}");
+            }
+        }
+    }
+
+    #[test]
+    fn after_a_load_the_slot_changes_with_select_still_held() {
+        let mut reader = PadReader::new(Keymap::pad(false, &Places::new()));
+        read(&mut reader, 0);
+        read(&mut reader, pad::SELECT);
+        assert_eq!(read(&mut reader, pad::SELECT | pad::L1).asked, Some(System::LoadState));
+        reader.await_release();
+        let next = pad::SELECT | pad::RIGHT;
+        let asked = [pad::SELECT, next, pad::SELECT, next].map(|held| read(&mut reader, held).asked);
+        assert_eq!(asked, [None, Some(System::SlotOn), None, Some(System::SlotOn)]);
+    }
+
+    #[test]
+    fn a_right_stick_pushed_for_the_tabs_does_not_reach_the_game() {
+        let mut reader = PadReader::new(Keymap::pad(false, &Places::new()));
+        reader.flicks = &[("left", "panelPrev"), ("right", "C")];
+        let push = |reader: &mut PadReader, x| {
+            let held = reader.read(&[mdhost::Pad { sticks: [0.0, 0.0, x, 0.0], ..Default::default() }]);
+            (held.console, held.right_stick[0])
+        };
+        let (none, shot) = ((0, 0.0), (1 << 5, 1.0));
+        push(&mut reader, 0.0);
+        assert_eq!([-1.0, 0.0, 1.0].map(|x| push(&mut reader, x)), [(0, -1.0), none, shot]);
+        // The pages open and close with the stick held; then the player has it change the tabs, and back.
+        reader.start_over();
+        assert_eq!([1.0, 0.6, 0.0, 1.0].map(|x| push(&mut reader, x)), [none, none, none, shot]);
+        reader.set_tabs(true);
+        assert_eq!([1.0, 0.0, 1.0].map(|x| push(&mut reader, x)), [none; 3]);
+        reader.set_tabs(false);
+        assert_eq!([1.0, 0.0, 1.0].map(|x| push(&mut reader, x)), [none, none, shot]);
     }
 }

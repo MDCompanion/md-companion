@@ -4,13 +4,10 @@
 use crate::map::{layout_cell, part, Part, CAMERA_Y};
 use crate::sprites::has_sprite_layout;
 use crate::wideview::{MINUS_X, PLAY, ROOM, SCENE, STATUS_LINES};
-use mdengine::genesis::Genesis;
-use mdengine::vdp::Vdp;
 use mdpages::artmap::Facts;
 use mdpages::gamestyle::{read_from, Source, StyleFacts};
 use mdpages::ui::{contrast, Look};
-use mdpages::{Console, Kept};
-use shared::blind::{self, Blind};
+use mdpages::Console;
 use shared::Bytes;
 
 /// The colours above the water: the chip's own at the end of a picture are those under it.
@@ -87,83 +84,81 @@ const FACTS: StyleFacts = StyleFacts {
     back: 1,
     shadows: &[0],
     // The small box round the special item, mirrored both ways.
+    frame_line: Some(0),
     frame: Some([0x522, 0x523, 0xd22, 0x524, 0x500, 0xd24, 0x1522, 0x1523, 0x1d22]),
     accents: &[("life", 0, 11), ("metal", 0, 2)],
     ..StyleFacts::new(0, LAST, |code| b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ".get(code.wrapping_sub(1)).map(|&c| c as char))
 };
 
-/// The letters, without that of code 0. Only the opening and the menus have them all; every tile is looked at, its empty
-/// last row too.
-fn font(vram: &[u8]) -> Option<Vec<u8>> {
-    let letters = &vram[32..(LAST + 1) * 32];
-    let letter = |tile: &[u8]| {
-        tile.iter().any(|&b| b != 0) && tile[..28].iter().all(|b| [0, 13, 0xd0, 0xdd].contains(b)) && tile[28..].iter().all(|&b| b == 0)
-    };
-    letters.chunks_exact(32).all(letter).then(|| letters.into())
-}
+/// The packed letters and the packed window tiles in the cartridge, each with its size unpacked, and the first palette line
+/// of the first stage.
+const LETTERS_AT: (usize, usize) = (0xa8336, 0x540);
+const WINDOW_AT: (usize, usize) = (0xaca18, 0x780);
+const COLOURS_AT: usize = 0xd21a4;
 
-fn look(vdp: &Vdp, font: &[u8]) -> Option<Look> {
-    if vdp.reg[18] != 4 || vdp.vram[0xb001] != 0x1f || vdp.cram[13] != 0xeee {
+/// Tiles in the game's own packing: a word with their size, then bytes, each eight after one whose bits, the lowest first,
+/// announce a plain byte (0) or a command (1). It copies from a ring of 1 KB, empty at first, that is written from place
+/// $3DF on: a stretch by its place in the ring, or a short one from up to 15 back.
+fn unpack(rom: &[u8], (at, size): (usize, usize)) -> Option<Vec<u8>> {
+    const RING: usize = 0x400;
+    const BEGIN: usize = RING + 0x3df;
+    let mut packed = rom.get(at..)?.iter().map(|&b| usize::from(b));
+    if packed.next()? << 8 | packed.next()? != size {
         return None;
     }
-    let mut vram = vdp.vram.to_vec();
-    vram[32..32 + font.len()].copy_from_slice(font);
-    read_from(&FACTS, &Source { vram: &vram, cram: &vdp.cram, reg: &vdp.reg[..] }).filter(|l| contrast(l.text, l.back) >= 4.5)
+    let mut out = vec![0; BEGIN];
+    loop {
+        let kinds = packed.next()?;
+        for bit in 0..8 {
+            if out.len() > BEGIN + size {
+                return None;
+            }
+            let one = packed.next()?;
+            if kinds >> bit & 1 == 0 {
+                out.push(one as u8);
+                continue;
+            }
+            let (place, count) = match one {
+                0x1f => return (out.len() == BEGIN + size).then(|| out.split_off(BEGIN)),
+                0..0x80 => ((one >> 5) << 8 | packed.next()?, (one & 0x1f) + 3),
+                0x80..=0xc0 => (out.len() - (one & 15), (one >> 4 & 3) + 2),
+                _ => {
+                    for _ in 0..one - 0xb8 {
+                        out.push(packed.next()? as u8);
+                    }
+                    continue;
+                }
+            };
+            for place in place..place + count {
+                let back = (out.len() + RING - 1 - place % RING) % RING + 1;
+                out.push(out[out.len() - back]);
+            }
+        }
+    }
 }
 
-/// Frames from one look at a console to the next.
-const EVERY: u64 = 10;
-/// Frames of the second console to one of the player's, and how many it runs in all: the letters are there by 91.
-const PACE: u32 = 4;
-const FRAMES: u32 = 200;
-
-/// The look: the letters as the menus have them and the rest from the window in play. A game that begins with a saved
-/// state may not have shown the menus, so a second console runs to them.
-pub struct LookWatch {
-    font: Option<Vec<u8>>,
-    look: Option<Look>,
-    second: Option<Box<Genesis<Blind>>>,
-    frames: u32,
+/// The look, from the cartridge: the letters as the menus have them, the window and the colours as in play.
+pub fn look(rom: &[u8]) -> Option<Look> {
+    let (letters, window) = (unpack(rom, LETTERS_AT)?, unpack(rom, WINDOW_AT)?);
+    let mut own = vec![0; 0x525 * 32];
+    own[32..][..letters.len()].copy_from_slice(&letters);
+    own[0x500 * 32..].copy_from_slice(&window[..0x25 * 32]);
+    let mut cram = [0; 64];
+    for (to, two) in cram.iter_mut().zip(rom.get(COLOURS_AT..)?.get(..32)?.chunks_exact(2)) {
+        *to = u16::from_be_bytes([two[0], two[1]]);
+    }
+    read_from(&FACTS, &Source { vram: &own, cram: &cram, reg: &[0; 24] }).filter(|l| contrast(l.text, l.back) >= 4.5)
 }
 
-impl LookWatch {
-    pub fn new(kept: &Kept) -> LookWatch {
-        // A look kept from an earlier run makes the second console unnecessary.
-        LookWatch { font: None, look: None, second: None, frames: if kept.get("look").is_some() { FRAMES } else { 0 } }
-    }
+#[cfg(test)]
+mod tests {
+    use super::unpack;
 
-    pub fn look(&self) -> Option<&Look> {
-        self.look.as_ref()
-    }
-
-    pub fn after_frame(&mut self, c: &Console) {
-        if self.look.is_some() {
-            return;
-        }
-        let looks = c.frame % EVERY == 0;
-        if self.font.is_none() && looks {
-            self.font = font(&c.vdp.vram[..]);
-        }
-        if c.vdp.reg[18] != 4 {
-            return;
-        }
-        if self.font.is_none() && self.frames < FRAMES {
-            self.run(c.rom);
-        }
-        if let Some(font) = self.font.as_ref().filter(|_| looks) {
-            self.look = look(c.vdp, font);
-        }
-    }
-
-    fn run(&mut self, rom: &[u8]) {
-        let second = self.second.get_or_insert_with(|| blind::console(rom));
-        for _ in 0..PACE {
-            blind::run_frame(second);
-            self.frames += 1;
-        }
-        self.font = font(&second.board.vdp.vram[..]);
-        if self.font.is_some() || self.frames >= FRAMES {
-            (self.second, self.frames) = (None, FRAMES);
-        }
+    #[test]
+    fn tiles_unpack() {
+        // Three plain bytes, four from the first place in the ring, two from 2 back, the end.
+        let packed = [0, 9, 0b0011_1000, 1, 2, 3, 0x61, 0xdf, 0x82, 0x1f];
+        assert_eq!(unpack(&packed, (0, 9)).unwrap(), [1, 2, 3, 1, 2, 3, 1, 3, 1]);
+        assert_eq!(unpack(&packed, (0, 10)), None);
     }
 }

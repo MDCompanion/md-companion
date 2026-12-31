@@ -54,7 +54,7 @@ const weapons: PagePanel<Views> = {
     if (drewAlready(box, view, size)) return;
     const { game, show } = view;
     if (!game) {
-      box.replaceChildren(el("div", "", "Start a stage to see your weapons."));
+      box.replaceChildren(el("div", "", "Start a stage."));
       return;
     }
     const gauges = el("div", "gauges");
@@ -80,7 +80,7 @@ const weapons: PagePanel<Views> = {
     if (show) {
       const finds = el("div", "finds");
       for (const f of game.finds) finds.append(el("div", "", f.what), el("span", "", f.where));
-      if (!game.finds.length) finds.append(el("div", "", "No repair or weapon lies in this stage now."));
+      if (!game.finds.length) finds.append(el("div", "", "No repairs or weapons left in this stage."));
       parts.push(finds);
     }
     box.replaceChildren(...parts);

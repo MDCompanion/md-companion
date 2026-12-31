@@ -127,7 +127,7 @@ impl Pages {
 
     pub(super) fn before<'a>(&'a self, p: &mut P<'a>, v: &'a Seen, room: Room<'a>) {
         let Some(shown) = &v.compare else {
-            return p.say("div", &["gods"], "In a shop, this page shows what a thing changes before you buy it.");
+            return p.say("div", &["gods"], "Visit a shop to compare items before buying.");
         };
         let table = shown.table.table();
         let back = room.look.map_or([0x10, 0x13, 0x1a, 255], |l| l.back);

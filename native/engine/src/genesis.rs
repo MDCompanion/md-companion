@@ -2,6 +2,7 @@
 //! The whole console: the cartridge's ROM and saves, 64 KB of work RAM, the I/O chip, the VDP, and the Z80 with both
 //! sound chips behind the bus request and reset lines. Sources are named in `vdp` and `timing`.
 
+use crate::addon::AddOn;
 use crate::cartridge::{header_saves, Region, SaveMemory, Saves};
 use crate::eeprom::{SerialEeprom, EEPROM_SIZE};
 use crate::game::{Game, Watches};
@@ -19,6 +20,8 @@ use alloc::boxed::Box;
 use alloc::vec;
 use alloc::vec::Vec;
 
+/// From the start of a line, where the line counter changes, to where its picture begins: the end of the horizontal blanking.
+const PICTURE_OFFSET: i64 = 872;
 /// When the 68000 starts at power-on, counted from the first active line.
 const BOOT_OFFSET_MCLK: i64 = 224 * MCLK_PER_LINE + POWER_ON_MCLK;
 /// A serial EEPROM is mapped from here to the end of the cartridge area.
@@ -35,6 +38,8 @@ pub struct Settings {
     pub six_button: bool,
     /// None: as the ROM's header says.
     pub saves: Option<Saves>,
+    /// Puts the cartridge into an add-on, for one that needs it.
+    pub addon: Option<fn(rom: &[u8]) -> Box<dyn AddOn>>,
 }
 
 /// The cartridge and the work RAM, which more than one chip reads.
@@ -57,16 +62,18 @@ pub struct Mem {
     plain: u32,
     /// The Z80 has written to work RAM: an idle loop must be checked again.
     pub z80_wrote: bool,
+    addon: Option<Box<dyn AddOn>>,
 }
 
 impl Mem {
-    fn new(rom: Vec<u8>, saves: Option<Saves>) -> Self {
-        let (save, eeprom, size) = match saves.unwrap_or_else(|| header_saves(&rom)) {
+    fn new(rom: Vec<u8>, settings: &Settings) -> Self {
+        let (save, eeprom, size) = match settings.saves.unwrap_or_else(|| header_saves(&rom)) {
             Saves::Memory(save) => (save, None, save.size()),
             Saves::Eeprom(lines) => (NO_SAVE, Some(SerialEeprom::new(lines)), EEPROM_SIZE),
             Saves::None => (NO_SAVE, None, 0),
         };
         let mut mem = Mem {
+            addon: settings.addon.map(|plugged| plugged(&rom)),
             rom_mask: if rom.len().is_power_of_two() { rom.len() as u32 - 1 } else { u32::MAX },
             rom,
             ram: vec![0; 0x10000].try_into().unwrap(),
@@ -78,10 +85,16 @@ impl Mem {
             plain: 0,
             z80_wrote: false,
         };
+        if let Some(battery) = mem.addon.as_ref().map(|addon| addon.battery().to_vec()).filter(|battery| !battery.is_empty()) {
+            (mem.battery, mem.save, mem.eeprom) = (battery, NO_SAVE, None);
+        }
         if !mem.has_switch() && mem.save.start <= mem.save.end {
             // Whole words: the cartridge has no A0 line.
             mem.win_start = save.start & !1;
             mem.win_end = save.end | 1;
+        }
+        if let Some(addon) = &mut mem.addon {
+            addon.set_pal(settings.region.pal());
         }
         mem.update_plain();
         mem
@@ -91,6 +104,66 @@ impl Mem {
     fn update_plain(&mut self) {
         let other = if self.eeprom.is_some() { EEPROM_START } else { self.win_start };
         self.plain = other.min(self.rom.len().min(0x400000) as u32).saturating_sub(9);
+        if self.addon.is_some() {
+            self.plain = 0; // it may move the cartridge
+        }
+    }
+
+    pub fn addon(&self) -> Option<&dyn AddOn> {
+        self.addon.as_deref()
+    }
+
+    pub fn addon_mut(&mut self) -> Option<&mut dyn AddOn> {
+        self.addon.as_deref_mut()
+    }
+
+    /// A word on the bus that the add-on answers, as it is between two frames.
+    pub fn addon_word(&mut self, a: u32) -> Option<u32> {
+        self.addon_read16(0, a).map(|(w, _)| w)
+    }
+
+    /// The word at `a` if the add-on answers there, and whether it can change by itself.
+    #[inline]
+    fn addon_read16(&mut self, now: i64, a: u32) -> Option<(u32, bool)> {
+        if a >= 0xe00000 {
+            return None;
+        }
+        if let Some(at) = self.moved_save(a) {
+            return Some((self.cart8(at) << 8 | self.cart8(at + 1), true));
+        }
+        let addon = self.addon.as_mut()?;
+        let fixed = addon.rom16(a).map(|w| (w, false));
+        fixed.or_else(|| Some((addon.read16(now, a)?, true)))
+    }
+
+    /// The place in the cartridge if `a` is its save memory, moved by the add-on.
+    #[inline]
+    fn moved_save(&self, a: u32) -> Option<u32> {
+        if self.win_start == u32::MAX {
+            return None;
+        }
+        self.addon()?.cartridge(a).filter(|at| self.in_window(*at))
+    }
+
+    /// The same for the Z80, a byte at a time.
+    #[inline]
+    pub(crate) fn addon_read8(&mut self, now: i64, a: u32) -> Option<u32> {
+        let (w, _) = self.addon_read16(now, a & !1)?;
+        Some(w >> (8 * (!a & 1)) & 0xff)
+    }
+
+    #[inline]
+    pub(crate) fn addon_write8(&mut self, now: i64, a: u32, v: u32) -> bool {
+        a < 0xe00000 && self.addon.as_mut().is_some_and(|addon| addon.write8(now, a, v))
+    }
+
+    /// What an access to no chip reads: the word at the program counter.
+    fn open_bus(&self, pc: u32) -> u32 {
+        if pc >= 0xe00000 {
+            return self.ram_word(pc);
+        }
+        let moved = self.addon.as_ref().filter(|_| pc >= 0x400000).and_then(|addon| addon.rom16(pc));
+        moved.unwrap_or_else(|| self.rom_word(pc))
     }
 
     pub fn rom(&self) -> &[u8] {
@@ -254,7 +327,7 @@ pub struct Board {
 /// What the VDP needs of the rest of the console.
 struct Host<'a> {
     cpu: &'a mut M68k,
-    mem: &'a Mem,
+    mem: &'a mut Mem,
     sound: &'a mut SoundBoard,
     clock: &'a mut Clock,
 }
@@ -263,7 +336,15 @@ impl VdpHost for Host<'_> {
     #[inline]
     fn dma_read16(&mut self, addr: u32) -> u32 {
         // DMA from the chips' own registers reads open bus.
-        self.mem.word(addr & 0xffffff).unwrap_or_else(|| self.open_bus())
+        let a = addr & 0xffffff;
+        if self.mem.addon.is_some() {
+            let now = *self.clock.at(self.cpu);
+            let addon = self.mem.addon.as_mut().filter(|_| a < 0xe00000);
+            if let Some(w) = addon.and_then(|addon| addon.dma16(now, a)) {
+                return w;
+            }
+        }
+        self.mem.word(a).unwrap_or_else(|| self.open_bus())
     }
 
     fn cpu_mclk(&mut self) -> i64 {
@@ -296,7 +377,7 @@ impl VdpHost for Host<'_> {
     }
 
     fn open_bus(&mut self) -> u32 {
-        self.mem.rom_word(self.cpu.pc & 0xffffff)
+        self.mem.open_bus(self.cpu.pc & 0xffffff)
     }
 
     fn bus_dma_chunk(&mut self, end: i64, finished: bool) {
@@ -307,7 +388,7 @@ impl VdpHost for Host<'_> {
 /// Borrows the parts of the board that the VDP calls back into.
 macro_rules! host {
     ($board:expr, $cpu:expr) => {
-        Host { cpu: $cpu, mem: &$board.mem, sound: &mut $board.sound, clock: &mut $board.clock }
+        Host { cpu: $cpu, mem: &mut $board.mem, sound: &mut $board.sound, clock: &mut $board.clock }
     };
 }
 
@@ -330,7 +411,16 @@ impl Bus for ProbeBus {
 
 impl Board {
     fn open_bus(&self, cpu: &M68k) -> u32 {
-        self.mem.rom_word(cpu.pc & 0xffffff)
+        self.mem.open_bus(cpu.pc & 0xffffff)
+    }
+
+    /// Reads for `read16_other` and `read8_other` where an add-on is present.
+    #[inline(never)]
+    fn addon_read16(&mut self, cpu: &M68k, a: u32) -> Option<u32> {
+        let now = *self.clock.at(cpu);
+        let (w, changes) = self.mem.addon_read16(now, a)?;
+        self.effects |= changes as u32;
+        Some(w)
     }
 
     /// Cycles of the instruction now executing, found by running it once on a scratch 68000 and cached by opcode.
@@ -342,7 +432,10 @@ impl Board {
             probe.r = cpu.r;
             probe.pc = cpu.opcode_pc;
             let at = cpu.opcode_pc & 0xffffff;
-            let word = |i| self.mem.word(at + 2 * i as u32).unwrap_or(0);
+            let word = |i| {
+                let a = at + 2 * i as u32;
+                self.mem.word(a).or_else(|| self.mem.addon()?.rom16(a)).unwrap_or(0)
+            };
             probe.step(&mut ProbeBus { at, words: core::array::from_fn(word) });
             self.cost_cache[slot] = probe.cycles as u16;
         }
@@ -469,7 +562,7 @@ impl Board {
             self.sound.z80.ram[(z & 0x1fff) as usize] as u32
         } else {
             let time = self.sound_time(cpu);
-            self.sound.bus_read(time, z as i32, &self.mem) as u32
+            self.sound.bus_read(time, z as i32, &mut self.mem) as u32
         }
     }
 
@@ -519,6 +612,16 @@ impl Board {
 
     #[inline(never)]
     fn write16_chips(&mut self, cpu: &mut M68k, a: u32, v: u32) {
+        if let Some(at) = self.mem.moved_save(a) {
+            self.save_write(at, v >> 8);
+            self.save_write(at + 1, v & 0xff);
+            return;
+        }
+        if let Some(addon) = &mut self.mem.addon {
+            if addon.write16(*self.clock.at(cpu), a, v) {
+                return;
+            }
+        }
         match a >> 16 {
             0xc0..=0xdf => self.vdp_write16(cpu, a, v),
             0xa0 => self.z_write(cpu, a, v >> 8),
@@ -537,6 +640,14 @@ impl Board {
 
     #[inline(never)]
     fn write8_chips(&mut self, cpu: &mut M68k, a: u32, v: u32) {
+        if let Some(at) = self.mem.moved_save(a) {
+            return self.save_write(at, v);
+        }
+        if let Some(addon) = &mut self.mem.addon {
+            if addon.write8(*self.clock.at(cpu), a, v) {
+                return;
+            }
+        }
         match a >> 16 {
             0xc0..=0xdf if a & 0x1f >= 0x10 => self.psg_write(cpu, v),
             0xc0..=0xdf => self.vdp_write16(cpu, a & !1, v << 8 | v),
@@ -579,8 +690,14 @@ impl Board {
     #[inline(never)]
     fn read16_other(&mut self, cpu: &mut M68k, a: u32) -> u32 {
         if a >= 0xe00000 {
-            self.mem.ram_word(a)
-        } else if a < 0x400000 {
+            return self.mem.ram_word(a);
+        }
+        if self.mem.addon.is_some() {
+            if let Some(w) = self.addon_read16(cpu, a) {
+                return w;
+            }
+        }
+        if a < 0x400000 {
             self.read16_cartridge(a)
         } else {
             self.read16_chips(cpu, a)
@@ -589,6 +706,11 @@ impl Board {
 
     #[inline(never)]
     fn read8_other(&mut self, cpu: &mut M68k, a: u32) -> u32 {
+        if self.mem.addon.is_some() {
+            if let Some(w) = self.addon_read16(cpu, a & !1) {
+                return w >> (8 * (!a & 1)) & 0xff;
+            }
+        }
         if a >= 0x400000 {
             return self.read8_chips(cpu, a);
         }
@@ -839,11 +961,15 @@ impl Board {
         let mut sound = SoundBoard::new(settings.region.master_clock());
         sound.inner.frame_start = -BOOT_OFFSET_MCLK;
         sound.set_sample_grid(-BOOT_OFFSET_MCLK);
+        let mut version = settings.region.version_register();
+        if mem.addon().is_some_and(|addon| addon.at_the_side()) {
+            version &= !0x20;
+        }
         Board {
             mem,
             vdp: Vdp::new(settings.region.pal()),
             sound,
-            io: IoChip::new(settings.region.version_register(), settings.six_button),
+            io: IoChip::new(version, settings.six_button),
             clock: Clock { adjust: 0, frame_start: -BOOT_OFFSET_MCLK, bus_now: 0, known: i64::MIN, waited: 0 },
             vdp_written: false,
             z_requested: false,
@@ -862,7 +988,7 @@ impl<G: Game> Genesis<G> {
     pub fn new(rom: Vec<u8>, settings: Settings, game: G) -> Self {
         let mut machine = Genesis {
             cpu: M68k::new(),
-            board: Board::new(Mem::new(rom, settings.saves), &settings),
+            board: Board::new(Mem::new(rom, &settings), &settings),
             game,
             draw: true,
             cpu_speed: 1.0,
@@ -885,8 +1011,11 @@ impl<G: Game> Genesis<G> {
     /// Power off and on. The ROM with its patches, the saves, the buttons held and `cpu_speed` stay.
     pub fn power_cycle(&mut self) {
         let (rom, battery) = self.board.mem.unplug();
-        let mut mem = Mem::new(rom, self.settings.saves);
+        let mut mem = Mem::new(rom, &self.settings);
         mem.battery = battery;
+        if let (Some(addon), Some(before)) = (&mut mem.addon, &mut self.board.mem.addon) {
+            addon.take_over(&mut **before);
+        }
         let buttons = self.board.io.pads.each_ref().map(|pad| pad.buttons);
         let drawn = self.board.vdp.versions();
         self.board = Board::new(mem, &self.settings);
@@ -903,6 +1032,18 @@ impl<G: Game> Genesis<G> {
     /// The buttons held on a port (0 or 1) from now on, by the bits of `iochip::ControlPad::buttons`.
     pub fn set_buttons(&mut self, pad: usize, mask: u32) {
         self.board.io.pads[pad].buttons = mask;
+    }
+
+    /// Puts a save into the console. False when it is not of the right size.
+    pub fn set_battery(&mut self, bytes: &[u8]) -> bool {
+        let fits = bytes.len() == self.board.mem.battery.len();
+        if fits {
+            self.board.mem.battery.copy_from_slice(bytes);
+            if let Some(addon) = &mut self.board.mem.addon {
+                addon.set_battery(bytes);
+            }
+        }
+        fits
     }
 
     /// True once after the game has written to its save RAM.
@@ -1000,15 +1141,26 @@ impl<G: Game> Genesis<G> {
         self.board.sound.inner.frame_start = start;
         let active = self.board.vdp.begin_frame() as i64;
         let lines = self.board.vdp.lines_per_frame as i64;
+        let at_the_side = self.board.mem.addon.as_ref().is_some_and(|addon| addon.at_the_side());
         for slot in 0..lines {
             let line = (slot + active) % lines;
             let offset = slot * MCLK_PER_LINE;
             let board = &mut self.board;
-            board.vdp.start_line(&mut host!(board, &mut self.cpu), line as i32, offset);
-            if self.draw && line < active {
-                self.game.render_line(&mut board.vdp, &board.mem, line as i32);
+            if let Some(addon) = &mut board.mem.addon {
+                addon.begin_line(offset, line as i32, line == active);
             }
+            if at_the_side && line == active {
+                board.vdp.count_below(&mut host!(board, &mut self.cpu));
+            }
+            board.vdp.start_line(&mut host!(board, &mut self.cpu), line as i32, offset);
             let line_start = start + offset;
+            if self.draw && line < active {
+                if at_the_side {
+                    // Many of its films load the colours of each line just before that line can be seen.
+                    self.run_to::<EXTRAS>(line_start + PICTURE_OFFSET, skip_idle_loops, on_step);
+                }
+                self.game.render_line(&mut self.board.vdp, &self.board.mem, line as i32);
+            }
             if line == active {
                 let vint = line_start + self.board.vdp.vint_offset();
                 self.run_to::<EXTRAS>(vint, skip_idle_loops, on_step);
@@ -1027,6 +1179,24 @@ impl<G: Game> Genesis<G> {
         }
         self.board.clock.at(&self.cpu);
         self.board.clock.frame_start += lines * MCLK_PER_LINE;
+        if let Some(addon) = &mut self.board.mem.addon {
+            // The video chip may go on copying from the add-on before the next instruction changes this time.
+            self.board.clock.bus_now -= lines * MCLK_PER_LINE;
+            addon.end_frame(lines * MCLK_PER_LINE);
+            if addon.battery_changed() {
+                self.board.mem.battery.copy_from_slice(addon.battery());
+                self.board.battery_dirty = true;
+            }
+        }
+    }
+
+    /// Takes the sound made so far, as `SoundBoard::drain` does, with the add-on's.
+    pub fn drain_sound(&mut self, left: &mut [f32], right: &mut [f32]) -> usize {
+        let count = self.board.sound.drain(left, right);
+        if let Some(addon) = &mut self.board.mem.addon {
+            addon.mix(&mut left[..count], &mut right[..count]);
+        }
+        count
     }
 
     fn run_to<const EXTRAS: bool>(&mut self, mclk: i64, skip_idle_loops: bool, on_step: &mut impl FnMut(&M68k)) {
@@ -1274,6 +1444,7 @@ impl<G: Game> Genesis<G> {
             && near(sound.inner.now)
             && sound.fits()
             && self.board.vdp.fits()
+            && self.board.mem.addon.as_ref().is_none_or(|addon| addon.fits())
     }
 
     fn keep(&mut self, s: &mut Stream) {
@@ -1282,6 +1453,9 @@ impl<G: Game> Genesis<G> {
             self.board.mem.keep(s);
             self.board.keep(s);
             s.field("frame", |s| self.frame.keep(s));
+            if let Some(addon) = &mut self.board.mem.addon {
+                s.field("addon", |s| addon.keep(s));
+            }
         });
         // A game's own part that does not fit must not make the whole state unusable.
         if !s.spare_field("game", |s| self.game.keep(s)) {
@@ -1292,6 +1466,9 @@ impl<G: Game> Genesis<G> {
             // The state decides whether this is a 50 Hz console, and the pitch depends on it.
             let region = if self.board.vdp.pal { Region::Europe } else { Region::Overseas };
             self.board.sound.set_master_clock(region.master_clock());
+            if let Some(addon) = &mut self.board.mem.addon {
+                addon.set_pal(region.pal());
+            }
             let drawn = self.board.vdp.versions();
             self.board.vdp.invalidate(drawn);
             self.board.clock.known = self.cpu.start;

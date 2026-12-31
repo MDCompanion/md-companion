@@ -134,7 +134,9 @@ fn list(p: &mut P, l: &List) {
     p.el("div", &["kind"], |p| {
         cols(p, columns, false, |p| {
             p.say("b", &["big"], l.group);
-            l.heads.iter().for_each(|head| p.say("b", &["hit"], head));
+            for head in &l.heads {
+                p.say("b", &["hit"], head);
+            }
         });
         for t in &l.rows {
             let name = ["name", when(t.short, "bad")];

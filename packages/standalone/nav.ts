@@ -9,18 +9,18 @@ export const DIALOG_STYLE = `
   /* The questions, an archive's list and the ROM folder's: native dialogs, fully on screen at 833x469. */
   .psc-dialog { box-sizing: border-box; max-width: min(36em, calc(100vw - 1em)); max-height: calc(100vh - 1em); padding: .8em 1em; border: 2px solid #3a4154; border-radius: 8px; background: #0d1018; color: #e6e9f0; font: 18px/1.35 system-ui, "Segoe UI", Roboto, sans-serif; }
   .psc-dialog::backdrop { background: rgba(0, 0, 0, .7); }
-  .psc-dialog form { display: flex; flex-direction: column; max-height: calc(100vh - 3em); }
+  .psc-dialog form { display: flex; flex-direction: column; max-height: calc(100vh - 3em); overflow-wrap: anywhere; }
   .psc-dialog h2 { font-size: 1em; font-weight: 600; color: #fff; margin: 0 0 .3em; }
   .psc-dialog p { margin: .2em 0 .4em; }
   .psc-dialog ul { list-style: none; margin: 0; padding: 0; }
   .psc-dialog .psc-scroll { overflow: auto; min-height: 0; flex: 1; }
-  .psc-dialog .psc-item { display: block; width: 100%; box-sizing: border-box; padding: .2em .7em; margin: .12em 0; border-radius: 8px; color: inherit; font: inherit; text-align: left; border: 2px solid #2a3040; background: #1b1f2a; cursor: pointer; -webkit-touch-callout: none; user-select: none; }
-  .psc-dialog .psc-item.sel, .psc-dialog .psc-item:hover { border-color: #6c8be0; background: #263252; outline: none; }
-  .psc-dialog .psc-item:focus { outline: none; }
+  .psc-dialog .psc-item { display: block; width: 100%; box-sizing: border-box; padding: .2em .7em; margin: .12em 0; border-radius: 8px; color: inherit; font: inherit; text-align: left; border: 2px solid #2a3040; background: #191f2b; cursor: pointer; -webkit-touch-callout: none; user-select: none; }
   .psc-dialog .t { color: #fff; }
-  .psc-dialog .n { margin-left: .6em; color: #d5d9e2; }
+  .psc-dialog .n { margin-left: .6em; color: #bbc9e0; }
   .psc-dialog .g { margin-left: .6em; color: #9cc8ff; white-space: nowrap; }
-  .psc-dialog input[type="checkbox"] { width: 1em; height: 1em; margin: 0 .4em 0 0; vertical-align: -.1em; }
+  .psc-dialog input[type="checkbox"] { font: inherit; width: 1em; height: 1em; margin: 0 .4em 0 0; vertical-align: -.1em; accent-color: #f2c976; }
+  .psc-dialog [value="remove"] .t, .psc-dialog [value="import"] .t { color: #ffb5aa; font-weight: 600; }
+  .psc-dialog [data-id="saves"]:checked + span { color: #ffb5aa; }
   .psc-dialog input::placeholder { color: #b9c0cf; }
   .psc-dialog .psc-buttons { display: flex; gap: .5em; margin-top: .3em; }
   .psc-dialog .psc-buttons .psc-item { flex: 1; text-align: center; }

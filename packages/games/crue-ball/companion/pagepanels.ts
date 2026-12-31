@@ -139,7 +139,7 @@ const table: PagePanel<View> = {
     const image = picture(view, tools);
     if (!image || (!view.mission && !view.ball && !view.away)) {
       const box = el("div", "cb");
-      box.append(el("div", "wait", "Start a game: the whole table comes up here, with what to hit next."));
+      box.append(el("div", "wait", "Start a game to see the whole table and your next target."));
       root.replaceChildren(box);
       return;
     }

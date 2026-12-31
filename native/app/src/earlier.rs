@@ -13,7 +13,7 @@ use crate::{log, roms};
 use mdarchive::web_store::WebStore;
 use mdarchive::{kept, web_settings, web_store, Refusal, Tail, Value};
 use mdprogram::carry::BROUGHT;
-use mdprogram::library;
+use mdprogram::{library, proof};
 use mdprogram::saves::Place;
 use mdprogram::settings::{Settings, FILE, RECORDS};
 use mdprogram::store::{beside, Brought, Store, Trouble};
@@ -25,6 +25,18 @@ use std::path::Path;
 const SOURCES: &str = "meta/rom-sources";
 /// Settings that only the old app's page used.
 const PAGE_ONLY: [&str; 4] = ["psc.start", "psc.startShort", "psc.startProblem", "psc.hiddenGames"];
+/// Switches of single games that the old app kept under names the pages here do not read: its name and its value for off,
+/// then theirs. Each is on until the player turns it off, in both.
+const TURNED_OFF: [(&str, &str, &str, &str); 7] = [
+    ("sr.goals", "0", "sfp.shadowrun.goals", "off"),
+    ("sfp.shadowrun.snap-to-party", "off", "sfp.shadowrun.track", "off"),
+    ("sfp.sword-of-vermilion.snap-to-party", "off", "sfp.sword-of-vermilion.track", "off"),
+    ("sfc.homeWarn", "0", "sfp.starflight.homeWarn", "off"),
+    ("sfc.rooms", "normal", "sfp.starflight.rooms", "normal"),
+    ("sfc.recapAuto", "0", "sfp.starflight.recapAuto", "off"),
+    // Kept for each shape of screen, of which the Android app had this one. Only this game had the box.
+    ("psc.beside.handheld", "off", "sfp.phantasy-star-4.helper", "off"),
+];
 /// The value of `BROUGHT` once there is nothing left to move. Otherwise it is the version of the program that could not
 /// read all of it; another version tries again.
 const ALL: &[u8] = b"1";
@@ -62,12 +74,22 @@ pub fn bring(data: &Path, version: &str, store: &mut Store, settings: &mut Setti
         chosen.extend(files.settings.iter().cloned());
     }
     chosen.retain(|name, _| !PAGE_ONLY.contains(&name.as_str()) && !name.ends_with(".lastLook"));
+    rename(&mut chosen);
     out.settings.bring(&chosen);
     log(&format!("earlier version: {} settings", chosen.len()));
     if let Some(files) = files {
         out.files(&files);
     }
     Came { lines: out.finish(version), settings_wait }
+}
+
+/// Adds the switches of `TURNED_OFF` under the names they have here.
+fn rename(chosen: &mut BTreeMap<String, String>) {
+    for (old, off, new, now) in TURNED_OFF {
+        if chosen.get(old).is_some_and(|value| value == off) {
+            chosen.insert(new.into(), now.into());
+        }
+    }
 }
 
 struct Bringing<'a> {
@@ -79,6 +101,7 @@ struct Bringing<'a> {
     /// Something is damaged, or made by a version this one does not know.
     unread: bool,
     here: usize,
+    skipped_save: bool,
     /// What is damaged, in words, and the games with a save that waits beside a newer one.
     damaged: BTreeSet<String>,
     waiting: BTreeSet<String>,
@@ -106,6 +129,7 @@ impl<'a> Bringing<'a> {
             again: false,
             unread: false,
             here: 0,
+            skipped_save: false,
             damaged: BTreeSet::new(),
             waiting: BTreeSet::new(),
             pictures: BTreeSet::new(),
@@ -120,7 +144,7 @@ impl<'a> Bringing<'a> {
             Err(Refusal::NotThis(_)) => None,
             Err(why) => {
                 log(&format!("earlier version: {what}: {why}"));
-                let line = format!("Your {what} from the version before could not be read ({why}). They are still there, unchanged.");
+                let line = format!("Couldn't read your previous {what} ({why}). Originals unchanged.");
                 if !self.lines.contains(&line) {
                     self.lines.push(line);
                 }
@@ -140,31 +164,43 @@ impl<'a> Bringing<'a> {
             self.opened("saves", read);
         }
         log(&format!("earlier version: {} files are here now", self.here));
-        if let Some(why) = self.stuck.take() {
+        self.report_saves();
+        if files.keys().iter().any(|key| key.starts_with("rom/")) {
+            self.lines.push("Add game files stored in the old app again. Saves transfer separately.".into());
+        }
+    }
+
+    fn report_saves(&mut self) {
+        let stuck = self.stuck.take();
+        if let Some(why) = &stuck {
             self.again = true;
             let room = if matches!(why, Trouble::Unwritten(_)) { " Free some space first." } else { "" };
             self.lines.push(format!(
-                "Not everything from the version before came over: one file {why}. It is still there, and is tried again when the app starts.{room}"
+                "Transfer incomplete. One file {why}. Original kept. Retrying on next start.{room}"
             ));
-        } else if self.here > 0 {
-            let all = !(self.again || self.unread || !self.damaged.is_empty());
-            let line = if all { "Your saves and settings from the version before are here." } else { "The other saves from the version before are here." };
+        }
+        let show_success = stuck.is_none() && self.here > 0;
+        if self.skipped_save {
+            self.lines.push("Save not copied. Original and existing copy kept.".into());
+            if show_success {
+                self.lines.push("Other data copied.".into());
+            }
+        } else if show_success {
+            let all = !self.again && !self.unread && self.damaged.is_empty();
+            let line = if all { "Transferred saves and settings." } else { "Transferred other saves." };
             self.lines.push(line.into());
         }
         let list = |games: &BTreeSet<String>| games.iter().cloned().collect::<Vec<_>>().join(", ");
         if !self.waiting.is_empty() {
             self.lines.push(format!(
-                "You had played on already, so the older saves are kept beside the newer ones. They go to free state slots when you open the game: {}.",
+                "Kept newer saves. Open these games to put older saves in free slots: {}.",
                 list(&self.waiting)
             ));
         }
         if !self.damaged.is_empty() {
             // A later version may be able to read it.
             self.unread = true;
-            self.lines.push(format!("Damaged, and left where it was: {}. The next version of the app tries it again.", list(&self.damaged)));
-        }
-        if files.keys().iter().any(|key| key.starts_with("rom/")) {
-            self.lines.push("Some games were kept inside the old version. Add their files again: their saves are here.".into());
+            self.lines.push(format!("Kept damaged files unchanged: {}. Retrying after the next update.", list(&self.damaged)));
         }
     }
 
@@ -181,6 +217,12 @@ impl<'a> Bringing<'a> {
         if key == SOURCES {
             return self.list(&file.bytes);
         }
+        // The cartridge's save can be another edition's than the one here, of another size. Then both have a place.
+        let key = &match self.store.place_of(key, file.bytes.len()) {
+            Ok(place) => place,
+            Err(Trouble::Newer) => key.into(),
+            Err(why) => return self.failed(key, why),
+        };
         let taken = self.pictures.contains(key);
         match if taken { Ok(Brought::Taken) } else { self.store.bring(key, &file.bytes, file.saved_at) } {
             Ok(Brought::Laid) => self.here += 1,
@@ -192,7 +234,7 @@ impl<'a> Bringing<'a> {
 
     /// Keeps an old file beside the newer one that is here now.
     fn keep_beside(&mut self, key: &str, file: &kept::Kept) {
-        let own = key.ends_with("/battery.bin");
+        let own = proof::is_cartridge(key);
         if own && file.bytes.windows(2).all(|two| two[0] == two[1]) {
             // Memory of one value throughout is that of a new cartridge.
             return;
@@ -210,6 +252,7 @@ impl<'a> Bringing<'a> {
                     self.waiting.insert(owner(key));
                 }
             }
+            Ok(Brought::Taken) if state || own => self.skipped_save = true,
             Ok(_) => {}
             Err(why) => self.failed(key, why),
         }
@@ -286,4 +329,60 @@ fn java_setting(app: &Path, file: &str, name: &str) -> Option<String> {
     let (value, _) = from.split_once("</string>")?;
     let plain = [("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&apos;", "'"), ("&amp;", "&")];
     Some(plain.iter().fold(value.to_string(), |value, (code, sign)| value.replace(code, sign)))
+}
+
+#[test]
+fn switches_turned_off_stay_off() {
+    let old = |on: bool| -> BTreeMap<String, String> {
+        TURNED_OFF.map(|(name, off, ..)| (name.to_string(), (if on { "on" } else { off }).to_string())).into()
+    };
+    let mut settings = Settings::default();
+    // Chosen in this version before the old settings could be read.
+    settings.set_raw("sfp.phantasy-star-4.helper", Some("on"));
+    let mut chosen = old(false);
+    rename(&mut chosen);
+    settings.bring(&chosen);
+    let now = |name: &str| settings.raw(name).map(String::from);
+    for name in ["shadowrun.goals", "shadowrun.track", "sword-of-vermilion.track", "starflight.homeWarn", "starflight.recapAuto"] {
+        assert_eq!(now(&format!("sfp.{name}")).as_deref(), Some("off"), "{name}");
+    }
+    assert_eq!(now("sfp.starflight.rooms").as_deref(), Some("normal"));
+    assert_eq!(now("sfp.phantasy-star-4.helper").as_deref(), Some("on"));
+
+    let mut chosen = old(true);
+    rename(&mut chosen);
+    assert_eq!(chosen, old(true), "what was on needs no word");
+}
+
+#[test]
+fn a_skipped_save_is_reported_but_an_identical_copy_is_not() {
+    use mdprogram::disk::{now, Folder};
+
+    let folder = std::env::temp_dir().join(format!("mdcompanion-skipped-{}-{}", std::process::id(), now()));
+    std::fs::create_dir(&folder).unwrap();
+    let disk = |name: &str| Box::new(Folder::new(folder.join(name)));
+    let mut store = Store::new(disk("saves"), disk("own"));
+    let key = "save/sample/battery.bin";
+    store.bring(key, &[1, 2], None).unwrap();
+    store.bring(&beside(key), &[1, 3], None).unwrap();
+
+    let mut settings = Settings::default();
+    let mut out = Bringing::new(&mut store, &mut settings);
+    let file = |key: &str, n| Ok(kept::Kept { key: key.into(), bytes: vec![1, n], saved_at: None });
+    out.file(key, file(key, 2));
+    out.file(key, file(key, 3));
+    out.report_saves();
+    assert!(out.lines.is_empty());
+
+    for other in ["save/other/battery.bin", "companion/sample/note"] {
+        let mut out = Bringing::new(&mut store, &mut settings);
+        out.file(key, file(key, 4));
+        out.file(other, file(other, 5));
+        out.report_saves();
+        assert_eq!(out.lines, ["Save not copied. Original and existing copy kept.", "Other data copied."]);
+        assert!(!out.again && !out.unread);
+        assert_eq!(store.get(key).unwrap().unwrap().bytes, [1, 2]);
+        assert_eq!(store.get(&beside(key)).unwrap().unwrap().bytes, [1, 3]);
+        assert_eq!(store.get(other).unwrap().unwrap().bytes, [1, 5]);
+    }
 }

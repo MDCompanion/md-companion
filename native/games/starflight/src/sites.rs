@@ -90,6 +90,10 @@ impl Things {
         }
     }
 
+    pub fn lists_sites(&self) -> bool {
+        self.sites.is_some()
+    }
+
     /// Every fixed site of the planet: x, y, kind, and a word that is not 0 where there is a message to read.
     pub fn sites<'a>(&self, ram: &'a [u8]) -> impl Iterator<Item = [i32; 4]> + 'a {
         let list = self.sites.unwrap_or_default();

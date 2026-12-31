@@ -121,7 +121,7 @@ const next: PagePanel<Views> = {
     if (drewAlready(box, view, size)) return;
     box.replaceChildren();
     if (!view) {
-      box.append(el("div", "", "This page follows the story once a game is under way."));
+      box.append(el("div", "", "Start a game to follow the story."));
       return;
     }
     const foot = el("section", "tally");
@@ -286,7 +286,7 @@ const map: PagePanel<Views> = {
       s.map = null;
       if (box.textContent !== text) box.replaceChildren(el("div", "wait", text));
     };
-    if (!view) return wait("The map shows once a game is under way.");
+    if (!view) return wait("Start a game to see the map.");
     const take = (bytes: Uint8Array): void => {
       s.atlas = artMapCanvas(bytes);
       s.key = view.art;

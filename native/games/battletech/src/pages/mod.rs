@@ -7,12 +7,13 @@
 mod map;
 mod radar;
 
-use crate::panels::{Mech, Missions, Views};
+use crate::panels::{Mech, Missions, Views, WEAPONS};
+use mdpages::compare::{self, Table};
 use mdpages::gamestyle::{self, StyleFacts};
 use mdpages::map::MapView;
 use mdpages::signs::tick_in;
 use mdpages::ui::{when, Gesture, Land, Look};
-use mdpages::{Act, Console, Entry, Game, Kept, Room, Style};
+use mdpages::{Act, Bytes, Console, Entry, Game, Kept, Now, Room, Style};
 use std::cell::Cell;
 use std::sync::Arc;
 
@@ -46,6 +47,7 @@ const SHEET: &str = "
 .bt .plan { flex: 1; min-height: 0; width: 100%; }
 .bt .note { font-size: calc(var(--mm) * 4); line-height: calc(var(--mm) * 5); color: #9aa3b5; }
 .bt .legend { flex: none; width: 100%; text-align: center; }
+.bt-armoury { width: 100%; height: 100%; color: #dfe4ec; }
 .bt-text { display: flex; flex-direction: column; width: 100%; height: 100%; overflow: auto; color: #dfe4ec; font-size: calc(var(--mm) * 4.4); line-height: calc(var(--mm) * 5.6); }
 .bt-text .title { font-weight: 650; }
 .bt-text .rows { display: grid; grid-template-columns: 1fr auto 1fr auto; align-items: baseline; column-gap: calc(var(--mm) * 2.5); }
@@ -64,6 +66,7 @@ const SHEET: &str = "
 const LOOK_SHEET: &str = "
 .look .bt, .look .bt-text { color: var(--gs-text); line-height: 1.35; }
 .look .bt-text { font-size: calc(var(--mm) * 5.2); }
+.look .bt-armoury { color: var(--gs-text); }
 .look .bt .count, .look .bt .legend { color: var(--gs-text); font-size: calc(var(--mm) * 4); }
 .look .bt button { background: var(--gs-back); color: var(--gs-text); border: 2px solid var(--gs-text); border-radius: 0; font-size: calc(var(--mm) * 5.2); }
 .look .bt-text .title { color: var(--gs-white); font-size: calc(var(--mm) * 6.4); }
@@ -86,6 +89,7 @@ type P<'a> = mdpages::ui::Page<'a, Act<Ask>>;
 
 pub struct Pages {
     views: Option<Views>,
+    armoury: Option<Table>,
     look: Option<Look>,
     looked: bool,
     frame: u64,
@@ -100,10 +104,19 @@ pub struct Pages {
 }
 
 impl Pages {
+    /// Read once on opening, or at the first frame for callers without a cartridge at construction.
+    pub(crate) fn prepare_look(&mut self, rom: &[u8]) {
+        if !self.looked {
+            self.looked = true;
+            self.look = gamestyle::from_rom(&LOOK, rom, FONT_AT, LINE_AT);
+        }
+    }
+
     /// `ratio` is that of the screen.
     pub fn new(kept: &Kept, ratio: f32) -> Pages {
         Pages {
             views: None,
+            armoury: None,
             look: None,
             looked: false,
             frame: 0,
@@ -128,9 +141,15 @@ impl Game for Pages {
 
     fn after_frame(&mut self, c: &Console, kept: &mut Kept) {
         self.whole = kept.is_on(WHOLE, false);
-        if !self.looked {
-            self.looked = true;
-            self.look = gamestyle::from_rom(&LOOK, c.rom, FONT_AT, LINE_AT);
+        self.prepare_look(c.rom);
+        if let Some(picks) = armoury_picks(c) {
+            let table = self.armoury.get_or_insert_with(|| armoury(c.rom));
+            for (i, row) in table.rows.iter_mut().enumerate() {
+                row.on = i % 3 == usize::from(picks[i / 3]);
+            }
+            debug_assert_eq!(table.rows.iter().filter(|row| row.on).count(), picks.len());
+        } else {
+            self.armoury = None;
         }
         let jumped = c.frame != self.frame + 1;
         self.frame = c.frame;
@@ -149,6 +168,14 @@ impl Game for Pages {
         self.look.as_ref()
     }
 
+    fn added_now(&self, key: &str) -> Now {
+        match key {
+            "radar" => Now::Chosen(if self.radar { "Radar" } else { "Mission" }.into()),
+            "map-key" => Now::Chosen(if self.key { "On" } else { "Off" }.into()),
+            _ => Now::Unknown,
+        }
+    }
+
     fn entries(&self) -> Vec<Entry> {
         let planet = self.views.as_ref().filter(|v| v.mech.on).map(|v| v.mech.planet.to_string());
         vec![Entry::new("map", "Map").label(planet), Entry::new("mech", "Mech"), Entry::new("missions", "Missions")]
@@ -158,7 +185,15 @@ impl Game for Pages {
         self.turning.set(false);
         let Some(views) = &self.views else { return };
         match id {
-            "mech" => mech(p, &views.mech),
+            "mech" => match &self.armoury {
+                Some(table) => {
+                    let [body, head] = Self::STYLE.letters;
+                    let scales = compare::Scales::of(room.unit, body, head);
+                    let back = room.look.map_or([0x14, 0x18, 0x21, 255], |look| look.back);
+                    p.drawing(&["bt-armoury"], move |pen| compare::draw(table, scales, pen, back, None, 1.0));
+                }
+                None => mech(p, &views.mech),
+            },
             "missions" => missions(p, &views.missions),
             _ => self.map_page(p, views, room),
         }
@@ -230,6 +265,72 @@ impl Pages {
             }
         });
     }
+}
+
+const CHOICES: usize = 0x112e5;
+const ROUNDS: usize = 0x8f3e6;
+
+/// The choices alone can't identify the menu. Match all three counts drawn at $11D40 to the active mech.
+fn armoury_picks(c: &Console) -> Option<[u8; 3]> {
+    if c.rom.len() != 0x200000 || mdengine::renderer::name_table_a(c.vdp) != 0x8000 {
+        return None;
+    }
+    // $F6CC and $F7D8 pass different records to the same equipment screen.
+    let mech = match c.ram.u16(0xcb2c) {
+        2 => 0xd4da,
+        mode if mode == c.ram.u16(0xca60) => crate::objects::PLAYER_PIECES as usize,
+        _ => return None,
+    };
+    let picks: [u8; 3] = c.ram.get(0xcb08..0xcb0b)?.try_into().ok()?;
+    for (slot, pick) in picks.into_iter().enumerate() {
+        if pick >= 3 {
+            return None;
+        }
+        let id = usize::from(c.rom[CHOICES + 3 * slot + usize::from(pick)]);
+        if id >= WEAPONS.len() || c.ram.u16(mech + 0x1ea + 2 * slot) != id as i32 {
+            return None;
+        }
+        let n = c.rom.u16(ROUNDS + 2 * id) as usize;
+        if !(10..=999).contains(&n) || c.ram.u16(mech + 0x1f6 + 2 * slot) != n as i32 {
+            return None;
+        }
+        let digits = [if n < 100 { 10 } else { n / 100 }, n / 10 % 10, n % 10];
+        for (i, digit) in digits.into_iter().enumerate() {
+            if c.vdp.vram.u16(0x880e + 8 * slot + 2 * i) != c.rom.u16(0x38db4 + 2 * digit) {
+                return None;
+            }
+        }
+    }
+    let options = &c.rom[CHOICES..CHOICES + 9];
+    (!widescreen::is_dark(c.vdp) && options.iter().all(|&id| usize::from(id) < WEAPONS.len())).then_some(picks)
+}
+
+fn armoury(rom: &[u8]) -> Table {
+    let mut table = Table {
+        title: "Armoury".into(),
+        sub: "Bars mark your choices. Gauss reach varies with charge.".into(),
+        many: true,
+        heads: vec!["Rounds".into(), "Reach (px)".into()],
+        verdict: "Overcharging costs you the PPC or Gauss rifle.".into(),
+        ..Table::default()
+    };
+    for (i, &weapon) in rom[CHOICES..CHOICES + 9].iter().enumerate() {
+        let id = usize::from(weapon);
+        let slot = ["A", "B", "C"][i / 3];
+        // The Gauss rifle replaces the ordinary reach with one of three distances at $1E6CE.
+        let reach = if id == 8 {
+            format!("{}/{}/{}", rom.u16(0x1e2d4), rom.u16(0x1e2d6), rom.u16(0x1e2d8))
+        } else {
+            rom.u16(0x8f36e + 2 * id).to_string()
+        };
+        let figures = [rom.u16(ROUNDS + 2 * id).to_string(), reach];
+        table.rows.push(compare::Row {
+            label: format!("{slot}  {}", WEAPONS[id]),
+            cells: figures.into_iter().map(|after| compare::Cell { after, ..Default::default() }).collect(),
+            ..Default::default()
+        });
+    }
+    table
 }
 
 /// The title of the mech's and the missions' pages.

@@ -120,7 +120,7 @@ fn town(p: &mut P, s: &Sight, v: &TownView) {
 fn journal(p: &mut P, s: &Sight) {
     let v = s.journal();
     if v.total == 0 {
-        return p.text("Nothing yet: every message the game shows is kept here, with its square.");
+        return p.text("No messages yet. Each one is saved with its map square.");
     }
     if v.lines.is_empty() && v.search.is_empty() {
         p.text("No line in this area yet.");

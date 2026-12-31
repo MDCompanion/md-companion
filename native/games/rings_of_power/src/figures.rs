@@ -267,6 +267,8 @@ pub struct SpellRow {
     /// Can be cast this moment; else `why` not.
     pub now: bool,
     pub why: String,
+    /// Power left once the cost is paid in the present mood; -1 for a spell that cannot be paid for now, or costs none.
+    pub left: i32,
     pub sold: &'static str,
 }
 say::fields!(SpellRow { name, what, harm, cost, level, known, now, why, sold });
@@ -274,11 +276,12 @@ say::fields!(SpellRow { name, what, harm, cost, level, known, now, why, sold });
 /// The spells of the one at this place in the party.
 pub fn spell_rows(t: &Tables, ram: &[u8], slot: i32) -> Vec<SpellRow> {
     let Some((_, a)) = party(ram).find(|p| p.0 == slot) else { return vec![] };
+    let power = power_of(ram, a);
     let row = |(s, n): (&Spell, i32)| {
         let cost = s.cost_in(mood_of(ram, a));
         let known = knows(ram, a, n);
         let level = n == 0 || s.tier <= level_of(ram, a);
-        let now = known && level && (n == 0 || cost <= power_of(ram, a));
+        let now = known && level && (n == 0 || cost <= power);
         let harm = if s.heals { format!("+{}", s.base) } else { s.plain().to_string() };
         SpellRow {
             name: s.name.clone(),
@@ -290,9 +293,11 @@ pub fn spell_rows(t: &Tables, ram: &[u8], slot: i32) -> Vec<SpellRow> {
             now,
             why: match (now, level, known) {
                 (false, false, _) => format!("Level {}", s.tier + 1),
-                (false, _, true) => "No power".into(),
+                (false, true, true) => format!("{} short", cost - power),
                 _ => String::new(),
             },
+            // The first spell can be cast without the power for it: then nothing is said.
+            left: if now && cost > 0 && cost <= power { power - cost } else { -1 },
             sold: s.sold.iter().find(|town| **town != SELLS_ALL).or(s.sold.first()).unwrap_or(&""),
         }
     };

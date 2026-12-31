@@ -2,15 +2,17 @@
 //! Contra: Hard Corps (Konami, 1994). Addresses in work RAM are the same in the US build and in the European one,
 //! Probotector.
 
+pub mod added;
 pub mod buttons;
 pub mod facts;
 pub mod game;
+mod look;
 pub mod pages;
 pub mod status;
 
 use mdengine::renderer::Renderer;
 use pages::ContraPages;
-use shared::pages::{Pages, Squares};
+use shared::pages::{Pages, Squares, THEME};
 use shared::Module;
 
 pub static MODULE: Module = Module {
@@ -26,10 +28,10 @@ pub static MODULE: Module = Module {
 };
 
 static PAGES: Pages = Pages {
-    rows: &[],
+    rows: &[THEME],
     squares: Squares { left: false, top: true },
     open: |with| {
-        let game = ContraPages::new(&with.kept);
+        let game = ContraPages::new(&with.kept).with_rom(with.rom);
         with.show(game)
     },
     earlier: Some(pages::earlier),

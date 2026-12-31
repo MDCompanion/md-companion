@@ -104,9 +104,13 @@ impl<A: Clone + PartialEq> Ui<A> {
             texts.extend([(2, RULES), (2, dress.2)]);
         }
         let focus_colour = look.as_ref().map_or([255; 4], |l| l.text);
+        let mut sheet = Sheet::read(&texts, &vars, screen.ratio, 4.5 * screen.unit)?;
+        if let Some(look) = &look {
+            sheet.readable(look.back, look.text);
+        }
         Ok(Ui {
             screen,
-            sheet: Sheet::read(&texts, &vars, screen.ratio, 4.5 * screen.unit)?,
+            sheet,
             cache: GlyphCache::new(look),
             places: Vec::new(),
             list: List::default(),

@@ -278,23 +278,34 @@ impl Vdp {
         }
     }
 
+    fn count_line<H: VdpHost>(&mut self, host: &mut H) {
+        self.hint_counter -= 1;
+        if self.hint_counter < 0 {
+            self.hint_counter = self.reg[10] as i32;
+            self.hint_pending = true;
+            if self.reg[0] & 0x10 != 0 {
+                self.update_irq(host, false);
+            }
+        }
+    }
+
+    /// The H-Int counter also counts the first line below the picture (Charles MacDonald's notes on the VDP: it is loaded
+    /// on lines 225 to 261, not on 224). To be called just before that line begins.
+    /// shortcut: only the Sega CD's games get this, one of which waits for that interrupt; for all, once the cartridge games
+    /// have been compared with it.
+    pub fn count_below<H: VdpHost>(&mut self, host: &mut H) {
+        self.count_line(host);
+    }
+
     /// Begins line `line`. In a rendered frame, an active line (below `picture_lines`) is drawn right after this.
     pub fn start_line<H: VdpHost>(&mut self, host: &mut H, line: i32, line_start_mclk: i64) {
         self.line = line;
         self.line_start_mclk = line_start_mclk;
         self.update_vb();
 
-        // Reload the H-Int counter on blanking lines, decrement it on active lines. No public source
-        // gives the exact boundary.
+        // Reload the H-Int counter on blanking lines, decrement it on active lines. `count_below` has the line between.
         if line < self.picture_lines {
-            self.hint_counter -= 1;
-            if self.hint_counter < 0 {
-                self.hint_counter = self.reg[10] as i32;
-                self.hint_pending = true;
-                if self.reg[0] & 0x10 != 0 {
-                    self.update_irq(host, false);
-                }
-            }
+            self.count_line(host);
         } else {
             self.hint_counter = self.reg[10] as i32;
         }

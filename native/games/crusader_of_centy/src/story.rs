@@ -81,13 +81,13 @@ const STORY: &[Step] = &[
 ];
 /// The five doors before the last one, by the flag each guardian leaves.
 const DOORS: [Step; 5] = [
-    step(Flag(358), 121, 1064, 136, "Smell", ""),
-    step(Flag(360), 121, 968, 200, "Hearing", ""),
-    step(Flag(362), 121, 1160, 200, "Taste", ""),
-    step(Flag(359), 121, 1000, 328, "Sight", ""),
-    step(Flag(361), 121, 1128, 328, "Touch", ""),
+    step(Flag(358), 121, 1064, 136, "Smell", "Take the top door."),
+    step(Flag(360), 121, 968, 200, "Hearing", "Take the upper left door."),
+    step(Flag(362), 121, 1160, 200, "Taste", "Take the upper right door."),
+    step(Flag(359), 121, 1000, 328, "Sight", "Take the lower left door."),
+    step(Flag(361), 121, 1128, 328, "Touch", "Take the lower right door."),
 ];
-const LAST: Step = step(Flag(63), 121, 1064, 216, "The middle door", "Open its eye with Dodo, then throw your sword into it.");
+const LAST: Step = step(Flag(63), 121, 1064, 216, "The middle door", "All five guardians are beaten. Open the eye with Dodo, then throw your sword into it.");
 
 /// Worth doing beside the story: shown from the first mark until the step is done. The medals come one at a time.
 const MEDALS: [(Done, Step); 3] = [
@@ -144,10 +144,20 @@ pub fn story(ram: &[u8]) -> Story {
         return next(Some((*step, line(step))), at);
     }
     let shut: Vec<&Step> = DOORS.iter().filter(|door| !done(ram, door.done)).collect();
-    if let Some(&&door) = shut.first() {
-        let left: Vec<&str> = shut.iter().map(|d| d.title).collect();
-        let text = format!("Beat the guardian behind each door. Left: {}.", left.join(", "));
-        return next(Some((door, Line { title: "The five doors", text })), at);
+    if let Some((&&door, others)) = shut.split_first() {
+        // Name the same door the map points to, whatever order the player took.
+        let mut text = format!("{} You've beaten {} of {} guardians.", door.text, DOORS.len() - shut.len(), DOORS.len());
+        if let Some((last, rest)) = others.split_last() {
+            text.push_str(" You also need to beat ");
+            if !rest.is_empty() {
+                let names: Vec<&str> = rest.iter().map(|d| d.title).collect();
+                text.push_str(&names.join(", "));
+                text.push_str(" and ");
+            }
+            text.push_str(last.title);
+            text.push('.');
+        }
+        return next(Some((door, Line { title: door.title, text })), at);
     }
     if !flag(ram, 63) {
         return next(Some((LAST, line(&LAST))), at + 1);

@@ -7,7 +7,7 @@ pub static GAME: Game = Game {
     six_button: false,
     speed_steps: false,
     tall_table: false,
-    button_names: Table(&[]),
+    button_names: Table(&[("A", "Use the readied magic"), ("B", "Cancel"), ("C", "Menu, choose, or swing sword"), ("Start", "Resume a saved game")]),
     touch_names: Table(&[]),
     right_stick: Table(&[]),
     title_buttons: &[],

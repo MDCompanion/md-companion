@@ -184,9 +184,9 @@ pub fn map<'a>(p: &mut P<'a>, s: Sight<'a>) {
     let (Some(m), Some(picture)) = (&s.view.map, s.pages.art.level()) else {
         return p.el("div", &["al"], |p| {
             let (head, note) = match (s.view.on, s.view.ride) {
-                (true, true) => (s.view.level, "The carpet flies a straight way: no map here."),
-                (true, false) => (s.view.level, "The map comes in a moment."),
-                _ => ("Not in a level", "The map shows while a level is played."),
+                (true, true) => (s.view.level, "No map on the straight carpet ride."),
+                (true, false) => (s.view.level, "Loading map."),
+                _ => ("Not in a level", "Enter a level to see the map."),
             };
             p.say("h3", &[], head);
             p.say("div", &["note"], note);

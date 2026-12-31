@@ -6,10 +6,12 @@ use crate::stage::{number, paused, same_code, scenery, used_columns, Place, HEIG
 use crate::status::Reader;
 use crate::wideview::{plane_word, shows_stage};
 use mdpages::artmap::{Builder, Facts, Pace, Picture};
+use mdpages::gamestyle::{self, StyleFacts};
 use mdpages::map::{At, Folding, Follow, Map, MapView, Open};
-use mdpages::ui::{Colour, Gesture, Page, Pen};
-use mdpages::{Act, Console, Entry, Game, Kept, Room, Style, Wanted};
+use mdpages::ui::{Colour, Gesture, Look, Page, Pen};
+use mdpages::{Act, Console, Entry, Game, Kept, Now, Room, Style, Wanted};
 use shared::watched::Watched;
+use shared::Bytes;
 
 const STYLE: &str = "
 .tt { display: flex; flex-direction: column; height: 100%; font-size: calc(var(--mm) * 5.4); line-height: 1.15; color: #fff; }
@@ -21,6 +23,41 @@ const STYLE: &str = "
 .tt .tap.on { background: #1c4a2c; border-color: #5dff8a; }
 .tt-wait { padding: 1em; font-size: calc(var(--mm) * 5.4); color: #fff; }
 ";
+
+const LOOK: &str = "
+.look .tt, .look .tt-wait, .look .tt .goal { color: var(--gs-text); font-size: var(--gs-body); }
+.look .tt .strip { border-color: var(--gs-text); }
+.look .tt .row { background: var(--gs-back); }
+.look .tt .row div { flex: 1; min-width: 0; }
+.look .tt .tap { flex: none; padding: 0 .4em; background: var(--gs-back); color: var(--gs-text); border: 2px solid var(--gs-text); border-radius: 0; frame: none; }
+.look .tt .tap.on { background: var(--gs-text); color: var(--gs-back); border-color: var(--gs-text); }
+";
+
+/// The menu and pause use the same unframed alphabet. $FF584 copies 64 patterns
+/// to tile zero. The printers at $FED54 and $FDAC4 subtract the space character.
+/// Several punctuation slots are pictures, including the selection arrow at $FD6C8.
+fn menu(rom: &[u8]) -> Option<Look> {
+    if rom.len() != 0x100000 || !same_code(rom) || rom.u32(0xff586) != 0xacd7c || rom.u16(0xff590) != 0x400
+        || rom.u32(0xfd654) != 0xac94c || rom.u32(0xf95ca) != 0xac94c || rom.u16(0xfdac6) != 32
+        || rom.u16(0xfd6ca) != 0x26fb || rom.u8(0x26fb) != 0x5b
+    {
+        return None;
+    }
+    let facts = StyleFacts {
+        text: 1,
+        back: 0,
+        shadows: &[14],
+        capitals: true,
+        frame: Some([0; 9]),
+        frame_line: Some(0),
+        ..StyleFacts::new(0, 59, |code| match code {
+            1 | 2 | 4..=26 | 29 | 31 | 33..=58 => Some(char::from(code as u8 + 32)),
+            59 => Some('▶'),
+            _ => None,
+        })
+    };
+    gamestyle::from_rom(&facts, rom, 0xacd7c, 0xac94c)
+}
 
 /// What can be pressed: the map itself (dragged), and the button for the goal.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -88,6 +125,7 @@ impl Facts for Ground {
 
 pub struct Pages {
     pub watched: Watched<Reader>,
+    look: Option<Look>,
     map: Builder<Ground>,
     view: MapView,
     /// Whether a stage is on the screen now, or paused.
@@ -182,25 +220,48 @@ impl Pages {
     pub fn new(kept: &Kept, ratio: f32, run: u32) -> Pages {
         Pages {
             watched: Watched::new(Reader::default()),
+            look: None,
             map: Builder::new(Ground::default(), Pace::default(), run),
             view: MapView::new(ratio),
             under_way: false,
             show: kept.is_on("goal", false),
         }
     }
+
+    pub fn with_rom(mut self, rom: &[u8]) -> Self {
+        self.look = menu(rom);
+        self
+    }
 }
 
 impl Game for Pages {
     type Ask = Ask;
 
-    const STYLE: Style = Style { sheets: &[STYLE], letters: [5.4, 6.75], look: &[] };
+    const STYLE: Style = Style { sheets: &[STYLE], letters: [5.4, 6.75], look: &[LOOK] };
     const FIRST: &'static str = "map";
+
+    fn look(&self) -> Option<&Look> {
+        self.look.as_ref()
+    }
 
     fn after_frame(&mut self, c: &Console, _kept: &mut Kept) {
         self.map.after_frame(c);
+        // A dark screen asks nothing of the map, and the list of what the app adds needs to know the copy.
+        self.map.facts.known(c);
         // The map stays up through a pause: that is when it is looked at most.
         self.under_way = paused(c.ram) || (c.vdp.reg[1] & 0x40 != 0 && shows_stage(c.ram, c.vdp));
         self.watched.after_frame(c);
+    }
+
+    fn added_now(&self, key: &str) -> Now {
+        // Nothing is drawn for a cartridge that is not read.
+        if self.map.facts.known != Some(true) {
+            return Now::Absent;
+        }
+        match key {
+            "goal" => Now::Chosen(if self.show { "On" } else { "Off" }.into()),
+            _ => Now::Unknown,
+        }
     }
 
     fn entries(&self) -> Vec<Entry> {
@@ -213,11 +274,12 @@ impl Game for Pages {
 
     fn page<'a>(&'a self, _id: &str, room: Room<'a>, p: &mut P<'a>) {
         let Some(place) = self.watched.seen().and_then(|v| v.at.as_ref()).filter(|_| self.under_way) else {
-            return p.say("div", &["tt-wait"], "The map shows once a stage is under way.");
+            return p.say("div", &["tt-wait"], "Maps appear during stages.");
         };
         let key = format!("stage {}", place.stage);
         let Some(made) = self.map.picture().filter(|made| made.key.split('#').next() == Some(&key)) else {
-            return p.say("div", &["tt-wait"], "Drawing the stage\u{2026}");
+            let words = if room.look.is_some() { "Drawing the stage..." } else { "Drawing the stage\u{2026}" };
+            return p.say("div", &["tt-wait"], words);
         };
         let (show, unit) = (self.show, room.unit);
         p.el("div", &["tt"], |p| {
@@ -236,7 +298,13 @@ impl Game for Pages {
                 let words = if show { place.goal.what } else { STAGES[place.stage as usize] };
                 p.say("div", if show { &["goal"] } else { &[] }, words);
                 let classes: &[&str] = if show { &["tap", "on"] } else { &["tap"] };
-                p.button(classes, Act::Do(Ask::Show), |p| p.text(if show { "Hide the goal" } else { "Show the goal" }));
+                let label = match (room.look.is_some(), show) {
+                    (true, true) => "▶ Hide the goal",
+                    (true, false) => "▶ Show the goal",
+                    (false, true) => "Hide the goal",
+                    (false, false) => "Show the goal",
+                };
+                p.button(classes, Act::Do(Ask::Show), |p| p.text(label));
             });
         });
     }

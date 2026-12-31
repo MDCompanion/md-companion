@@ -82,7 +82,7 @@ function panel(id: string, title: string): PagePanel<TpViews> {
       }
       if (!p) {
         box.replaceChildren();
-        if (!small) box.append(el("p", "", "Start a park to see its figures."));
+        if (!small) box.append(el("p", "", "Start a park."));
         return;
       }
       const heading = rides ? `Pointer · ${p.cursor.x}, ${p.cursor.y}` : bank ? "Bank" : p.open ? "Park open" : "Park closed";

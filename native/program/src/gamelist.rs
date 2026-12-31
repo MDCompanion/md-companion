@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 pub const KEPT_CATEGORY: &str = "psc.list.category";
 pub const KEPT_SORT: &str = "psc.list.sort";
 pub const LEVELS: [&str; 3] = ["Enhanced", "Supported", "Preliminary"];
+const SEGA_CD: &str = "Sega CD";
 /// The stored value and the label of each sort order.
 pub const SORTS: [(&str, &str); 2] = [("title", "A to Z"), ("recent", "Recently played")];
 
@@ -20,10 +21,28 @@ pub struct Entry {
     pub note: String,
     /// One of `LEVELS`, or "" for a game without special support.
     pub level: String,
+    /// At least one listed copy is a Sega CD disc, regardless of support level.
+    pub disc: bool,
     /// Time played: "6:40".
     pub time: String,
     /// Removed from the list, and shown because the player asked.
     pub left_out: bool,
+    /// The ids its copies had, or would have had, while the program did not know the game.
+    pub was: Vec<String>,
+}
+
+impl Entry {
+    fn is(&self, id: &str) -> bool {
+        self.id == id || self.was.iter().any(|was| was == id)
+    }
+
+    fn in_category(&self, category: &str) -> bool {
+        match category {
+            "All" => true,
+            SEGA_CD => self.disc,
+            level => self.level == level,
+        }
+    }
 }
 
 /// The first two features, which are the most valuable ones.
@@ -226,7 +245,7 @@ impl GameList {
         };
         list.set_entries(entries);
         if let Some(last) = last {
-            if !list.select(last) && list.entries.iter().any(|e| e.id == last) {
+            if !list.select(last) && list.entries.iter().any(|e| e.is(last)) {
                 list.category = "All".into();
                 list.fill();
                 list.select(last);
@@ -271,9 +290,9 @@ impl GameList {
 
     /// The categories that hold a game, with their counts. "All" is always included.
     pub fn categories(&self) -> Vec<(&'static str, usize)> {
-        let count = |level: &str| self.entries.iter().filter(|e| e.level == level).count();
-        let levels = LEVELS.iter().map(|level| (*level, count(level))).filter(|(_, n)| *n > 0);
-        [("All", self.entries.len())].into_iter().chain(levels).collect()
+        let count = |name: &str| self.entries.iter().filter(|e| e.in_category(name)).count();
+        let categories = LEVELS.into_iter().chain([SEGA_CD]).map(|name| (name, count(name))).filter(|(_, n)| *n > 0);
+        [("All", self.entries.len())].into_iter().chain(categories).collect()
     }
 
     pub fn set_category(&mut self, name: &str) {
@@ -389,7 +408,7 @@ impl GameList {
     }
 
     fn select(&mut self, id: &str) -> bool {
-        let at = self.rows().position(|e| e.id == id);
+        let at = self.rows().position(|e| e.is(id));
         self.at = at.unwrap_or(self.at);
         at.is_some()
     }
@@ -444,11 +463,12 @@ impl GameList {
             self.rows = self.found();
             return;
         }
-        self.rows = (0..self.entries.len()).filter(|&n| self.category == "All" || self.entries[n].level == self.category).collect();
+        self.rows = (0..self.entries.len()).filter(|&n| self.entries[n].in_category(&self.category)).collect();
         if self.recent {
             let when = |n: &usize| {
-                let id = &self.entries[*n].id;
-                self.played_at.get(id).copied().unwrap_or(if self.last.as_ref() == Some(id) { 1.0 } else { 0.0 })
+                let entry = &self.entries[*n];
+                let at = entry.was.iter().chain([&entry.id]).filter_map(|id| self.played_at.get(id).copied()).reduce(f64::max);
+                at.unwrap_or(if self.last.as_ref().is_some_and(|last| entry.is(last)) { 1.0 } else { 0.0 })
             };
             self.rows.sort_by(|a, b| when(b).total_cmp(&when(a)));
         }
@@ -476,4 +496,24 @@ impl GameList {
         found.sort();
         found.into_iter().map(|(_, n)| n).collect()
     }
+}
+
+#[test]
+fn sega_cd_includes_discs_across_levels() {
+    let game = |id: &str, level: &str, disc| Entry { id: id.into(), title: id.into(), level: level.into(), disc, ..Entry::default() };
+    let cart = game("Cart", "Supported", false);
+    let games = vec![cart.clone(), game("One", "Enhanced", true), game("Two", "Supported", true), game("Unknown", "", true)];
+    let mut list = GameList::new(games, Some("Two"), BTreeMap::new(), Some("Sega CD"), None);
+    assert_eq!(list.categories(), [("All", 4), ("Enhanced", 1), ("Supported", 2), ("Sega CD", 3)]);
+    assert_eq!(list.rows().map(|e| e.id.as_str()).collect::<Vec<_>>(), ["One", "Two", "Unknown"]);
+    list.find("Cart", true);
+    assert_eq!(list.selected(), Some(&cart));
+    list.close();
+    assert_eq!((list.category(), list.selected().unwrap().id.as_str()), ("Sega CD", "Two"));
+    list.press(Press::PreviousTab, false);
+    assert_eq!((list.category(), list.rows().len()), ("Supported", 2));
+    list.press(Press::NextTab, false);
+    list.set_entries(vec![cart]);
+    assert_eq!(list.categories(), [("All", 1), ("Supported", 1)]);
+    assert_eq!(list.category(), "All");
 }

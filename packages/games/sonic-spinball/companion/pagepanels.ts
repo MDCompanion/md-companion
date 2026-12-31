@@ -147,7 +147,7 @@ const map: PagePanel<View> = {
     const { game } = view;
     const image = game && picture(view, tools);
     if (!game || !image) {
-      const why = game ? "The map comes up with the table." : "Start a game to see the whole table.";
+      const why = game ? "Waiting for the table." : "Start a game to see the whole table.";
       if (root.querySelector(".sb .wait")?.textContent === why) return;
       const box = el("div", "sb");
       box.append(el("div", "wait", why));

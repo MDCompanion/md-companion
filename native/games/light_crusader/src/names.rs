@@ -7,6 +7,7 @@
 //! as a code of its own after its letter. Japanese and Korean use the game's own codes. A name with a code that is not
 //! known here is left out, and the pages then give its number.
 
+use shared::pages::writable;
 use shared::Bytes;
 
 /// In work RAM: the chosen language's record.
@@ -123,13 +124,35 @@ impl Names {
         };
         let names = rom.address(record + ITEM_LIST);
         // Numbers that the game has no name for hold a dot, dashes or zeros.
-        let item = |id| Some(pick(names, id, japanese)).filter(|name| !name.chars().all(|c| ".0ー-".contains(c))).unwrap_or_default();
+        let item_of = |names, id, own| Some(pick(names, id, own)).filter(|name| !name.chars().all(|c| ".0ー-".contains(c)));
+        // No font here writes kana, kanji or Hangul. The same number is the same thing in every language, so the
+        // cartridge's own English list serves where it has one.
+        let records = (0..6).map(|i| rom.address(list + i * 4)).filter(|&r| inside(r));
+        let english = records.filter(|&r| game_text(rom, rom.address(r + OWN_NAME), false) == "ENGLISH").map(|r| rom.address(r + ITEM_LIST)).next();
+        let item = |id| {
+            let other = || english.and_then(|names| item_of(names, id, false));
+            item_of(names, id, japanese).map_or_else(String::new, |name| readable(name, id, other))
+        };
         let spells = rom.address(SPELLS_AT);
         Some(Names {
             items: std::iter::once(String::new()).chain((1..=ITEMS).map(item)).collect(),
-            spells: (0..16).map(|i| pick(spells, i, false)).collect(),
+            spells: (0..16).map(|i| Some(pick(spells, i, false)).filter(|name| writable(name, None)).unwrap_or_default()).collect(),
         })
     }
+}
+
+/// `name` where it can be written; else its English name, else what the number is.
+fn readable(name: String, id: i32, english: impl FnOnce() -> Option<String>) -> String {
+    if writable(&name, None) {
+        return name;
+    }
+    english().filter(|name| !name.is_empty() && writable(name, None)).unwrap_or_else(|| match id {
+        1..=4 => ["Air", "Fire", "Earth", "Water"][id as usize - 1].into(),
+        0x40..=0x47 => format!("Sword {}", id - 0x3f),
+        0x48..=0x4f => format!("Armour {}", id - 0x47),
+        0x50..=0x57 => format!("Gloves {}", id - 0x4f),
+        _ => format!("Item {id}"),
+    })
 }
 
 /// "BLUE POTION" as "Blue Potion", "L. CRUSADER" as "L. Crusader".
@@ -200,6 +223,13 @@ fn game_text(rom: &[u8], at: i32, japanese: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_name_no_font_writes_gives_way_to_english_or_the_things_kind() {
+        let read = |name: &str, id, english: Option<&str>| readable(name.into(), id, || english.map(String::from));
+        assert_eq!([read("Épée", 0x40, None), read("けん", 0x41, Some("Short Sword")), read("검", 0x42, None)], ["Épée", "Short Sword", "Sword 3"]);
+        assert_eq!([read("火", 2, None), read("くすり", 0x3f, None)], ["Fire", "Item 63"]);
+    }
 
     #[test]
     fn names_are_written_with_capitals_and_accents() {

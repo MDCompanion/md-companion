@@ -7,7 +7,8 @@ pub static GAME: Game = Game {
     six_button: true,
     speed_steps: false,
     tall_table: false,
-    button_names: Table(&[("A", "Jump"), ("B", "Fire"), ("C", "Jump"), ("X", "Fire up"), ("Y", "Fire down")]),
+    // "+": the app's own button, which the game never reads.
+    button_names: Table(&[("A", "Jump"), ("B", "Fire"), ("C", "Jump"), ("X", "+Fire up"), ("Y", "+Fire down")]),
     touch_names: Table(&[("X", "Up"), ("Y", "Down")]),
     right_stick: Table(&[("up", "X"), ("down", "Y")]),
     title_buttons: &[],

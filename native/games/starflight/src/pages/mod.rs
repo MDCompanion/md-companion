@@ -12,16 +12,19 @@ pub mod sight;
 
 use crate::art::Art;
 use crate::cartridge::Cartridge;
+use crate::choosing::ChoiceReader;
+use crate::orders;
 use crate::pilot::Progress;
 use crate::point::Point;
 use crate::recap::AFTER;
 use crate::session::{Companion, Open};
 use crate::state::Class;
+use crate::surface::Ground;
 use desk::{charts, Camera, Chart, Desk, MissionPage, ShipPage};
 use mdpages::gamestyle::StyleWatch;
 use mdpages::map::MapView;
 use mdpages::ui::{Gesture, Look, Page, Tap};
-use mdpages::{Act, Console, Entry, Game, Kept, Kind, Room, Shelf, Style, Wanted};
+use mdpages::{Act, Console, Entry, Game, Kept, Kind, Now, Room, Shelf, Style, Wanted};
 use serde_json::{json, Value};
 use shared::follow::Follow;
 use shared::pages::{Pages as Second, Row, Squares, THEME};
@@ -76,6 +79,8 @@ pub enum Ask {
     CloseSystem,
     Place(Point),
     WithPlaces(bool),
+    /// The Log's messages from this one on, the newest being 0.
+    Messages(usize),
 }
 
 /// Names under which `Kept` has what the player chose.
@@ -84,7 +89,6 @@ const ORE_MAP: &str = "oreMap";
 const MESSAGES: &str = "logText";
 const WALKS: &str = "rooms";
 const WARNS: &str = "homeWarn";
-const GOALS: &str = "objectives";
 const HINTS: &str = "hintButtons";
 const RECAPS: &str = "recapAuto";
 const RECAP_SEEN: &str = "recapSeen";
@@ -97,21 +101,21 @@ pub static PAGES: Second = Second {
             label: "Panel text size",
             choices: &[("compact", "Compact"), ("medium", "Medium"), ("large", "Large")],
             normal: "medium",
-            hint: "Text size in Starflight's panels. Compact fits the most.",
+            hint: "Compact fits the most text.",
         },
         Row {
             name: ORE_MAP,
             label: "Ore on surface map",
             choices: &[("on", "On"), ("off", "Off")],
             normal: "on",
-            hint: "Show scanned ore on the surface map, coloured by element, brighter where a dig is likelier to work.",
+            hint: "Scanned ore is coloured by element. Try brighter spots for better odds.",
         },
         Row {
             name: MESSAGES,
             label: "Messages",
             choices: &[("easy", "Easy to read"), ("game", "As in the game")],
             normal: "easy",
-            hint: "The game's lines on the panels: in sentence case, or in the game's own capitals (the Game theme's letters are capitals either way).",
+            hint: "Choose sentence case or capitals. The Game theme always uses capitals.",
         },
     ],
     // On a planet's surface the widescreen picture has the game's gauge along most of the right edge.
@@ -134,7 +138,6 @@ fn options(kept: &Kept) -> Options {
         },
         warns: kept.is_on(WARNS, true),
         walks_fast: kept.get(WALKS) != Some("normal"),
-        goals: kept.is_on(GOALS, true),
         hints: kept.is_on(HINTS, true),
         recap: kept.is_on(RECAPS, true),
     }
@@ -144,6 +147,20 @@ fn options(kept: &Kept) -> Options {
 const MAP: &str = "map";
 const SLOT: &str = "bridge";
 const REFERENCES: [(&str, &str); 4] = [("goals", "Mission"), ("systems", "Planets"), ("journal", "Log"), ("ship", "Ship")];
+
+/// What this copy's tables and code allow the pages to show.
+#[derive(Clone, Copy)]
+struct Has {
+    orders: bool,
+    guns: bool,
+    shops: bool,
+    perils: bool,
+    colony: bool,
+    prices: bool,
+    ground: bool,
+    sites: bool,
+    ore: bool,
+}
 
 pub struct Pages {
     companion: Companion,
@@ -163,12 +180,32 @@ pub struct Pages {
     /// The page laid out last.
     shown: Cell<&'static str>,
     changed: bool,
+    has: Has,
 }
 
 impl Pages {
     /// `ratio` is that of the screen (`Screen::ratio`).
     pub fn new(ratio: f32, rom: &[u8]) -> Pages {
-        let Cartridge { stars, perils, .. } = Cartridge::read(rom);
+        let Cartridge { a, stars, perils, port, prices, colony, .. } = Cartridge::read(rom);
+        let ground = Ground::new(rom, a);
+        let has = Has {
+            orders: orders::is_known(rom, a),
+            guns: port.is_some(),
+            shops: port.is_some() && ChoiceReader::new(rom, a).known,
+            perils: perils.is_some(),
+            colony: colony.is_some(),
+            prices: prices.is_some(),
+            ground: ground.reads(),
+            sites: ground.lists_sites(),
+            // The addresses of the ore are known for revision 01 only.
+            ore: ground.reads() && !a.first,
+        };
+        // The game's look from its cartridge, so that already the first words wear it.
+        let read = look::from_rom(rom);
+        let mut style = StyleWatch::default();
+        if let Some(look) = &read {
+            style.start_with(look.clone());
+        }
         Pages {
             companion: Companion::default(),
             known: Known { art: Art::read(rom, &stars), stars, perils },
@@ -177,12 +214,13 @@ impl Pages {
             options: options(&Kept::default()),
             desk: Desk::default(),
             key: None,
-            style: StyleWatch::default(),
-            read: None,
-            worn: None,
+            style,
+            worn: read.as_ref().map(look::worn),
+            read,
             ground: MapView::new(ratio),
             shown: Cell::new(""),
             changed: true,
+            has,
         }
     }
 
@@ -297,6 +335,36 @@ impl Game for Pages {
 
     fn look(&self) -> Option<&Look> {
         self.worn.as_ref()
+    }
+
+    fn added_now(&self, key: &str) -> Now {
+        let has = self.has;
+        let chosen = |on: bool| Now::Chosen(if on { "On" } else { "Off" }.into());
+        match key {
+            "walk" | "fly" if !has.orders => Now::Absent,
+            "gun" | "fight-fuel" if !has.guns => Now::Absent,
+            "compare" | "save-goal" if !has.shops => Now::Absent,
+            "crush" | "where-ore" if !has.perils => Now::Absent,
+            "colony" if !has.colony => Now::Absent,
+            "digging" if !has.prices => Now::Absent,
+            "way-back" | "whole-planet" if !has.ground => Now::Absent,
+            "visits" if !has.sites => Now::Absent,
+            "ore-shown" if !has.ore => Now::Absent,
+            "fuel-warning" => chosen(self.options.warns),
+            "walk" => Now::Chosen(if self.options.walks_fast { "Fast" } else { "Normal" }.into()),
+            "save-goal" => Now::Chosen(self.seen.goal.as_ref().map_or("None".into(), |g| g.name.clone())),
+            "home" => self.seen.log.as_ref().map_or(Now::Unknown, |l| Now::Chosen(l.route.home.key())),
+            "where-ore" => chosen(self.desk.ore),
+            "ore-shown" => Now::Chosen(match self.desk.ore_off.len() {
+                0 => "All".into(),
+                n => format!("{n} hidden"),
+            }),
+            "whole-planet" => chosen(self.desk.whole),
+            "done-leads" => chosen(self.desk.done_leads),
+            "with-places" => chosen(self.desk.with_places),
+            "recap" => chosen(self.options.recap),
+            _ => Now::Unknown,
+        }
     }
 
     fn entries(&self) -> Vec<Entry> {
@@ -447,7 +515,8 @@ impl Game for Pages {
                 desk.pick(at, None);
                 return Some(MAP);
             }
-            Ask::WithPlaces(on) => desk.with_places = on,
+            Ask::WithPlaces(on) => (desk.with_places, desk.older) = (on, 0),
+            Ask::Messages(from) => desk.older = from,
         }
         self.options = options(kept);
         None

@@ -328,7 +328,7 @@ const mapPanel: PagePanel<SovViews> = {
     }
     if (drewAlready(s.box, [v, s.zoom], size)) return;
     const sub = s.box.querySelector<HTMLElement>(".sub")!;
-    sub.textContent = v.on ? mapLine(v) : "Start a game to see this.";
+    sub.textContent = v.on ? mapLine(v) : "Start a game.";
     render(s);
   },
 };
@@ -366,7 +366,7 @@ function drawnPage({ id, title, buttons, of, paint }: Drawn): PagePanel<SovViews
       const pen = penFor(box, canvas, size);
       if (!pen) return;
       if (!shown) {
-        pen.para("Start a game to see this.");
+        pen.para("Start a game.");
         return;
       }
       for (let p: Pen | null = pen; p && !paint(p, views); ) p = p.smaller();
@@ -431,7 +431,7 @@ const partyPanel: PagePanel<SovViews> = {
     if (drewAlready(box, [views.party, views.travel], size)) return;
     const p = views.party;
     if (!p.on) {
-      box.replaceChildren(el("div", "title", "Party"), el("div", "sub", "Start a game to see this."));
+      box.replaceChildren(el("div", "title", "Party"), el("div", "sub", "Start a game."));
       return;
     }
     const rows = el("div", "rows");

@@ -18,7 +18,7 @@ const CHARACTERS: [&str; 4] = ["Ray", "Sheena", "Brad Fang", "Browny"];
 /// The game's own weapon boxes and their bits in `HELD`: box A holds either of two weapons, never both.
 const BOXES: [(&str, i32); 4] = [("A", 0b00011), ("B", 0b00100), ("C", 0b01000), ("D", 0b10000)];
 
-const US_ONLY: &str = "Status is currently available for the US version only.";
+const US_ONLY: &str = "These panels are for the US version of Contra: Hard Corps. Probotector has different characters.";
 
 pub struct WeaponBox {
     pub r#box: &'static str,
@@ -100,15 +100,17 @@ fn player(ram: &[u8], player: i32) -> Option<Player> {
     })
 }
 
+pub const NO_GAME: &str = "Start a game to see each player.";
+
 fn status(ram: &[u8]) -> Result<Vec<Player>, &'static str> {
     let (step, stage) = (ram.u16(GAME_STEP), ram.u16(STAGE));
     // Ending the game on the continue screen sets the stage back before the step changes.
     let ended = (step == 0x0f || step == 0x10) && stage == STAGE_MENUS;
     if ram.u8(DEMO) != 0 || !IN_GAME.contains(&step) || stage == 0 || ended {
-        return Err("Title or demo: start a game to see each player.");
+        return Err(NO_GAME);
     }
     if stage == STAGE_MENUS {
-        return Err("The status shows when the stage starts.");
+        return Err("Enter a stage.");
     }
     let players: Vec<Player> = [1, 2].into_iter().filter_map(|n| player(ram, n)).collect();
     if players.is_empty() { Err("Out of lives.") } else { Ok(players) }

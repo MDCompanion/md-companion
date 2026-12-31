@@ -2,6 +2,7 @@
 //! Shining Force II (Sonic! Software Planning, 1993). Addresses are for the US release; most of them, and what the tables of
 //! the cartridge mean, come from the public disassembly SF2DISASM and were checked in the running game.
 
+pub mod added;
 pub mod art;
 pub mod companion;
 pub mod decode;
@@ -22,6 +23,7 @@ pub mod seen;
 pub mod story;
 pub mod text;
 pub mod tracker;
+mod unread;
 pub mod wideview;
 
 use shared::follow::Follow;
@@ -48,7 +50,7 @@ static PAGES: Pages = Pages {
     // The windows of a battle stand at the top and bottom edges of the bigger picture.
     squares: Squares { left: false, top: false },
     open: |with| {
-        let game = pages::Pages::new(with.screen.ratio);
+        let game = pages::Pages::new(with.screen.ratio).with_rom(with.rom);
         with.show(game)
     },
     earlier: None,

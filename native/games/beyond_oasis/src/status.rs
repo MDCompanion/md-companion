@@ -7,7 +7,9 @@
 //! without one, then the four spirits. From the fourth on they are the room's people and foes.
 
 use crate::builds::Build;
+use crate::game::TWEAKS;
 use mdpages::say;
+use shared::facts::Edit;
 use shared::Bytes;
 
 pub const MODE: i32 = 0x10ae;
@@ -99,6 +101,8 @@ pub struct StatusView {
     pub sp_max: i32,
     /// The spirit that is out.
     pub spirit: Option<&'static str>,
+    /// The No drain Tweak is in the cartridge: a spirit that is out takes no points as time passes.
+    pub no_drain: bool,
     pub met: Vec<&'static str>,
     pub stones: [i32; 4],
     pub weapons: Vec<Weapon>,
@@ -106,7 +110,7 @@ pub struct StatusView {
     pub keys: Vec<Held>,
     pub boons: Vec<String>,
 }
-say::fields!(StatusView { goal, hp, hp_max, sp, sp_max, spirit, met, stones, weapons, items, keys, boons });
+say::fields!(StatusView { goal, hp, hp_max, sp, sp_max, spirit, no_drain, met, stones, weapons, items, keys, boons });
 
 #[derive(Clone)]
 pub struct Weapon {
@@ -116,6 +120,15 @@ pub struct Weapon {
 }
 say::fields!(Weapon { name, count, chosen });
 
+/// Whether the console's cartridge has the No drain Tweak's code now. A menu change can be pending or refused.
+fn no_drain(rom: &[u8]) -> bool {
+    let put_in = |change: &_| match *change {
+        Edit { at, put, .. } => rom.get(at as usize..).is_some_and(|code| code.starts_with(put)),
+        _ => false,
+    };
+    TWEAKS.iter().filter(|t| t.id == "spirit-points").flat_map(|t| t.choices).any(|c| c.patch.edits.iter().all(put_in))
+}
+
 /// The spirit that is out, by its number.
 pub fn spirit_out(ram: &[u8]) -> Option<usize> {
     let kind = ram.u16(COMPANION);
@@ -123,7 +136,7 @@ pub fn spirit_out(ram: &[u8]) -> Option<usize> {
 }
 
 impl StatusView {
-    pub fn read(ram: &[u8], names: &Names, goal: &'static str) -> StatusView {
+    pub fn read(rom: &[u8], ram: &[u8], names: &Names, goal: &'static str) -> StatusView {
         let held = |id: i32, count: i32| Held { name: names.of(id), count: (count != 0).then_some(count) };
         let weapon = |slot: i32| {
             let [id, uses] = [0, 1].map(|i| ram.u8(WEAPONS + slot * 2 + i));
@@ -139,6 +152,7 @@ impl StatusView {
             sp: ram.u16(SP),
             sp_max: ram.u16(SP_MAX),
             spirit: spirit_out(ram).map(|i| SPIRITS[i]),
+            no_drain: no_drain(rom),
             met: bits(SPIRITS_MET).map(|i| SPIRITS[i as usize]).collect(),
             stones: [0, 1, 2, 3].map(|i| ram.u8(STONES + i)),
             weapons: (0..WEAPON_SLOTS).filter_map(weapon).collect(),

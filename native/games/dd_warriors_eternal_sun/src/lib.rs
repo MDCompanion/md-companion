@@ -4,6 +4,7 @@
 //!
 //! SPOILERS: the tables name places and things of the game.
 
+pub mod added;
 pub mod companion;
 pub mod compare;
 pub mod game;
@@ -42,7 +43,7 @@ static PAGES: Pages = Pages {
     // The portraits stand at the right.
     squares: Squares { left: true, top: false },
     open: |with| {
-        let game = pages::Pages::new(&with.kept, with.screen.ratio, with.run);
+        let game = pages::Pages::new(&with.kept, with.screen.ratio, with.run).with_rom(with.rom);
         with.show(game)
     },
     earlier: None,

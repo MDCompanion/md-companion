@@ -150,7 +150,7 @@ pub fn weapons(p: &mut Draw, s: &Status, near: Option<&TvSet>, asked: Asked, sho
     }
     let room = top - gap - pad;
     // A narrow column has no room for a table: each thing takes lines of its own.
-    let slim = w < 280 * p.word;
+    let slim = p.slim(w);
     let unit = p.mm(1.0);
     if morphs {
         let row = room as f32 / FORMS.len() as f32;
@@ -269,7 +269,7 @@ pub fn guardian(p: &mut Draw, s: &Status, g: Option<&Guardian>, beat: bool) {
     };
     p.title(g.name, pad, pad, RED, w);
     let top = pad + 12 * p.head;
-    let lines = if !beat { 1.2 } else if w < 280 * p.word { 7.4 } else { 4.4 };
+    let lines = if !beat { 1.2 } else if p.slim(w) { 7.4 } else { 4.4 };
     let high = low - top - (lines * step as f32) as i32 - 2 * step - p.mm(5.0);
     let k = Draw::fits(&g.full.to_string(), w * 55 / 100, high);
     let wide = p.number(&g.left.to_string(), pad, top, k);

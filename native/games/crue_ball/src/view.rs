@@ -20,10 +20,12 @@ pub struct Seen {
     pub mission: Option<Mission>,
     /// Another picture is up on the console: a bonus stage.
     pub away: bool,
+    /// Current ball on the level 7 bonus table, only while in play.
+    pub bonus_ball: Option<i32>,
     pub ball: Option<Spot>,
     pub creatures: Vec<Creature>,
 }
-say::fields!(Seen { mission, away, ball, creatures });
+say::fields!(Seen { mission, away, bonus_ball, ball, creatures });
 
 /// Frames without a ball after which the game is taken to be over; between two balls it is far less.
 const OVER: u64 = 600;
@@ -44,9 +46,6 @@ impl View for Reader {
         }
         let away = ram.u8(AWAY) != 0;
         let now = mission(ram, rom);
-        if now.is_some() || away {
-            self.seen = frame;
-        }
         let mut creatures = Vec::new();
         if now.is_some() {
             for thing in things(ram) {
@@ -56,13 +55,23 @@ impl View for Reader {
                     }
                 }
             }
-        }
-        // Between two balls the last words stay.
-        if now.is_some() {
+            self.seen = frame;
             self.mission = now;
-        } else if frame < self.seen || frame - self.seen > OVER {
+        } else if away
+            || frame < self.seen
+            || frame - self.seen > OVER
+            || self.mission.as_ref().is_some_and(|m| m.level != ram.u16(LEVEL) + 1)
+        {
+            // Keep the last goals between balls only on the same table.
             self.mission = None;
         }
-        Seen { mission: self.mission.clone(), away, ball: if away { None } else { ball(ram) }, creatures }
+        // Only state $94 counts misses past the left edge. The third ends the bonus ($64E8E).
+        let bonus_ball = if away && ram.u16(LEVEL) == 6 && ram.u16(0x83fe) == 0x94 && ball(ram).is_some() {
+            let misses = ram.u16(0x83f2);
+            (misses < 3).then_some(misses + 1)
+        } else {
+            None
+        };
+        Seen { mission: self.mission.clone(), away, bonus_ball, ball: if away { None } else { ball(ram) }, creatures }
     }
 }

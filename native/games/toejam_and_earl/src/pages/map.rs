@@ -151,7 +151,7 @@ fn title(s: &Seen) -> String {
 
 pub fn page<'a>(pages: &'a Pages, room: Room<'a>, p: &mut P<'a>) {
     let (Some(s), Some((_, drawn))) = (&pages.seen, &pages.land) else {
-        return p.el("div", &["tje"], |p| p.say("div", &["text", "wait"], "Start a game to see the level map."));
+        return p.el("div", &["tje"], |p| p.say("div", &["wait"], "Start a game."));
     };
     let body = 5.2 * room.unit;
     let levels = &s.look.levels;

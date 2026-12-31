@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Chuck Rock (Virgin, 1991). Addresses are those of the European release.
 
+pub mod added;
 pub mod game;
+mod look;
 mod map;
 pub mod pages;
 mod sprites;
 pub mod wideview;
 
-use shared::pages::{Follows, Pages, Squares};
+use shared::pages::{Follows, Pages, Squares, THEME};
 use shared::Module;
 
 pub static MODULE: Module = Module {
@@ -23,10 +25,11 @@ pub static MODULE: Module = Module {
 };
 
 static PAGES: Pages = Pages {
-    rows: &[],
+    rows: &[THEME],
     squares: Squares { left: false, top: false },
     open: |with| {
-        let game = pages::Pages::new(with.screen.ratio, with.run);
+        let mut game = pages::Pages::new(with.screen.ratio, with.run);
+        game.code_matches = map::same_code(with.rom);
         with.show(game)
     },
     earlier: None,

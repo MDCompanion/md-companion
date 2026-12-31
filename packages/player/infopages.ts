@@ -19,15 +19,15 @@ export function infoPage(id: string, v: PageView): MenuPage {
     id,
     title: "Advanced",
     items: [
-      { id: "help", label: "Help", kind: "page", hint: "How the app works." },
-      { id: "about", label: "About", kind: "page", hint: "App name, version and licence." },
+      { id: "help", label: "Help", kind: "page", hint: "Controls, saving, speed and display." },
+      { id: "about", label: "About", kind: "page", hint: "Version and licence." },
       ...(folderBridge()
         ? [
             {
               id: "folders",
               label: "Folders",
               kind: "page" as const,
-              hint: "Where ROMs, saves and settings are kept.",
+              hint: "Find your ROMs, saves and settings.",
             },
           ]
         : []),
@@ -36,17 +36,10 @@ export function infoPage(id: string, v: PageView): MenuPage {
         ...choice("log", "Log", OFF_ON, "Show the input and error log under the game."),
         group: "Diagnostics",
       },
-      choice("input", "Input display", OFF_ON, "Show the buttons the game receives, and the controller's name."),
-      choice("fps", "Frame rate", OFF_ON, "Show the game's rate, pictures shown, held and skipped, frame time and image size."),
+      choice("input", "Input display", OFF_ON, "Show the controller name and buttons the game receives."),
+      choice("fps", "Frame rate", OFF_ON, "Show speed, frame timing, held and skipped frames and picture size."),
       ...(wideAvailable && present && present.gl2
-        ? [
-            choice(
-              "gpu",
-              "Widescreen on GPU",
-              OFF_ON,
-              "Draw the Fill map on the GPU (much faster at Zoom 1x). Turn off if the edges look wrong.",
-            ),
-          ]
+        ? [choice("gpu", "Widescreen on GPU", OFF_ON, "Use the GPU for Fill. Turn off if edges look wrong.")]
         : []),
       {
         id: "report",
@@ -66,28 +59,26 @@ export function reportPage(id: string, v: PageView): MenuPage {
   return {
     id,
     title: "Test report",
-    body: `<p>A short text file of this session: device, settings, speed, your marks with the fifteen seconds before each, and recent events. No game data or saves. Folder names are taken out, but a game file's name can be in it: read it before you share it.</p>`,
+    body: `<p>Check for game file names before sharing. The report includes your device, settings, speed, recent events and the 15 seconds before each mark. It excludes folder names, game data and saves.</p>`,
     items: [
       {
         id: "mark",
         label: "Mark this moment",
         kind: "action",
         detail: marks ? `${marks} so far` : "",
-        hint: controllerFirst()
-          ? "Press when you see a glitch."
-          : `Press when you see a glitch. While playing, ${keyLabel(MARK_KEY)} marks too.`,
+        hint: controllerFirst() ? "Mark a glitch in the report." : `Press ${keyLabel(MARK_KEY)} during play to mark a glitch.`,
       },
       {
         id: "savereport",
         label: "Save report",
         kind: "action",
-        hint: reportBridge()?.saveTextFile ? "Save it as a text file in a folder you choose." : "The report is downloaded as a text file.",
+        hint: reportBridge()?.saveTextFile ? "Save a text file on this device." : "Download a text file.",
       },
       choice(
         "markbutton",
         "Mark button",
         OFF_ON,
-        `Mark while playing: ${touchOffered() ? "a Mark button on the touch screen, or " : ""}${padButtonLabel(PAD_BACK)} with ${padButtonLabel(PAD_MARK)} on a controller.`,
+        `During play, ${touchOffered() ? "tap Mark or " : ""}press ${padButtonLabel(PAD_BACK)} + ${padButtonLabel(PAD_MARK)} on a controller.`,
       ),
       { id: "back", label: "Back", kind: "action" },
     ],

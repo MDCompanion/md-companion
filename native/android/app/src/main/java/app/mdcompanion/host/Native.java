@@ -52,8 +52,8 @@ final class Native {
 
     static native void awake(boolean on);
 
-    /** True if the key belongs to a controller. */
-    static native boolean key(int device, int code, boolean down);
+    /** `again`: a repeat of a key that is held. True if the key belongs to a controller. */
+    static native boolean key(int device, int code, boolean down, boolean again);
 
     static native void axes(int device, float x, float y, float z, float rz, float hatX, float hatY, float left, float right);
 
@@ -69,7 +69,7 @@ final class Native {
     /** The whole text in the field of `TYPE`; `done` once the keyboard is closed. */
     static native void typed(byte[] text, boolean done);
 
-    /** Releases every button. */
+    /** Releases every button, and has the program wait until those that are really held are released. */
     static native void letGo();
 
     /** `what` as in MotionEvent: 0 down, 1 up, 2 move, 3 cancel. */
@@ -111,5 +111,41 @@ final class Native {
 
     static boolean remove(byte[] place) throws Exception {
         return Files.remove(place);
+    }
+
+    static byte[] describe(byte[] file) throws Exception {
+        return Updates.describe(file);
+    }
+
+    static byte[] get(byte[] address) throws Exception {
+        return Updates.get(address);
+    }
+
+    static byte[] more() throws Exception {
+        return Updates.more();
+    }
+
+    static byte[] digest(byte[] file) throws Exception {
+        return Updates.digest(file);
+    }
+
+    static boolean allowed() {
+        return Updates.allowed();
+    }
+
+    static void allow() {
+        MAIN.post(Updates::allow);
+    }
+
+    static int install(byte[] file, byte[] digest) throws Exception {
+        return Updates.install(file, digest);
+    }
+
+    static void stop() {
+        Updates.stop();
+    }
+
+    static byte[] stopped(byte[] marker) throws Exception {
+        return Stopped.last(marker);
     }
 }

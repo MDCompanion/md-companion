@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Gear, Fight and Skills: what a choice does.
 
+use super::records::health;
 use super::style::STYLE;
 use super::P;
 use crate::advice::{FightView, HandView, ShipView};
-use crate::companion::BuckViews;
+use crate::companion::{BuckViews, MemberView};
 use mdpages::compare::{draw, Scales};
 use mdpages::ui::when;
 use mdpages::Room;
 
 pub fn gear<'a>(p: &mut P<'a>, v: &BuckViews, room: Room<'a>) {
     let Some(gear) = v.gear.as_ref().filter(|_| v.on) else {
-        return p.el("div", &["buck", "gear"], |p| p.say("div", &[], "Begin or restore a game to see the team's gear."));
+        return p.el("div", &["buck", "gear"], |p| p.say("div", &[], "Begin or restore a game."));
     };
     let table = gear.table();
     let back = room.look.map_or([0x14, 0x18, 0x21, 255], |l| l.back);
@@ -23,13 +24,16 @@ pub fn gear<'a>(p: &mut P<'a>, v: &BuckViews, room: Room<'a>) {
 /// How many columns of figures a grid has beside its wide first one.
 const GRIDS: [&str; 5] = ["", "of1", "of2", "of3", "of4"];
 
-fn on_foot(p: &mut P, f: &FightView) {
+fn on_foot(p: &mut P, f: &FightView, team: &[MemberView]) {
     p.el("section", &[], |p| {
         p.el("div", &["row"], |p| {
             p.say("h3", &[], &f.who);
             p.say("span", &[], &if f.left == 1 { "1 foe left".into() } else { format!("{} foes left", f.left) });
         });
         p.say("div", &[], &f.state);
+        if let Some((words, class)) = health(team) {
+            p.say("div", &[class], &words);
+        }
     });
     for foe in &f.foes {
         p.el("section", &[], |p| {
@@ -114,11 +118,11 @@ fn in_space(p: &mut P, s: &ShipView) {
 
 pub fn fight(p: &mut P, v: &BuckViews) {
     p.el("div", &["buck", "fight"], |p| match (&v.ship, &v.fight) {
-        _ if !v.on => p.say("div", &[], "Begin or restore a game to see its fights."),
+        _ if !v.on => p.say("div", &[], "Begin or restore a game."),
         (Some(ship), _) => in_space(p, ship),
-        (_, Some(fight)) => on_foot(p, fight),
+        (_, Some(fight)) => on_foot(p, fight, &v.team),
         _ => {
-            p.say("div", &[], "In a fight this page shows each foe, its strength left, and what every weapon of the member whose turn it is would do.");
+            p.say("div", &[], "During a fight, compare the active member's weapons against each foe's remaining health.");
             p.say("div", &[], "Between ships it shows both ships part by part, and every gun.");
         }
     });
@@ -149,7 +153,7 @@ fn handing(p: &mut P, h: &HandView) {
 pub fn skills(p: &mut P, v: &BuckViews) {
     p.el("div", &["buck", "skills"], |p| {
         let Some(s) = &v.skills else {
-            return p.say("div", &[], "Begin or restore a game to see the team's skills.");
+            return p.say("div", &[], "Begin or restore a game.");
         };
         if let Some(hand) = &s.hand {
             return handing(p, hand);

@@ -35,6 +35,10 @@ fn foe(p: &mut P, g: &Guardian, own: &Arms) {
     p.el("div", &["foe"], |p| {
         stat(p, g.name, &format!("{} / {}", g.left, g.all));
         meter(p, (g.left * SEGMENTS + g.all - 1) / g.all);
+        if g.hits_to_damage > 0 {
+            stat(p, "Hits to damage", &g.hits_to_damage.to_string());
+            return;
+        }
         let left = hits(g, own);
         if !left.is_empty() {
             p.el("div", &["hits"], |p| {

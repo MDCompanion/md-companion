@@ -24,7 +24,7 @@ pub fn letter(code: usize) -> Option<char> {
 }
 
 /// The tile of a letter in video memory, and whether it is mirrored. Capitals, digits and marks as the ROM's table at
-/// $C1320 has them; the small letters read from the running game.
+/// $C1320 has them.
 pub fn letter_tile(code: usize) -> Option<(usize, bool)> {
     let tile = match letter(code)? {
         '¥' => 0x5af,
@@ -71,9 +71,66 @@ fn is_metal(tile: &[u8]) -> bool {
     dots.clone().all(|dot| dot <= 5) && dots.any(|dot| dot > 1)
 }
 
+/// The packed letters and the packed tiles of the character screen in the cartridge, each with its number of tiles and the
+/// first one's place in video memory.
+const LETTERS_AT: (usize, usize, usize) = (0xc1064, 85, FONT);
+const SCREEN_AT: (usize, usize, usize) = (0xcab0c, 483, 0xf1);
+/// The first palette line of the character screen, and the three others, which are the same everywhere.
+const LINE_AT: usize = 0x5b732;
+const LINES_AT: usize = 0xc8a80;
+
+/// Tiles in the game's own packing: a word with their size less 1, then bytes, each eight after one whose bits, the highest
+/// first, announce a plain byte (0) or a command (1): one byte again and again, or a stretch from up to 2047 back.
+fn unpack(rom: &[u8], at: usize, size: usize) -> Option<Vec<u8>> {
+    let mut packed = rom.get(at..)?.iter().map(|&b| usize::from(b));
+    if (packed.next()? << 8 | packed.next()?) + 1 != size {
+        return None;
+    }
+    let mut out = Vec::with_capacity(size);
+    loop {
+        let kinds = packed.next()?;
+        for bit in (0..8).rev() {
+            let one = packed.next()?;
+            if kinds >> bit & 1 == 0 {
+                out.push(one as u8);
+            } else if one < 0x80 {
+                let byte = packed.next()? as u8;
+                out.extend(std::iter::repeat_n(byte, one + 3));
+            } else {
+                let back = packed.next()? << 3 | one >> 4 & 7;
+                let from = out.len().checked_sub(back).filter(|_| back > 0)?;
+                for i in from..from + (one & 15) + 3 {
+                    out.push(out[i]);
+                }
+            }
+            if out.len() >= size {
+                return (out.len() == size).then_some(out);
+            }
+        }
+    }
+}
+
+/// The look of the character screen, from the cartridge.
+pub fn from_rom(rom: &[u8]) -> Option<Look> {
+    let mut vram = vec![0; 0x10000];
+    for (at, tiles, place) in [LETTERS_AT, SCREEN_AT] {
+        vram[place * 32..][..tiles * 32].copy_from_slice(&unpack(rom, at, tiles * 32)?);
+    }
+    let lines = rom.get(LINE_AT..)?.get(..32)?.iter().chain(rom.get(LINES_AT..)?.get(..96)?);
+    let mut cram = [0; 64];
+    for (i, &byte) in lines.enumerate() {
+        cram[i / 2] = cram[i / 2] << 8 | u16::from(byte);
+    }
+    read_screen(&vram, &cram)
+}
+
 /// None unless the chip holds the character screen.
 pub fn read(vdp: &Vdp) -> Option<Look> {
-    let tile = |n: usize| &vdp.vram[n * 32..][..32];
+    read_screen(&vdp.vram[..], &vdp.cram)
+}
+
+fn read_screen(screen: &[u8], cram: &[u16; 64]) -> Option<Look> {
+    let tile = |n: usize| &screen[n * 32..][..32];
     if !FRAME.iter().all(|&n| is_metal(tile(n))) {
         return None;
     }
@@ -88,5 +145,18 @@ pub fn read(vdp: &Vdp) -> Option<Look> {
             *to = if mirrored { tile(from)[n ^ 3].rotate_left(4) } else { tile(from)[n] };
         }
     }
-    read_from(&FACTS, &Source { vram: &vram, cram: &vdp.cram, reg: &[0; 24] }).filter(|look| (FACTS.accept)(look))
+    read_from(&FACTS, &Source { vram: &vram, cram, reg: &[0; 24] }).filter(|look| (FACTS.accept)(look))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::unpack;
+
+    #[test]
+    fn tiles_unpack() {
+        // Two plain bytes, five of one kind, three from 6 back.
+        let packed = [0, 9, 0b0011_0000, 1, 2, 2, 7, 0xe0, 0];
+        assert_eq!(unpack(&packed, 0, 10).unwrap(), [1, 2, 7, 7, 7, 7, 7, 2, 7, 7]);
+        assert_eq!(unpack(&packed, 0, 9), None);
+    }
 }

@@ -155,7 +155,7 @@ const map: PagePanel<MapView> = {
       root.replaceChildren(box);
     }
     if (!at || !art) {
-      box.replaceChildren(el("div", "wait", at ? "Drawing the level…" : "Start the game to see the map."));
+      box.replaceChildren(el("div", "wait", at ? "Drawing the level…" : "Enter a level."));
       return;
     }
     const s: Shown = states.get(root) ?? { key: "", loading: "", picture: null, fold: null, sheet: null, map: null };

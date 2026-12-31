@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Where the game keeps what is read here. The work RAM places are the same in the American, European and Japanese
-//! cartridges; their code lies at different addresses and is found by its own words.
+//! Where the game keeps what is read here. Unless noted, the work RAM places are the same in the American, European
+//! and Japanese cartridges; their code lies at different addresses and is found by its own words.
 
 use shared::Bytes;
 
@@ -27,6 +27,10 @@ pub const POWER: i32 = 0xd6fc;
 pub const FULL_POWER: i32 = 0xf80;
 pub const COOL: i32 = 0xcc8c;
 pub const ALL_COOL: i32 = 0xc0;
+/// US cartridge only. 64 once the thrust is used up; the game counts it down a step at a time in the air, refusing the
+/// thrust meanwhile, and clears it on the ground.
+pub const BOOST_LOCK: i32 = 0xd6ee;
+pub const LOCK_STEPS: i32 = 64;
 
 /// The bike: comes along (1), its place, its health, and how the two stand: 0 apart, 1 standing on it, 2 going in,
 /// 3 joined, 4 coming out.

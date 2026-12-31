@@ -27,7 +27,12 @@ const inHand = (page: string, size: string) => `
   ${page}.gl-on .psc-dialog::backdrop { bottom: calc(2.05 * ${size}); }`;
 
 export const FOOT_STYLE = `${DIALOG_STYLE}
-.gl kbd, .psc-foot kbd { flex: none; display: inline-block; min-width: 1.5em; text-align: center; background: #1b1f2a; border: 1px solid #3a4154; border-radius: 6px; padding: 0 .35em; font: 600 1em/1.4 system-ui, "Segoe UI", Roboto, sans-serif; color: #fff; }
+/* The page and its dialog share one mark. Moving it never resizes a row. */
+:is(.psc-page, .psc-dialog) .psc-item.sel { border-color: #93baff; background: #25385a; color: #fff; }
+:is(.psc-page, .psc-dialog) .psc-item.sel .n { color: #fff; }
+:is(.psc-page, .psc-dialog) .psc-item:focus-visible { outline: 1px dotted #bbc9e0; outline-offset: -4px; }
+:is(.psc-page, .psc-dialog) .psc-item.sel:focus-visible { outline: 2px solid #93baff; outline-offset: -2px; }
+.gl kbd, .psc-foot kbd { flex: none; display: inline-block; min-width: 1.5em; text-align: center; background: #191f2b; border: 1px solid #52627e; border-radius: 6px; padding: 0 .35em; font: 600 1em/1.4 system-ui, "Segoe UI", Roboto, sans-serif; color: #fff; }
 /* The controls that work now: whole ones only; what has no room is left out rather than cut. */
 .gl-foot { box-sizing: border-box; flex: none; height: 2.05em; overflow: hidden; display: flex; flex-wrap: wrap; column-gap: 1em; padding: 0 .6em; border-top: 1px solid #2a3040; background: #0d1018; }
 .gl-foot > span { flex: none; height: 2.05em; display: flex; align-items: center; gap: .35em; white-space: nowrap; }

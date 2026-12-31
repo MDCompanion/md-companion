@@ -29,6 +29,22 @@ pub const STYLE: &str = "
 .lv.map { flex-direction: column; font-size: calc(var(--mm) * 5); }
 .lv .field { flex: 1 1 0; min-height: 0; background: #080b11; }
 .lv .legend { flex: none; display: flex; flex-wrap: wrap; justify-content: center; column-gap: calc(var(--mm) * 3); font-weight: bold; }
+.lv .foot { flex: none; display: flex; align-items: center; gap: calc(var(--mm) * 2); }
+.lv .foot .legend { flex: 1 1 0; min-width: 0; }
+.lv .tap { flex: none; min-height: calc(var(--mm) * 11); box-sizing: border-box; padding: 0 calc(var(--mm) * 2); white-space: nowrap; font-weight: bold; background: #1c2330; color: #eef3fb; border: 2px solid #39455a; border-radius: calc(var(--mm) * 2); }
+.lv .tap.on { color: #73ead8; border-color: #73ead8; }
+";
+
+/// The box of the game's speeches round each card and button, a square line round each item slot, and its red behind the
+/// Viking being played and a button that is on.
+pub const LOOK: &str = "
+.look .lv { color: var(--gs-text); padding: 0; }
+.look .lv .card { background: var(--gs-back); color: var(--gs-text); border-color: transparent; border-radius: 0; frame: var(--gs-button-fw); }
+.look .lv .tap { background: var(--gs-back); color: var(--gs-text); border-color: transparent; border-radius: 0; frame: var(--gs-button-fw); }
+.look .lv .card.on .name, .look .lv .state { background: var(--gs-box); color: var(--gs-text); padding: 0 0.4em; }
+.look .lv .tap.on { background: var(--gs-box); }
+.look .lv .slot { background: var(--gs-back); border-color: var(--gs-text); border-radius: 0; }
+.look .lv .field { background: var(--gs-back); }
 ";
 
 const fn rgb(colour: u32) -> Colour {
@@ -158,24 +174,30 @@ pub fn map<'a>(pages: &'a Pages, room: Room<'a>, p: &mut P<'a>) {
     let Some(seen) = &pages.seen else { return wait(p, "Start a level to see this.") };
     let level = format!("{}#", pages.number);
     let Some(picture) = pages.map.picture().filter(|p| p.key.starts_with(&level)) else { return wait(p, "Drawing the map…") };
+    // The Vikings are always there; all else on the map only when asked for.
+    let markers: &[Marker] = if pages.marks { &seen.markers } else { &[] };
     p.el("div", &["lv", "map"], |p| {
         p.grip(&["field"], Act::Do(Ask::Map), move |pen| {
             let target = seen.party.iter().find(|v| v.active).map(|v| [v.x as f32, v.y as f32]);
             let map = Map { follow: Follow::After(4.0), ..Map::new(&picture.key, &picture.land, target, Open::Fit) };
-            pages.view.draw(pen, room.now, &map, |pen, at| marks(pen, at, &seen.markers, &seen.party, room.unit));
+            pages.view.draw(pen, room.now, &map, |pen, at| marks(pen, at, markers, &seen.party, room.unit));
         });
-        p.el("div", &["legend"], |p| {
-            // Each kind of thing the level has, once.
-            for (n, m) in seen.markers.iter().enumerate() {
-                if seen.markers[..n].iter().all(|other| other.kind != m.kind) {
-                    let colour = match m.kind {
-                        "Exit" => "exit",
-                        "Switch" => "switch",
-                        _ => "",
-                    };
-                    p.say("span", &[colour], &format!("{} {}", letter(m.kind), m.kind));
+        p.el("div", &["foot"], |p| {
+            p.el("div", &["legend"], |p| {
+                // Each kind of thing the level has, once.
+                for (n, m) in markers.iter().enumerate() {
+                    if markers[..n].iter().all(|other| other.kind != m.kind) {
+                        let colour = match m.kind {
+                            "Exit" => "exit",
+                            "Switch" => "switch",
+                            _ => "",
+                        };
+                        p.say("span", &[colour], &format!("{} {}", letter(m.kind), m.kind));
+                    }
                 }
-            }
+            });
+            let words = if pages.marks { "Hide marks" } else { "Show marks" };
+            p.button(&["tap", when(pages.marks, "on")], Act::Do(Ask::Marks), |p| p.text(words));
         });
     });
 }

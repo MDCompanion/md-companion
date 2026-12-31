@@ -77,8 +77,8 @@ pub struct Watch {
 
 fn font(rom: &[u8]) -> Option<(Vec<u8>, usize)> {
     let &(at, last) = LOADS.iter().find(|&&(at, _)| rom.u16(at) == 0x2079 && rom.u16(at + 6) == 0xd1c7)?;
-    let font = rom.address(rom.address(at + 2)) as usize;
-    let letters = rom.get(font..font + (last + 1) * GLYPH_BYTES)?;
+    let font = usize::try_from(rom.address(rom.address(at + 2))).ok()?;
+    let letters = rom.get(font..)?.get(..(last + 1) * GLYPH_BYTES)?;
     let mut vram = vec![0; 0x10000];
     for (code, rows) in letters.chunks(GLYPH_BYTES).enumerate().skip(1) {
         for row in 0..16 {
@@ -94,16 +94,47 @@ fn font(rom: &[u8]) -> Option<(Vec<u8>, usize)> {
     Some((vram, last))
 }
 
+fn read(vram: &[u8], last_code: usize, cram: &[u16; 64]) -> Option<Look> {
+    let facts = StyleFacts { last_code, ..FACTS };
+    let mut look = read_from(&facts, &Source { vram, cram, reg: &[0; 24] })?;
+    // Leave absent punctuation to the regular font.
+    look.letters.retain(|(_, rows)| rows.iter().any(|&bits| bits != 0));
+    (look.back[..3] != [0; 3] && contrast(look.text, look.back) >= 4.5).then_some(look)
+}
+
 impl Watch {
+    /// The letters are available before the first frame. Start with the talk box's usual
+    /// white on violet and a plain rule until the status strip supplies its own bevel.
+    pub fn prepare(&mut self, rom: &[u8]) {
+        let Some((vram, last)) = self.font.get_or_insert_with(|| font(rom)) else { return };
+        let mut cram = [0; 64];
+        let line = &mut cram[LINE * 16..];
+        line[FACTS.back as usize] = 0x824;
+        line[FACTS.text as usize] = 0xeee;
+        line[14] = 0xccc;
+        self.look = read(vram, *last, &cram).map(|mut look| {
+            for (n, dot) in look.frame.iter_mut().enumerate() {
+                if matches!(n / 24, 0 | 23) || matches!(n % 24, 0 | 23) {
+                    *dot = 14;
+                }
+            }
+            look
+        });
+    }
+
     pub fn look(&self) -> Option<&Look> {
         self.look.as_ref()
     }
 
     pub fn after_frame(&mut self, c: &Console) {
+        // Tools can construct the pages without a cartridge.
+        if self.font.is_none() {
+            self.prepare(c.rom);
+        }
         if c.frame % EVERY != 0 {
             return;
         }
-        let Some((vram, last)) = self.font.get_or_insert_with(|| font(c.rom)) else { return };
+        let Some(Some((vram, last))) = &mut self.font else { return };
         // Changing colours belong to a picture that is coming or going.
         let colours = &c.vdp.cram[LINE * 16..][..16];
         let still = colours == self.colours;
@@ -113,10 +144,7 @@ impl Watch {
         }
         let frame = FRAME_CORNER as usize * 32..(FRAME_SIDE as usize + 1) * 32;
         vram[frame.clone()].copy_from_slice(&c.vdp.vram[frame]);
-        let facts = StyleFacts { last_code: *last, ..FACTS };
-        let look = read_from(&facts, &Source { vram, cram: &c.vdp.cram, reg: &[0; 24] });
-        // A black back is a fade, or the opening's box.
-        if let Some(look) = look.filter(|l| l.back[..3] != [0; 3] && contrast(l.text, l.back) >= 4.5) {
+        if let Some(look) = read(vram, *last, &c.vdp.cram) {
             self.look = Some(look);
         }
     }

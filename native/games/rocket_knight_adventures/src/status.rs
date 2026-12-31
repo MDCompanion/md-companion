@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! What the second screen reads from work RAM.
 
-use crate::facts::{self, in_game, release_of, Guardian, Hero, Place, Thing, Watcher, CAMERA_X, CAMERA_Y};
+use crate::facts::{self, in_game, release_of, Encounter, Guardian, Hero, Place, Thing, Watcher, CAMERA_X, CAMERA_Y};
 use shared::{Bytes, View};
 
 /// Sparkster and the console's picture, in pixels of the part's own map.
@@ -23,8 +23,9 @@ pub struct Seen {
     pub at: Option<At>,
     pub things: Vec<Thing>,
     pub guardians: Vec<Guardian>,
+    pub encounter: Option<Encounter>,
 }
-say::fields!(Seen { release, hero, place, at, things, guardians });
+say::fields!(Seen { release, hero, place, at, things, guardians, encounter });
 
 #[derive(Default)]
 pub struct Reader {
@@ -48,7 +49,7 @@ impl View for Reader {
             let all = facts::things(ram, rom, release).into_iter();
             all.map(|t| Thing { x: t.x - p.left, y: t.y - p.top, ..t }).collect()
         });
-        let guardians = self.watcher.look(ram, frame);
-        Seen { release: number, hero: in_game(ram).then(|| facts::hero(ram)), place, at, things, guardians }
+        let (guardians, encounter) = self.watcher.look(rom, ram, frame);
+        Seen { release: number, hero: in_game(ram).then(|| facts::hero(ram)), place, at, things, guardians, encounter }
     }
 }

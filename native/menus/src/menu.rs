@@ -6,7 +6,7 @@
 
 use crate::facts::{Chosen, Program};
 use crate::layouts::{pick, Layout};
-use crate::pages::{fills_of, fixed_note, View};
+use crate::pages::{fills_of, fixed_note, Feature, View};
 use crate::rows::{Do, Kind, Page, PageId, Row, RowId, TABS};
 use crate::words::{action_name, stick_for};
 use mdprogram::keys::{key_name, pad_name, Bound, Nav, KEPT_KEYS, KEPT_PAD};
@@ -154,8 +154,16 @@ impl Menu {
     }
 
     fn page_of(&self, id: PageId, program: &dyn Program) -> Page {
-        let facts = program.facts();
-        View { program, facts, asking: self.asking.as_ref(), waiting: self.waiting.as_ref(), screen: self.screen }.page(id)
+        self.view(program).page(id)
+    }
+
+    fn view<'a>(&'a self, program: &'a dyn Program) -> View<'a> {
+        View { program, facts: program.facts(), asking: self.asking.as_ref(), waiting: self.waiting.as_ref(), screen: self.screen }
+    }
+
+    /// The rows of Enhancements in their parts.
+    pub fn enhancements(&self, program: &dyn Program) -> Vec<Feature> {
+        self.view(program).listed().into_iter().flatten().collect()
     }
 
     /// The focused row: the remembered one if it can be chosen, else the first that can.
@@ -178,7 +186,8 @@ impl Menu {
             return self.note.clone();
         }
         match self.zone() {
-            Zone::Text => "Up and down scroll this page. The choices are below the text.".into(),
+            Zone::Text => "Scroll down for options.".into(),
+            Zone::Tabs if self.id() == PageId::Enhancements && !page.title.is_empty() => format!("What the app adds to {}.", page.title),
             Zone::Tabs => self.at_tab().map_or("", |n| TABS[n].2).into(),
             Zone::Foot => page.leave.get(self.foot).map_or(String::new(), |row| row.hint.clone()),
             Zone::Rows => self.focused(page).map_or(String::new(), |n| page.rows[n].hint.clone()),
@@ -235,7 +244,7 @@ impl Menu {
                 keys.reset();
                 pad.reset();
                 keep_maps(program);
-                self.note = "Keys and buttons are back to what they were at first.".into();
+                self.note = "Default controls restored.".into();
             }
             (Then::Answer(number), yes) => program.chosen(Chosen::Answer(number, yes)),
             (Then::Tweak(n, value), true) => set_tweak(n, value, program),
@@ -273,8 +282,7 @@ impl Menu {
             let owed = owed.and_then(|(title, other, value)| Some((title, game.tweaks.iter().position(|t| t.id == other.id)?, value)));
             if let Some((title, other, value)) = owed {
                 self.leaving = Some(leaving);
-                let body = "Yes sets it. No leaves it as it is.";
-                self.question(&title, body, ["Yes", "No"], Then::Tweak(other, value), Do::Yes);
+                self.question(&title, "", ["Apply", "Keep current"], Then::Tweak(other, value), Do::Yes);
                 return;
             }
         }
@@ -476,7 +484,8 @@ impl Menu {
             (Kind::Open(page), _) => {
                 let slot = program.settings().get("slot", &program.facts().game.traits, program.facts().device.starting);
                 // All states opens with the current slot focused.
-                let focus = (*page == PageId::States).then(|| RowId::State(Place::Slot(slot.parse().unwrap_or(0))));
+                let states = || (*page == PageId::States).then(|| RowId::State(Place::Slot(slot.parse().unwrap_or(0))));
+                let focus = row.opens_on.clone().or_else(states);
                 self.push(*page, focus);
                 self.note_tweak(program);
             }
@@ -536,14 +545,14 @@ impl Menu {
             Do::UndoLoad => self.close_and(Chosen::UndoLoad, program),
             Do::UndoSave => self.close_and(Chosen::UndoSave, program),
             Do::ResetGame => {
-                let body = "Restart the game. Unsaved progress will be lost.";
+                let body = "Unsaved progress will be lost.";
                 self.question("Reset game?", body, ["Reset game", "Cancel"], Then::Chosen(Chosen::ResetGame), Do::Cancel);
             }
             Do::ChangeGame => self.ask_leave("Change game", Chosen::ChangeGame, program),
             Do::Quit => self.ask_leave("Quit app", Chosen::Quit, program),
             Do::CarrySaves => self.ask_leave("Leave the game", Chosen::CarrySaves, program),
             Do::ResetButtons => {
-                let body = "Every key and controller button goes back to what it was at first. The other settings stay as they are.";
+                let body = "Restore default keys and buttons for all games? Other settings stay the same.";
                 self.question("Reset to defaults?", body, ["Reset", "Cancel"], Then::ResetButtons, Do::Cancel);
             }
             Do::ResetLayout => {
@@ -554,7 +563,7 @@ impl Menu {
                     program.settings_mut().set_raw(kept, None);
                 }
                 program.chosen(Chosen::Layout);
-                self.note = "This game's layout is back to its own.".into();
+                self.note = "Default layout restored.".into();
             }
             Do::Mark => program.chosen(Chosen::Mark),
             Do::SaveReport => program.chosen(Chosen::SaveReport),
@@ -571,14 +580,20 @@ impl Menu {
         if play.comes_back {
             return self.close_and(what, program);
         }
-        let body = if play.keeps_exit { "The game is kept in its Exit state." } else { "Unsaved progress will be lost." };
+        let body = if play.keeps_exit {
+            "Saves an exit state before leaving."
+        } else if matches!(what, Chosen::ChangeGame | Chosen::Quit) && self.view(program).value("exitsave") == "off" {
+            "Unsaved progress will be lost. See Game > All states > Auto save state on exit."
+        } else {
+            "Unsaved progress will be lost."
+        };
         self.question(&format!("{words}?"), body, [words, "Cancel"], Then::Chosen(what), Do::Cancel);
     }
 
     /// Stores a choice under its settings key, and tells the program.
     fn set(&mut self, id: &RowId, value: &str, program: &mut dyn Program) {
         if *id == RowId::Setting("console") {
-            let body = "The game starts again as on that console. Unsaved progress will be lost.";
+            let body = "Changing region will erase unsaved progress.";
             return self.question("Restart the game?", body, ["Restart", "Cancel"], Then::Console(value.into()), Do::Cancel);
         }
         let game = program.facts().game.traits.clone();
@@ -635,14 +650,14 @@ impl Menu {
         let map = if cell.pad { pad } else { keys };
         if map.places(action).get(cell.place).is_none_or(String::is_empty) {
             let stick = cell.pad && !stick_for(action, &program.facts().game).is_empty();
-            self.note = if stick { format!("{name}: the right stick always does this.") } else { format!("{name} has nothing there to clear.") };
+            self.note = if stick { format!("{name} is fixed to the right stick.") } else { format!("{name} is already unassigned.") };
             return;
         }
         let (keys, pad) = program.maps_mut();
         (if cell.pad { pad } else { keys }).clear(action, cell.place);
         keep_maps(program);
         let what = if cell.pad { "button" } else { "key" };
-        self.note = format!("{name}: {what} cleared. Reset to defaults brings it back.");
+        self.note = format!("{name}: {what} cleared. Reset to defaults restores all controls.");
     }
 
     /// Takes every key while a new one is waited for. `alone` is false with Ctrl, Alt or the Windows key held.
@@ -653,8 +668,8 @@ impl Menu {
         } else if self.waiting.is_some_and(|w| !w.pad) {
             let name = Some(key_name(code)).filter(|n| !n.is_empty()).unwrap_or("That key".into());
             let why = program.maps().0.refusal(code).map(|why| format!("{name} cannot be used: {why}."));
-            let why = why.or((!alone).then(|| "Press the key by itself, without Ctrl, Alt or the Windows key.".into()));
-            self.take(code, name, why.map(|why| format!("{why} Press another, or Esc.")), program);
+            let why = why.or((!alone).then(|| "Use a single key without Ctrl, Alt or Windows.".into()));
+            self.take(code, name, why.map(|why| format!("{why} Try another key or press Esc to cancel.")), program);
         }
     }
 
@@ -665,9 +680,10 @@ impl Menu {
             self.note = "Unchanged.".into();
         } else if self.waiting.is_some_and(|w| w.pad) {
             let code = button.to_string();
-            let name = pad_name(&code);
+            let duo = program.facts().device.duo_letters;
+            let name = pad_name(&code, duo);
             let why = program.maps().1.refusal(&code);
-            let why = why.map(|why| format!("{name} cannot be used: {why}. Press another, or Select to cancel."));
+            let why = why.map(|why| format!("{name} cannot be used: {why}. Try another button or press Select to cancel."));
             self.take(&code, name, why, program);
         }
     }
@@ -683,15 +699,16 @@ impl Menu {
         self.waiting = None;
         let (keys, buttons) = program.maps_mut();
         let done = (if pad { buttons } else { keys }).bind(action, place, code);
+        let duo = program.facts().device.duo_letters;
         let row = |action: &str| action_name(action, &program.facts().game);
         let own = row(action);
         self.note = match &done {
             Bound::Refused(why) => format!("{name} cannot be used: {why}."),
             Bound::Unchanged => format!("{name} is already {own}."),
             Bound::Done(None) => format!("{own}: {name}."),
-            Bound::Done(Some((other, _))) if other == action => format!("{own}: {name} (moved from its other place)."),
+            Bound::Done(Some((other, _))) if other == action => format!("{own}: {name} (moved)."),
             Bound::Done(Some((other, now))) => {
-                let now = if now.is_empty() { "none".into() } else if pad { pad_name(now) } else { key_name(now) };
+                let now = if now.is_empty() { "unassigned".into() } else if pad { pad_name(now, duo) } else { key_name(now) };
                 format!("{own}: {name} (swapped: {} is now {now}).", row(other))
             }
         };

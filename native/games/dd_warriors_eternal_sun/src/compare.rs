@@ -530,6 +530,7 @@ pub fn found_card(rom: &[u8], ram: &[u8], id: i32, by: Option<usize>) -> Option<
 /// What one of the party fights and casts with now.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Kit {
+    pub(crate) slot: usize,
     pub name: String,
     /// Armour class by the rule, from the bag as it is.
     pub ac: i32,
@@ -576,6 +577,7 @@ pub fn kits(rom: &[u8], ram: &[u8]) -> Vec<Kit> {
         let spells = m.prepared.iter().filter(|&&id| r.knows(id)).map(|&id| r.item(id)).filter(|i| i.kind == kind::SPELL);
         let holds = r.slots(m.class, m.level);
         Kit {
+            slot: m.slot,
             name: m.name.clone(),
             ac,
             weapon: have.map_or(String::new(), |id| r.item(id).name),

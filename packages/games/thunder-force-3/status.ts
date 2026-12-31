@@ -103,7 +103,7 @@ export const pagePanels: PagePanels<View> = {
         }
         if (drewAlready(box, view, size)) return;
         if (!view) {
-          box.replaceChildren(el("div", "", "Enter a stage to see your status."));
+          box.replaceChildren(el("div", "", "Enter a stage."));
           return;
         }
         function row(label: string, value: string) {

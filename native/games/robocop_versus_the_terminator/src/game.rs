@@ -11,7 +11,8 @@ pub static GAME: Game = Game {
         ("A", "Change guns"),
         ("B", "Fire (or aim with the right stick)"),
         ("C", "Jump"),
-        ("X", "Jump"),
+        // "+": the app's own button, which the game never reads.
+        ("X", "+Jump"),
     ]),
     touch_names: Table(&[("A", "Guns"), ("B", "Fire"), ("C", "Jump"), ("X", "Jump")]),
     right_stick: Table(&[]),

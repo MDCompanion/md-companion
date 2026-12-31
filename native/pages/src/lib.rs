@@ -24,7 +24,7 @@ pub use console::{Bytes, Console};
 pub use keep::Kept;
 pub use nav::{Entry, Kind, Wanted};
 pub use shown::{Came, Finger, Shown};
-pub use surface::{Act, Extra, Extras, Game, Room, Shelf, Style, Surface, Wish};
+pub use surface::{Act, Extra, Extras, Game, Now, Room, Shelf, Style, Surface, Wish};
 pub use textbox::{Key, Question};
 
 /// The crate that lays out and draws pages, so that a game needs only this one.

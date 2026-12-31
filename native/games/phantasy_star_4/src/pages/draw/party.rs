@@ -112,6 +112,9 @@ fn arts(p: &mut P, m: &Sheet) {
 }
 
 pub fn party(p: &mut P, s: &Sight) {
+    if let Some(japanese) = &s.views.japanese {
+        return super::japanese::party(p, s, japanese);
+    }
     let narrow = s.narrow();
     page(p, "p4-party", narrow, |p| {
         let Some(more) = &s.views.more else { return unknown(p) };

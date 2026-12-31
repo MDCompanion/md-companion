@@ -8,10 +8,12 @@ mod sheet;
 mod style;
 
 use crate::art::Album;
+use crate::look;
 use crate::view::{Reader, Sight};
-use mdpages::ui::{Land, Page};
-use mdpages::{Act, Console, Entry, Game, Kept, Room, Style, Wish};
+use mdpages::ui::{Land, Look, Page};
+use mdpages::{Act, Console, Entry, Game, Kept, Now, Room, Style, Wish};
 use shared::follow::{Around, Follow, Records};
+use shared::pages::all_button_names;
 use shared::watched::Watched;
 use std::sync::Arc;
 
@@ -41,6 +43,9 @@ pub struct Pages {
     opened: i32,
     hint: Option<(i32, i32, usize)>,
     asked: Option<usize>,
+    look: Option<Look>,
+    /// The console's buttons as the player has them.
+    names: [String; 8],
 }
 
 impl Pages {
@@ -53,7 +58,15 @@ impl Pages {
             opened: 0,
             hint: None,
             asked: None,
+            look: None,
+            names: all_button_names(kept),
         }
+    }
+
+    /// The game's look from its cartridge, so that already the first words wear it.
+    pub fn with_rom(mut self, rom: &[u8]) -> Pages {
+        self.look = look::from_rom(rom);
+        self
     }
 
     fn redraw(&mut self) {
@@ -88,13 +101,14 @@ impl Follow for Pages {
 impl Game for Pages {
     type Ask = Ask;
 
-    const STYLE: Style = Style { sheets: &[style::STYLE], letters: [5.0, 6.25], look: &[] };
+    const STYLE: Style = Style { sheets: &[style::STYLE], letters: [5.0, 6.25], look: &[style::LOOK] };
     const FIRST: &'static str = "page";
 
-    fn after_frame(&mut self, c: &Console, _kept: &mut Kept) {
+    fn after_frame(&mut self, c: &Console, kept: &mut Kept) {
         let read = self.watched.after_frame(c);
         self.album.after_frame(c, self.watched.view.pages());
         if read {
+            self.names = all_button_names(kept);
             let hint = self.watched.seen().and_then(|s| s.hint).map(|h| h.0);
             if hint != self.hint {
                 (self.hint, self.opened) = (hint, 0);
@@ -103,20 +117,34 @@ impl Game for Pages {
         }
     }
 
+    fn look(&self) -> Option<&Look> {
+        self.look.as_ref()
+    }
+
+    fn added_now(&self, key: &str) -> Now {
+        // The Page panel draws nothing on a copy whose comic pages were looked for and not found.
+        let unread = self.watched.seen().is_some() && self.watched.view.pages().is_empty();
+        match key {
+            "panel-page" | "hints" | "drawn-in" | "items" | "use-items" if unread => Now::Absent,
+            "hints" => Now::Chosen(if self.hints { "On" } else { "Off" }.into()),
+            _ => Now::Unknown,
+        }
+    }
+
     fn entries(&self) -> Vec<Entry> {
         [("page", "Page"), ("moves", "Moves"), ("health", "Health")].map(|(id, title)| Entry::new(id, title)).into()
     }
 
     fn page<'a>(&'a self, id: &str, room: Room<'a>, p: &mut P<'a>) {
-        let Some(sight @ Sight { card, .. }) = self.watched.seen() else { return };
+        let Some(sight @ Sight { card, .. }) = self.watched.seen() else { return draw::nothing(p, id) };
         match id {
-            "moves" => draw::moves(p, card),
-            "health" => draw::health(p, card),
+            "moves" => draw::moves(p, card, &self.names),
+            "health" => draw::health(p, card, &self.names),
             _ => {
                 let land = self.sheet.as_ref().map(|s| &s.1);
                 let hint = sight.hint.filter(|_| self.hints);
-                let shown = draw::Shown { sight, land, hints: self.hints, hint, opened: self.opened };
-                draw::page(p, shown, room.unit);
+                let shown = draw::Shown { sight, land, hints: self.hints, hint, opened: self.opened, names: &self.names };
+                draw::page(p, shown, room);
             }
         }
     }

@@ -28,20 +28,20 @@ export function picker(
   document.title = "Add games";
   const intro =
     api && folder
-      ? "Choose your ROM folder, then tick the games to add. Your files are never changed."
-      : `Choose one or more ROM files (or ${ARCHIVE_WORDS} holding one). The app keeps a copy, so you choose each only once.`;
+      ? "Keep your ROMs in their folder. Games run from there."
+      : `Choose ROMs or ${ARCHIVE_WORDS} containing them. The app keeps a copy.`;
   host.innerHTML = `<main class="psc-page"><h1>Add games</h1>
 <p>${message ? `${esc(message)} ` : ""}${esc(intro)}</p>
 <input type="file" multiple hidden data-id="file">
-<ul><li><button class="psc-item" data-id="every" hidden><span class="t"></span><span class="n">Every file in your ROM folder that has not been looked at yet.</span></button></li>
-<li><button class="psc-item" data-id="extras" hidden><span class="t"></span><span class="n">Their names look like games with widescreen, panels or Tweaks here.</span></button></li>
+<ul><li><button class="psc-item" data-id="every" hidden><span class="t"></span><span class="n">Only files the app hasn't checked yet.</span></button></li>
+<li><button class="psc-item" data-id="extras" hidden><span class="t"></span><span class="n">File names suggest widescreen, panels or Tweaks.</span></button></li>
 <li><button class="psc-item" data-id="choose"><span class="t">Choose files</span><span class="n"></span></button></li>
 <li><button class="psc-item" data-id="folder" hidden><span class="t">Choose a ROM folder</span><span class="n"></span></button></li>
-<li><button class="psc-item" data-id="once" hidden><span class="t">Play a file once</span><span class="n">Play a game file without adding it to the list.</span></button></li>
-<li><a class="psc-item" href="/?choose=1" data-id="done"${haveGames ? "" : " hidden"}><span class="t">Back to the games</span></a></li></ul>
+<li><button class="psc-item" data-id="once" hidden><span class="t">Play without adding</span></button></li>
+<li><a class="psc-item" href="/?choose=1" data-id="done"${haveGames ? "" : " hidden"}><span class="t">Back</span></a></li></ul>
 <ul data-id="report"></ul>
-<ul><li><a class="psc-item" href="/?saves=1" data-id="saves"><span class="t">Import saves</span><span class="n">From a saves file this app exported.</span></a></li>
-<li><a class="psc-item" href="/?about=1" data-id="about"><span class="t">About</span><span class="n">App name, version and licence.</span></a></li>${quitRow()}</ul></main>`;
+<ul><li><a class="psc-item" href="/?saves=1" data-id="saves"><span class="t">Saves</span></a></li>
+<li><a class="psc-item" href="/?about=1" data-id="about"><span class="t">About</span></a></li>${quitRow()}</ul></main>`;
   const part = (id: string) => host.querySelector(`[data-id="${id}"]`) as HTMLElement;
   const input = part("file") as HTMLInputElement;
   const done = part("done");
@@ -99,7 +99,7 @@ export function picker(
       }
     }
     if ((await storedGames(store)).length) done.hidden = false;
-    // Start on "Back to the games", or on the first question when there is one.
+    // Start on "Back", or on the first question when there is one.
     const asks = report.querySelectorAll(".psc-item").length;
     const back = items().indexOf(done);
     move(asks ? back + 1 : Math.max(0, back));
@@ -125,17 +125,17 @@ export function picker(
     const describe = async (files: RomFile[]) => {
       choose.querySelector(".t")!.textContent = "Add games";
       choose.querySelector(".n")!.textContent = !where()
-        ? "Choose a ROM folder, then tick the games to add."
+        ? "Choose a ROM folder first."
         : files.length
-          ? `Tick the games you want from your ROM folder (${count(files.length, "game file")}).`
-          : "Your ROM folder holds no game files yet.";
+          ? `Select from ${count(files.length, "game file")}.`
+          : "No game files found. Check your ROM folder.";
       change.querySelector(".t")!.textContent = where() ? "Change ROM folder" : "Choose a ROM folder";
-      change.querySelector(".n")!.textContent = where() ? `Now: ${where()}` : "None chosen yet";
+      change.querySelector(".n")!.textContent = where() ? where() : "None selected";
       whole = await folder.fresh(files);
       extras = whole.filter((f) => likelyExtras(f.name));
       const rows = [
         ["every", `Add all ${whole.length.toLocaleString("en")}`, whole.length > 1],
-        ["extras", `Add the ${extras.length.toLocaleString("en")} with extras`, extras.length > 1 && extras.length < whole.length],
+        ["extras", `Add likely matches (${extras.length.toLocaleString("en")})`, extras.length > 1 && extras.length < whole.length],
       ] as const;
       for (const [id, label, offered] of rows) {
         part(id).hidden = !offered;
@@ -143,7 +143,7 @@ export function picker(
       }
     };
     const none = () =>
-      `No game files were found in ${where()} or the folders inside it. MD Companion reads .md, .gen, .bin, .smd, .sgd and .68k files, and ${ARCHIVE_WORDS} that holds one.`;
+      `No game files found in ${where()} or its subfolders. Use .md, .gen, .bin, .smd, .sgd or .68k files, or ${ARCHIVE_WORDS} containing them.`;
     let busy = false;
     void describe([]);
     void folder.files().then(async (files) => {
@@ -160,7 +160,7 @@ export function picker(
         await describe(files);
         report.innerHTML =
           (files.length
-            ? `<li class="line good">${esc(count(files.length, "game file"))} found in ${esc(chosen)}. Choose Add games to tick the ones you want.</li>`
+            ? `<li class="line good">${esc(count(files.length, "game file"))} found in ${esc(chosen)}.</li>`
             : `<li class="line bad">${esc(none())}</li>`) + savesHint();
         move(own());
       });
@@ -207,7 +207,7 @@ export function picker(
             said.push({
               name,
               ok: false,
-              text: `${name}: could not be read. Check the file and that the ROM folder still opens, then try Add games again.`,
+              text: `Could not read ${name}. Check the file and folder access, then try Add games again.`,
             });
             continue;
           }
@@ -268,7 +268,7 @@ function savesHint(): string {
   } catch {
     return "";
   }
-  return `<li class="line">Your saves are kept inside this app. To keep them in a folder too: Import saves &gt; Keep saves in a folder too.</li>`;
+  return `<li class="line">Back up before uninstalling. For a second copy, use Saves &gt; Sync folder.</li>`;
 }
 
 /** What the rows of one folder of the ROM folder are: the folders inside it, then its game files. */
@@ -319,7 +319,7 @@ async function pickFromFolder(files: RomFile[], where: string): Promise<RomFile[
     part("add").innerHTML = `<span class="t">Add selected (${ticked.size.toLocaleString("en")})</span>`;
     part("all").textContent =
       shown.length && shown.every((f) => ticked.has(f.name)) ? "Untick all shown" : `Tick all shown (${shown.length.toLocaleString("en")})`;
-    part("extras").textContent = extrasOnly ? "Show every game file" : "Show only likely supported";
+    part("extras").textContent = extrasOnly ? "Show all game files" : "Show likely matches";
     footAgain();
   };
   const draw = (focus: "rows" | "keep" = "rows") => {
