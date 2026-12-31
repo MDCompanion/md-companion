@@ -98,7 +98,7 @@ The TypeScript version reads ZIP files using PKWARE’s APPNOTE specification an
 
 ## Music in the 0.72 trailer
 
-“Battle 7” by Safety Stoat Studios, from [Free VGMs](https://safetystoatstudios.itch.io/free-vgms) on itch.io.
+“Can’t Go Home Again” by Safety Stoat Studios, from [Free VGMs](https://safetystoatstudios.itch.io/free-vgms) on itch.io.
 
 ## Music in the 0.70 trailer
 
