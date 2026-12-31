@@ -96,6 +96,10 @@ The 0.71 desktop apps use Electron (MIT licence). Both downloads include `LICENS
 
 The TypeScript version reads ZIP files using PKWARE’s APPNOTE specification and the platform’s Deflate decoder. Its 7z reader follows the documentation and reference decoder in Igor Pavlov’s [public-domain LZMA SDK](https://www.7-zip.org/sdk.html). The archive tests use small files made with 7-Zip from invented data.
 
+## Music in the 0.72 trailer
+
+“Battle 7” by Safety Stoat Studios, from [Free VGMs](https://safetystoatstudios.itch.io/free-vgms) on itch.io.
+
 ## Music in the 0.70 trailer
 
 “Auld Jack” by Safety Stoat Studios, from [Free VGMs](https://safetystoatstudios.itch.io/free-vgms) on itch.io.
